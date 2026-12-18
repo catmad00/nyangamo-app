@@ -1,0 +1,1157 @@
+# nyangamo_curation.py — 냥아모 백엔드 조각(가공 완료 내역(전/후 비교)·마켓 전송). app.py 가 순서대로 같은 이름공간에 읽어 들인다 — 따로 import 하지 않는다.
+# (피클 미니앱 업로드가 파일당 약 256KB 라 기능별로 나눈다.)
+
+# --------------------------------------------------------------------------
+# 가공 완료 내역 — 전/후 비교 (로컬 기록 · catmad.kr 를 거치지 않는다)
+#
+#   GET  /api/curation/list?biz_id=…&offset=0&limit=10   이 사람의 완료 내역
+#   POST /api/curation/log                               가공 1건 적재(같은 상품은 덮어쓴다)
+#   GET  /api/curation/img/<name>                        백엔드가 받아 둔 이미지
+#
+# 이미지: 화면은 네트워크가 막혀 있어 바깥 URL 을 그릴 수 없다. 그래서 값은
+#   - 미니앱에 함께 올린 파일  assets/curation/<파일>.jpg
+#   - 백엔드가 받아 둔 파일    api/curation/img/<파일>.jpg
+# 두 가지 상대 경로만 받는다. 도매매 CDN 주소가 오면 백엔드가 직접 받아
+# 데이터 폴더에 줄여 저장하고 두 번째 형태로 돌려준다(핫링크 차단 회피).
+# --------------------------------------------------------------------------
+CURATION_PAGE_MAX = 50
+CURATION_KEYWORDS = 10
+CURATION_KEYWORD_LEN = 24
+CURATION_IMG_MAX = 190 * 1024        # 백엔드 응답 한도(192KB) 안쪽
+CURATION_IMG_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+CURATION_REL_RE = re.compile(r"^(assets/[A-Za-z0-9._/-]+|api/curation/img/[A-Za-z0-9._-]+)$")
+CURATION_BIZ_RE = re.compile(r"^biz_[A-Za-z0-9]{4,32}$")
+CURATION_IMG_HOSTS = ("domeggook.com", "domemedb.com")
+# 자동 롤링 정리 — 하루 100건씩 쌓여도 서버·목록이 무한정 커지지 않게.
+CURATION_KEEP_DAYS = 7               # 이보다 오래된 기록은 지운다
+CURATION_KEEP_MAX = 200              # 사람별 최신 이 건수만 남긴다
+CURATION_IMG_MIN_AGE = 3600          # 방금 저장한 이미지(줄이 붙기 전)는 건드리지 않는다
+CURATION_DELETE_MAX = 100            # 한 번에 지울 수 있는 건수
+CURATION_STATUS_MAX = 200            # 전송 진행 카드가 한 번에 묻는 건수(응답 ~30KB)
+# 마켓 전송 필수값 — 스피드고 수정 폼의 itemName · brands · categoryVal(스마트스토어 카테고리 코드)
+SEND_REQUIRED = ("after_title", "brand", "ss_cate_code")
+SS_CATE_RE = re.compile(r"^\d{6,10}$")
+# 마켓별 전송 기록 — 하나라도 성공이면 목록 «대기»에서 빠지고(sent·partial), 부분완료는 빠진 마켓만 [재전송]
+CURATION_MARKETS = ("smartstore", "coupang", "elevenst", "gmkt", "iac", "lotteon")
+CURATION_ARCHIVE_DAYS = 7            # sent·partial 이고 마지막 전송이 이보다 오래면 archived=1(목록에서 감춤, 지우지 않음)
+CURATION_FILTERS = {
+    "wait": "sent=0",
+    "failed": "send_state='failed'",
+    "partial": "send_state='partial'",
+    "done": "send_state='sent'",
+}
+
+
+def _market_dict(raw):
+    """{마켓: bool} — 아는 마켓만, 값은 bool 또는 {ok}."""
+    out = {}
+    if isinstance(raw, dict):
+        for key in CURATION_MARKETS:
+            if key in raw:
+                val = raw[key]
+                out[key] = bool(val.get("ok")) if isinstance(val, dict) else bool(val)
+    return out
+
+
+def _market_list(raw):
+    items = raw if isinstance(raw, list) else []
+    return [m for m in CURATION_MARKETS if m in {_text(v, 16).strip().lower() for v in items}]
+
+
+def send_missing(row):
+    return [key for key in SEND_REQUIRED if not _text(row[key], 200).strip()]
+
+
+def _send_fields(data):
+    """보낸 전송 필수값만 검사해 돌려준다 — (값들, 오류 문구)."""
+    out = {}
+    if "brand" in data:
+        out["brand"] = _text(data.get("brand"), 40).strip()
+    if "ss_cate_code" in data:
+        code = _text(data.get("ss_cate_code"), 16).strip()
+        if code and not SS_CATE_RE.match(code):
+            return None, "스마트스토어 카테고리 코드는 숫자 6~10자리입니다."
+        out["ss_cate_code"] = code
+    return out, None
+CURATION_SENT_WORDS = {"sent", "transmitted", "transferred", "moved", "market_sent",
+                       "sent_to_market"}
+
+
+def is_sent_status(value):
+    """마켓에 «전송 완료» 된 상태인가 — 전송전 가공내역에서 감추고 삭제 대상에서 빼는 기준.
+
+    "마이박스 저장 완료 · 전송 대기" 는 아직 전송 전이다(공백을 지우고 «전송완료» 만 본다).
+    """
+    raw = _text(value, 80).strip().lower()
+    if not raw:
+        return False
+    squashed = raw.replace(" ", "").replace("_", "")
+    if "전송완료" in squashed or "전송됨" in squashed:
+        return True
+    return squashed in CURATION_SENT_WORDS
+
+
+def curation_dir():
+    path = os.path.join(data_base(), "curation")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _kst_text(epoch):
+    try:
+        return datetime.fromtimestamp(int(epoch), KST).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+def _euc_bytes(text):
+    """상품명 바이트 — 스피드고가 보는 EUC-KR 기준(못 담는 글자는 UTF-8 로 대신)."""
+    try:
+        return len(text.encode("euc-kr"))
+    except UnicodeEncodeError:
+        return len(text.encode("utf-8"))
+
+
+def _curation_keywords(value):
+    if isinstance(value, str):
+        raw = re.split(r"[,/|\n]+", value)
+    elif isinstance(value, (list, tuple)):
+        raw = list(value)
+    else:
+        raw = []
+    out = []
+    for item in raw:
+        word = _label(item, CURATION_KEYWORD_LEN).strip()
+        if not word or word in out:
+            continue
+        out.append(word)
+        if len(out) >= CURATION_KEYWORDS:
+            break
+    return out
+
+
+def _rel_image(value):
+    """미니앱 안에서 그릴 수 있는 상대 경로만 통과시킨다."""
+    s = re.sub(r"\?v=\d+$", "", _text(value, 300).strip().replace("\\", "/"))     # 목록이 붙인 판 표시는 떼고 저장
+    if not s or ".." in s or s.startswith("/"):
+        return ""
+    return s if CURATION_REL_RE.match(s) else ""
+
+
+def _save_image(raw, dest):
+    """받은 이미지를 1000px 이하 JPEG 로 줄여 저장한다(PIL 이 없으면 그대로)."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((1000, 1000), Image.LANCZOS)
+        buf = io.BytesIO()
+        for quality in (82, 74, 66, 58):
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=quality, optimize=True, progressive=True)
+            if buf.tell() <= 150 * 1024:
+                break
+        data = buf.getvalue()
+    except Exception:
+        data = raw
+    if not data or len(data) > CURATION_IMG_MAX:
+        return False
+    tmp = dest + ".tmp"
+    with open(tmp, "wb") as fp:
+        fp.write(data)
+    os.replace(tmp, dest)
+    return True
+
+
+def _remote_image(url, item_no, slot):
+    url = _text(url, 400).strip()
+    if not url.lower().startswith("https://"):
+        return ""
+    parts = url.split("/")
+    host = parts[2].split(":")[0].lower() if len(parts) > 2 else ""
+    if not any(host == h or host.endswith("." + h) for h in CURATION_IMG_HOSTS):
+        return ""
+    name = "%s-%s.jpg" % (_item_no(item_no) or "item", slot)
+    if not CURATION_IMG_RE.match(name):
+        return ""
+    try:
+        res = requests.get(url, timeout=(2.5, 4.0), stream=True,
+                           headers={"User-Agent": "nyangamo/1.0"})
+        if not res.ok:
+            return ""
+        mime = (res.headers.get("Content-Type") or "").lower()
+        if mime and not mime.startswith("image/"):
+            return ""
+        raw = res.content[: CURATION_IMG_MAX * 8]
+        if not raw:
+            return ""
+        if not _save_image(raw, os.path.join(curation_dir(), name)):
+            return ""
+    except Exception:
+        return ""
+    return "api/curation/img/" + name
+
+
+def _data_image(value, item_no, slot):
+    """`data:image/...;base64,…` 로 온 그림을 받아 데이터 폴더에 JPEG 로 줄여 저장한다.
+
+    DB·목록 응답에는 긴 data 주소를 남기지 않고 다른 이미지와 같은 상대 경로
+    (`api/curation/img/<상품번호>-<자리>.jpg`)만 돌려준다 — 응답 한도(192KB) 안쪽.
+    """
+    if not isinstance(value, str):
+        return ""
+    s = value.strip()
+    head = re.match(r"^data:image/[A-Za-z0-9.+-]+;base64,", s, re.I)
+    if not head:
+        return ""
+    payload = s[head.end():]
+    if not payload or len(payload) > CURATION_IMG_MAX * 8:
+        return ""
+    try:
+        raw = base64.b64decode(payload, validate=False)
+    except Exception:
+        return ""
+    if not raw or len(raw) > CURATION_IMG_MAX * 8:
+        return ""
+    name = "%s-%s.jpg" % (_item_no(item_no) or "item", slot)
+    if not CURATION_IMG_RE.match(name):
+        return ""
+    if not _save_image(raw, os.path.join(curation_dir(), name)):
+        return ""
+    return "api/curation/img/" + name
+
+
+def _curation_image(value, item_no, slot):
+    rel = _rel_image(value)
+    if rel:
+        return rel
+    if isinstance(value, str) and value.strip().lower().startswith("data:image/"):
+        return _data_image(value, item_no, slot)
+    s = _text(value, 400).strip()
+    if s.lower().startswith("http"):
+        return _remote_image(s, item_no, slot)
+    return ""
+
+
+def _curation_img_refs(conn):
+    """남아 있는 줄이 가리키는 데이터 폴더 이미지 이름들(전체 사람 기준)."""
+    refs = set()
+    prefix = "api/curation/img/"
+    rows = conn.execute(
+        "SELECT before_image AS a, after_image AS b, banner_image AS c, crop_image AS d"
+        " FROM curation_logs").fetchall()
+    for row in rows:
+        for value in (row["a"], row["b"], row["c"], row["d"]):
+            if isinstance(value, str) and value.startswith(prefix):
+                refs.add(value[len(prefix):])
+    return refs
+
+
+def _prune_curation_images(conn, ts=None):
+    """어느 줄도 가리키지 않는 `curation/*.jpg` 를 지운다.
+
+    이미지는 이름이 `<상품번호>-<자리>.jpg` 라 사람끼리 겹칠 수 있으므로,
+    참조는 이 사람이 아니라 **전체 줄** 을 보고 센다. 방금 저장한 파일(줄이 붙기 전)과
+    규칙에 맞지 않는 이름(.tmp 등)은 건드리지 않는다.
+    """
+    ts = now() if ts is None else int(ts)
+    folder = curation_dir()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    if not names:
+        return 0
+    refs = _curation_img_refs(conn)
+    removed = 0
+    for name in names:
+        if name in refs or name.endswith(".tmp") or not CURATION_IMG_RE.match(name):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            if not os.path.isfile(path):
+                continue
+            if ts - int(os.path.getmtime(path)) < CURATION_IMG_MIN_AGE:
+                continue                       # 방금 쓴 파일 — 줄이 곧 붙는다
+            os.remove(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def prune_curation_logs(conn, x_user=None, keep_days=CURATION_KEEP_DAYS,
+                        keep_max=CURATION_KEEP_MAX, now_ts=None):
+    """완료 내역을 (a) 7일 초과 / (b) 사람별 최신 200건 초과분에서 지운다.
+
+    `POST /api/curation/log` 가 한 건을 저장한 뒤 부른다. 돌려주는 값:
+    `{"rows": 지운 줄 수, "files": 지운 이미지 수}`.
+    """
+    ts = now() if now_ts is None else int(now_ts)
+    cutoff = ts - max(1, int(keep_days)) * 86400
+    if x_user:
+        users = [x_user]
+    else:
+        users = [r[0] for r in conn.execute("SELECT DISTINCT x_user FROM curation_logs").fetchall()]
+    removed = 0
+    for who in users:
+        cur = conn.execute("DELETE FROM curation_logs WHERE x_user=? AND created_at < ?",
+                           (who, cutoff))
+        removed += cur.rowcount or 0
+        cur = conn.execute(
+            "DELETE FROM curation_logs WHERE x_user=? AND id NOT IN ("
+            "SELECT id FROM curation_logs WHERE x_user=? ORDER BY created_at DESC, id DESC LIMIT ?)",
+            (who, who, max(1, int(keep_max))))
+        removed += cur.rowcount or 0
+    conn.commit()
+    return {"rows": removed, "files": _prune_curation_images(conn, ts)}
+
+
+def _img_ver(rel):
+    """받아 둔 그림 주소에 파일 수정 시각을 붙인다 — 같은 이름으로 덮어써도 앱이 옛 그림(캐시 하루)을 쓰지 않게."""
+    path = _local_image_file(rel)
+    return "%s?v=%d" % (rel, int(os.path.getmtime(path))) if path else rel
+
+
+def curation_view(row):
+    keywords = _json(row["keywords"])
+    if not isinstance(keywords, list):
+        keywords = []
+    gift_enabled = bool(row["gift_enabled"])
+    seller_name = _text(row["seller_name"], 80)
+    seller_id = _text(row["supplier_id"], 64)
+    return {
+        "id": row["id"],
+        "biz_id": row["biz_id"],
+        "item_no": row["item_no"],
+        "dome_no": _text(row["dome_no"], 40),
+        "supplier_id": row["supplier_id"],
+        "supplier_nick": row["supplier_nick"],
+        "seller_name": seller_name,
+        # 화면에 그대로 쓰는 한 줄 — «공급사: 이름(아이디)»
+        "seller_text": (seller_name + ("(%s)" % seller_id if seller_id and seller_name != seller_id else ""))
+                       if (seller_name or seller_id) else "",
+        "before_title": row["before_title"],
+        "after_title": row["after_title"],
+        "after_bytes": int(row["after_bytes"] or 0),
+        "category": row["category"],
+        "supply_price": row["supply_price"],
+        "sale_price": row["sale_price"],
+        "before_image": _img_ver(row["before_image"]),
+        "after_image": _img_ver(row["after_image"]),
+        "crop_image": _img_ver(row["crop_image"]) if "crop_image" in row.keys() else "",
+        "banner_image": _img_ver(row["banner_image"]),
+        "banner_color": row["banner_color"] if "banner_color" in row.keys() else "",
+        "keywords": [k for k in keywords if isinstance(k, str)][:CURATION_KEYWORDS],
+        "gift_enabled": gift_enabled,
+        "gift_summary": _text(row["gift_summary"], 80) or ("없음" if not gift_enabled else "사은품"),
+        "market_status": row["market_status"],
+        "sent": bool(row["sent"]),
+        "brand": row["brand"],
+        "ss_cate_code": row["ss_cate_code"],
+        "send_state": row["send_state"],
+        "send_note": row["send_note"],
+        "sent_markets": _market_dict(_json(row["sent_markets"])),
+        "send_markets": _market_list(_json(row["send_markets"])),
+        "sent_at": int(row["sent_at"] or 0),
+        "missing": send_missing(row),
+        "gift_item_no": row["gift_item_no"],
+        "gift_price": row["gift_price"],
+        "gift_thumb": row["gift_thumb"],
+        "gift_why": row["gift_why"],
+        "gift_opt_code": row["gift_opt_code"],
+        "gift_opt_name": row["gift_opt_name"],
+        "gift_opt_count": int(row["gift_opt_count"] or 0),
+        "gift_check": not row["sent"] and not row["send_state"] and gift_needs_check(row),   # 자동 전송이면 «사은품 확인»
+        "banner_wait": bool(row["banner_wait"]),
+        "note": row["note"],
+        "created_at": int(row["created_at"] or 0),
+        "created_text": _kst_text(row["created_at"]),
+        "updated_at": int(row["updated_at"] or 0),
+    }
+
+
+def _before_guess(conn, x_user, item_no):
+    """원본 상품명·썸네일을 이 사람 기록에서 찾는다 — 작업 화면 신호 → 검색·공급사 목록 캐시. 못 찾은 칸은 ""."""
+    title = image = ""
+    for r in conn.execute("SELECT before_title, title, thumb FROM live_signals WHERE x_user=? AND item_no=?"
+                          " ORDER BY id DESC LIMIT 30", (x_user, item_no)):
+        title = title or r["before_title"] or r["title"]
+        image = image or r["thumb"]
+    if title and image:
+        return title, image
+    for r in conn.execute("SELECT payload FROM sourcing_cache WHERE x_user=? AND payload LIKE ? LIMIT 5",
+                          (x_user, '%%"item_no": "%s"%%' % item_no)):
+        found = _before_pick((_json(r["payload"]) or {}).get("items"), item_no)
+        title, image = title or found[0], image or found[1]
+    return title, image
+
+
+def _before_pick(items, item_no):
+    """도매매 목록(검색·공급사 상품)에서 이 상품의 (이름, 썸네일 화면 주소)."""
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and str(it.get("item_no") or "") == item_no:
+            return _text(it.get("title"), 200).strip(), _live_image(it.get("thumb"))
+    return "", ""
+
+
+def _before_fill(conn, x_user, row, guess=None):
+    """원본명·전 이미지가 빈 기록을 채워 둔다(빈 칸만) — 채웠으면 다시 읽은 줄, 아니면 그대로."""
+    if row["before_title"] and row["before_image"]:
+        return row
+    title, image = guess or _before_guess(conn, x_user, row["item_no"])
+    sets = [(k, v) for k, v in (("before_title", title), ("before_image", image)) if v and not row[k]]
+    if not sets:
+        return row
+    conn.execute("UPDATE curation_logs SET %s WHERE id=?" % ", ".join("%s=?" % k for k, _ in sets),
+                 [v for _, v in sets] + [row["id"]])
+    conn.commit()
+    return conn.execute("SELECT * FROM curation_logs WHERE id=?", (row["id"],)).fetchone()
+
+
+def _run_results(conn, x_user, since):
+    """최근 세트 완료 보고에서 제외·실패한 상품 → {상품번호: (시작 시각, state, 사유 키, 원문)} — 늦은 세트가 이긴다."""
+    out = {}
+    for run in conn.execute("SELECT started_at, results FROM schedule_runs WHERE x_user=? AND results!='' AND started_at>?"
+                            " ORDER BY started_at", (x_user, since)).fetchall():
+        try:
+            rows = json.loads(run["results"])
+        except ValueError:
+            continue
+        for no, v in (rows.items() if isinstance(rows, dict) else ()):
+            if isinstance(v, list) and len(v) >= 3 and v[0] in ("excluded", "failed"):
+                out[no] = (run["started_at"], v[0], v[1], v[2])
+    return out
+
+
+@app.get("/api/curation/list")
+def curation_list():
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    biz_id = _text(request.args.get("biz_id"), 64).strip()
+    if biz_id and not CURATION_BIZ_RE.match(biz_id):
+        return jsonify(ok=False, code="BAD_REQUEST", error="사업자 번호가 올바르지 않습니다."), 400
+    try:
+        offset = max(0, int(request.args.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = int(request.args.get("limit") or 10)
+    except (TypeError, ValueError):
+        limit = 10
+    limit = max(1, min(CURATION_PAGE_MAX, limit))
+    include_sent = str(request.args.get("include_sent") or "").strip().lower() in {
+        "1", "true", "yes", "on"}
+    state = _text(request.args.get("state"), 12).strip().lower() or "wait"
+    if state not in CURATION_FILTERS:
+        state = "wait"
+    where, args = "x_user=? AND archived=0", [x_user]
+    item_no = _item_no(request.args.get("item_no"))      # 저장 스크립트가 한 상품의 사은품을 읽는다
+    if item_no:
+        where += " AND item_no=?"
+        args.append(item_no)
+    if biz_id:
+        where += " AND biz_id=?"
+        args.append(biz_id)
+    base, base_args = where, list(args)
+    sent_where, sent_args = where + " AND sent=1", list(args)
+    if not include_sent:
+        where += " AND " + CURATION_FILTERS[state]
+    conn = db()
+    try:
+        # 7일 정리 — 전송 끝난(sent·partial) 지 오래된 기록은 지우지 않고 목록에서만 감춘다
+        conn.execute("UPDATE curation_logs SET archived=1 WHERE x_user=? AND archived=0"
+                     " AND send_state IN ('sent','partial') AND sent_at>0 AND sent_at<?",
+                     (x_user, now() - CURATION_ARCHIVE_DAYS * 86400))
+        conn.commit()
+        total = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE " + where,
+                             args).fetchone()["n"]
+        sent_hidden = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE " + sent_where,
+                                   sent_args).fetchone()["n"]
+        counts = {key: conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE %s AND %s" % (base, cond),
+                                    base_args).fetchone()["n"]
+                  for key, cond in CURATION_FILTERS.items()}
+        rows = conn.execute(
+            "SELECT * FROM curation_logs WHERE " + where +
+            " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+        rows = [_before_fill(conn, x_user, r) for r in rows]      # 원본이 빈 옛 기록 — 이 사람 신호·캐시로 채워 둔다
+        items = [curation_view(r) for r in rows]
+        why = _run_results(conn, x_user, now() - CURATION_ARCHIVE_DAYS * 86400) if items else {}
+        for it, r in zip(items, rows):
+            hit = why.get(r["item_no"])
+            if hit and hit[0] >= int(r["created_at"] or 0) - 3600:        # 이 기록을 만든 세트(또는 그 뒤)의 결과만
+                it["run_result"] = {"state": hit[1], "reason": hit[2], "text": hit[3]}
+        return jsonify(ok=True, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
+                       include_sent=include_sent, state=state, counts=counts, sent_hidden=sent_hidden,
+                       has_more=offset + len(rows) < total, items=items)
+    finally:
+        conn.close()
+
+
+def curation_writer(conn):
+    """적재 주체 — 앱이 붙인 X-User, 또는 NYANGAMO_AI_TOKEN 을 가진 호출(피클 AI·관리자)."""
+    expected = (os.environ.get("NYANGAMO_AI_TOKEN") or "").strip()
+    token = (request.headers.get("X-Nyangamo-Token") or "").strip()
+    if expected and token and token == expected:
+        data = request.get_json(silent=True) or {}
+        hint = _text(data.get("x_user"), 128).strip() or (request.headers.get("X-User") or "").strip()[:128]
+        if hint:
+            return hint, True
+        rows = conn.execute("SELECT x_user FROM user_state ORDER BY created_at LIMIT 2").fetchall()
+        return (rows[0]["x_user"] if len(rows) == 1 else ""), True
+    return user_key(), False
+
+
+@app.post("/api/curation/before")
+def curation_before():
+    """전/후 시트가 원본이 빈 기록을 열 때 — 이 사람 신호·캐시, 그래도 없으면 도매매 검색(상품번호)으로
+    원본명·썸네일을 찾아 기록에 채운다(한 번 채우면 다음부터 목록에 실려 온다)."""
+    data = request.get_json(silent=True) or {}
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND id=?",
+                           (x_user, _int_or_none(data.get("id") if isinstance(data, dict) else None))).fetchone()
+        if row is None:
+            return jsonify(ok=False, code="NOT_FOUND", error="가공 기록을 찾지 못했습니다."), 404
+        guess = _before_guess(conn, x_user, row["item_no"])
+        if not ((row["before_title"] or guess[0]) and (row["before_image"] or guess[1])) \
+                and rate_ok(conn, x_user, "curation_before", 20, 60):
+            message = second_call(conn, x_user, ("sourcing",), "domea_sourcing", {"q": row["item_no"], "page": 1},
+                                  deadline=time.time() + BEST100_BUDGET, read_timeout=BEST100_BUDGET)
+            if message.get("ok"):
+                res = message["res"]
+                raw = res.get("items") if isinstance(res.get("items"), list) else res.get("results")
+                found = _before_pick([sourcing_view(r) for r in raw or []], row["item_no"])
+                guess = (guess[0] or found[0], guess[1] or found[1])
+        row = _before_fill(conn, x_user, row, guess)
+        return jsonify(ok=True, before_title=row["before_title"], before_image=row["before_image"])
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/log")
+def curation_log():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        biz_id = _text(data.get("biz_id"), 64).strip()
+        if not CURATION_BIZ_RE.match(biz_id or ""):
+            return jsonify(ok=False, code="BAD_REQUEST", error="사업자 번호(biz_id)가 필요합니다."), 400
+        item_no = _item_no(data.get("item_no"))
+        if not item_no:
+            return jsonify(ok=False, code="BAD_REQUEST", error="상품번호(item_no)가 필요합니다."), 400
+        after_title = _text(data.get("after_title"), 200).strip()
+        if not after_title:
+            return jsonify(ok=False, code="BAD_REQUEST", error="새 상품명(after_title)이 필요합니다."), 400
+        if not via_token and not rate_ok(conn, x_user, "curation_log", 120, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+
+        before_title = _text(data.get("before_title"), 200).strip()
+        had = conn.execute("SELECT before_image, after_title FROM curation_logs WHERE x_user=? AND biz_id=? AND item_no=?",
+                           (x_user, biz_id, item_no)).fetchone()
+        if had and before_title == had["after_title"]:
+            before_title = ""        # 이미 가공한 상품을 다시 읽어 온 값 — 우리가 지은 이름은 원본명이 아니다
+        after_bytes = _int_or_none(data.get("after_bytes"))
+        after_bytes = _euc_bytes(after_title) if not isinstance(after_bytes, int) or after_bytes <= 0 \
+            else max(0, min(300, after_bytes))
+        keywords = _curation_keywords(data.get("keywords"))
+        gift_enabled = bool(data.get("gift_enabled"))
+        gift_summary = _text(data.get("gift_summary"), 80).strip()
+        given = set(data) - ({"before_title"} if not before_title else set())   # 빈 원본명으로 지우지 않는다
+        gift_no = _item_no(data.get("gift_item_no"))
+        if "gift_item_no" in data:          # AI 가 고른 사은품(가이드 «사은품 고르기») — 빈 값이면 안 고름
+            if gift_no and not gift_no.isdigit():
+                return jsonify(ok=False, code="BAD_REQUEST", error="사은품 상품번호는 숫자입니다."), 400
+            gift_enabled, gift_summary = bool(gift_no), _label(data.get("gift_title"), 80) if gift_no else ""
+            given |= {"gift_enabled", "gift_summary", "gift_price", "gift_thumb", "gift_why",
+                      "gift_opt_code", "gift_opt_name", "gift_opt_count"}
+        if gift_enabled and not gift_summary:
+            gift_summary = "사은품"
+        images = {}
+        for slot, keys in (("before", ("before_image", "before_image_url")),
+                           ("after", ("after_image", "after_image_url")),
+                           ("crop", ("crop_image", "crop_image_url")),
+                           ("banner", ("banner_image", "banner_image_url"))):
+            value = ""
+            for key in keys:
+                if data.get(key):
+                    value = data.get(key)
+                    break
+            if slot == "before" and had and had["before_image"] and str(value).lower().startswith("http"):
+                value = ""           # 원본은 바뀌지 않는다 — 스크립트가 매번 실어 와도 다시 받지 않는다(응답 시간)
+            images[slot] = _curation_image(value, item_no, slot)
+
+        send_fields, send_err = _send_fields(data)
+        if send_err:
+            return jsonify(ok=False, code="BAD_REQUEST", error=send_err), 400
+        # 보낸 항목만 덮어쓴다 — 빠진 항목은 INSERT 기본값 / 기존 값을 그대로 둔다.
+        market_status = _text(data.get("market_status"), 60).strip()
+        offered = {
+            "supplier_id": _text(data.get("supplier_id"), 64).strip(),
+            "supplier_nick": _text(data.get("supplier_nick"), 80).strip(),
+            "seller_name": _text(data.get("seller_name"), 80).strip(),
+            "dome_no": _text(data.get("dome_no"), 40).strip(),
+            "before_title": before_title,
+            "after_bytes": after_bytes,
+            "category": _text(data.get("category"), 120).strip(),
+            "supply_price": _int_or_none(data.get("supply_price")),
+            "sale_price": _int_or_none(data.get("sale_price")),
+            "keywords": json.dumps(keywords, ensure_ascii=False),
+            "gift_enabled": 1 if gift_enabled else 0,
+            "gift_summary": gift_summary or "없음",
+            "gift_item_no": gift_no if gift_enabled else "",
+            "gift_price": _gift_price(data.get("gift_price")) if gift_no else None,
+            "gift_thumb": _https_url(data.get("gift_thumb")) if gift_no else "",
+            "gift_why": gift_why_text(data.get("gift_why")),
+            **{"gift_" + k: v for k, v in gift_option(data if gift_no else {}, "gift_").items()},
+            "market_status": market_status,
+            "note": _text(data.get("note"), 200).strip(),
+            # 배너에 쓴 강조색 — 팔레트 이름이나 #RRGGBB 로 받아 색으로 남긴다(auto 는 «고른 색»이 아니라 버린다)
+            "banner_color": (lambda c: c if c and c != "auto" else "")(banner_color_of(data.get("banner_color"))),
+        }
+        offered.update(send_fields)
+        if "market_status" in data:
+            # 전송 완료로 바뀌면 목록에서 감추도록 표시를 같이 바꿔 둔다
+            offered["sent"] = 1 if is_sent_status(market_status) else 0
+        ts = now()
+        row = conn.execute(
+            "SELECT * FROM curation_logs WHERE x_user=? AND biz_id=? AND item_no=?",
+            (x_user, biz_id, item_no)).fetchone()
+        if row is None:
+            cols = {"x_user": x_user, "biz_id": biz_id, "item_no": item_no,
+                    "after_title": after_title,
+                    "before_image": images["before"], "after_image": images["after"],
+                    "crop_image": images["crop"], "banner_image": images["banner"],
+                    "created_at": ts, "updated_at": ts}
+            cols.update(offered)
+            cur = conn.execute(
+                "INSERT INTO curation_logs(%s) VALUES(%s)"
+                % (", ".join(cols.keys()), ", ".join("?" for _ in cols)),
+                list(cols.values()))
+            item_id, created = cur.lastrowid, True
+        else:
+            sets, args = ["after_title=?", "after_bytes=?"], [after_title, after_bytes]
+            for key, value in offered.items():
+                if key == "after_bytes":              # 위에서 제목과 함께 넣었다
+                    continue
+                if key == "sent" or key in given:    # 보낸 항목만(sent 는 market_status 를 따라간다)
+                    sets.append("%s=?" % key)
+                    args.append(value)
+            for slot in ("before", "after", "crop", "banner"):   # 이미지가 없으면 기존 것을 지우지 않는다
+                if images[slot]:
+                    sets.append("%s_image=?" % slot)
+                    args.append(images[slot])
+            sets.append("updated_at=?")
+            args.append(ts)
+            args.append(row["id"])
+            conn.execute("UPDATE curation_logs SET " + ", ".join(sets) + " WHERE id=?", args)
+            item_id, created = row["id"], False
+        saved = _before_fill(conn, x_user, conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone())
+        # 자동 전송(맞춤설정 auto_send)이면 필수값이 다 찬 기록을 바로 전송 대기로 올린다
+        # (같은 타겟으로 고른 사은품은 남겨 둔다 — 화면 «사은품 확인» 배지, 사용자가 [선택 전송])
+        if row is not None and row["gift_item_no"] != saved["gift_item_no"]:
+            gift_send_hold(conn, x_user, item_id)
+            saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
+        if (not saved["sent"] and not saved["send_state"] and not send_missing(saved) and not gift_needs_check(saved)
+                and _settings_values(_settings_row(conn, x_user))["auto_send"]):
+            conn.execute("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?",
+                         (ts, item_id))
+            saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
+        conn.commit()
+        # 저장할 때마다 이 사람 기록을 7일·최신 200건으로 굴린다(참조 끊긴 이미지도 함께).
+        pruned = prune_curation_logs(conn, x_user)
+        live_record_quiet(conn, x_user, "done", item_no=item_no, before_title=saved["before_title"],
+                          after_title=saved["after_title"], thumb=saved["before_image"],
+                          after_thumb=saved["after_image"])
+        live_auto(conn, x_user, _live_count(*(("이미지 저장", "image") if images["after"] else ("상품명 저장", "logged"))), item_no)
+        return jsonify(ok=True, created=created, item=curation_view(saved), pruned=pruned)
+    finally:
+        conn.close()
+
+
+def delete_queue_view(row):
+    return {
+        "id": int(row["id"]),
+        "biz_id": row["biz_id"],
+        "item_no": row["item_no"],
+        "dome_no": row["dome_no"],
+        "seller_id": row["seller_id"],
+        "seller_name": row["seller_name"],
+        "title": row["title"],
+        "status": row["status"],
+        "requested_at": int(row["requested_at"] or 0),
+        "requested_text": _kst_text(row["requested_at"]),
+        "done_at": int(row["done_at"] or 0),
+        "note": row["note"],
+    }
+
+
+def _delete_ids(raw, limit=CURATION_DELETE_MAX):
+    """지울 항목 id 목록 — 숫자만, 중복 제거, 상한까지."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for value in raw:
+        num = _int_or_none(value)
+        if num is not None and num > 0 and num not in out:
+            out.append(num)
+        if len(out) >= limit:
+            break
+    return out
+
+
+@app.post("/api/curation/delete")
+def curation_delete():
+    """전송전 가공내역에서 고른 항목을 지우고, 마이박스 삭제 큐에 «대기»로 넣는다.
+
+    실제 마이박스 삭제는 피클(스피드고 스크립트)이 delete-queue 를 읽어서 하고,
+    끝난 뒤 ack 로 완료 처리한다. 여기서는 기록만 지운다.
+    """
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        ids = _delete_ids(data.get("ids"))
+        if not ids:
+            return jsonify(ok=False, code="BAD_REQUEST", error="지울 항목(ids)이 필요합니다."), 400
+        if not via_token and not rate_ok(conn, x_user, "curation_delete", 60, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        marks = ", ".join("?" for _ in ids)
+        rows = conn.execute(
+            "SELECT * FROM curation_logs WHERE x_user=? AND id IN (%s)" % marks,
+            [x_user] + ids).fetchall()
+        if not rows:
+            return jsonify(ok=False, code="NOT_FOUND", error="지울 항목을 찾지 못했습니다."), 404
+        ts = now()
+        queued = []
+        for row in rows:
+            seller_id = _text(row["supplier_id"], 64)
+            seller_name = _text(row["seller_name"], 80) or _text(row["supplier_nick"], 80)
+            title = _text(row["after_title"], 200) or _text(row["before_title"], 200)
+            dome_no = _text(row["dome_no"], 40)
+            exists = conn.execute(
+                "SELECT id FROM curation_delete_queue WHERE x_user=? AND biz_id=? AND item_no=?",
+                (x_user, row["biz_id"], row["item_no"])).fetchone()
+            if exists is None:
+                conn.execute(
+                    "INSERT INTO curation_delete_queue(x_user, biz_id, item_no, dome_no, seller_id,"
+                    " seller_name, title, status, requested_at, done_at, note)"
+                    " VALUES(?,?,?,?,?,?,?,'pending',?,0,'')",
+                    (x_user, row["biz_id"], row["item_no"], dome_no, seller_id, seller_name, title, ts))
+            else:
+                conn.execute(
+                    "UPDATE curation_delete_queue SET dome_no=?, seller_id=?, seller_name=?, title=?,"
+                    " status='pending', requested_at=?, done_at=0 WHERE id=?",
+                    (dome_no, seller_id, seller_name, title, ts, exists["id"]))
+            queued.append({"item_no": row["item_no"], "dome_no": dome_no,
+                           "biz_id": row["biz_id"], "seller_id": seller_id,
+                           "seller_name": seller_name})
+        deleted_ids = [int(row["id"]) for row in rows]
+        conn.execute("DELETE FROM curation_logs WHERE x_user=? AND id IN (%s)"
+                     % ", ".join("?" for _ in deleted_ids), [x_user] + deleted_ids)
+        conn.commit()
+        remaining = conn.execute(
+            "SELECT COUNT(*) AS n FROM curation_logs WHERE x_user=? AND sent=0",
+            (x_user,)).fetchone()["n"]
+        pending = conn.execute(
+            "SELECT COUNT(*) AS n FROM curation_delete_queue WHERE x_user=? AND status='pending'",
+            (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, deleted=deleted_ids, count=len(deleted_ids),
+                       deleted_mybox_pending=queued, delete_queue_pending=pending,
+                       total=remaining)
+    finally:
+        conn.close()
+
+
+@app.get("/api/curation/delete-queue")
+def curation_delete_queue():
+    """마이박스 삭제 대기 목록 — 피클의 스피드고 스크립트가 이걸 읽어 실제 삭제를 한다."""
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        status = _text(request.args.get("status"), 12).strip().lower() or "pending"
+        if status not in ("pending", "done", "failed", "all"):
+            status = "pending"
+        try:
+            limit = int(request.args.get("limit") or 50)
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(CURATION_DELETE_MAX, limit))
+        where, args = "x_user=?", [x_user]
+        if status != "all":
+            where += " AND status=?"
+            args.append(status)
+        rows = conn.execute(
+            "SELECT * FROM curation_delete_queue WHERE " + where +
+            " ORDER BY requested_at, id LIMIT ?", args + [limit]).fetchall()
+        pending = conn.execute(
+            "SELECT COUNT(*) AS n FROM curation_delete_queue WHERE x_user=? AND status='pending'",
+            (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, status=status, pending=pending, count=len(rows),
+                       items=[delete_queue_view(r) for r in rows])
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/delete-queue/ack")
+def curation_delete_queue_ack():
+    """삭제 큐의 항목을 완료/실패로 표시한다 — 스피드고에서 실제로 지운 뒤 부른다."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        status = _text(data.get("status"), 12).strip().lower() or "done"
+        if status not in ("done", "failed", "pending"):
+            return jsonify(ok=False, code="BAD_REQUEST",
+                           error="status 는 done · failed · pending 중 하나입니다."), 400
+        note = _text(data.get("note"), 200)
+        ids = _delete_ids(data.get("ids"))
+        if not ids and data.get("id") is not None:
+            ids = _delete_ids([data.get("id")])
+        if not ids:
+            item_no = _item_no(data.get("item_no"))
+            biz_id = _text(data.get("biz_id"), 64).strip()
+            if not item_no:
+                return jsonify(ok=False, code="BAD_REQUEST",
+                               error="ids 또는 item_no 가 필요합니다."), 400
+            where, args = "x_user=? AND item_no=?", [x_user, item_no]
+            if biz_id:
+                where += " AND biz_id=?"
+                args.append(biz_id)
+            found = conn.execute("SELECT id FROM curation_delete_queue WHERE " + where,
+                                 args).fetchall()
+            ids = [int(r["id"]) for r in found]
+            if not ids:
+                return jsonify(ok=False, code="NOT_FOUND",
+                               error="삭제 큐에서 그 항목을 찾지 못했습니다."), 404
+        marks = ", ".join("?" for _ in ids)
+        ts = now()
+        conn.execute(
+            "UPDATE curation_delete_queue SET status=?, done_at=?, note=? WHERE x_user=?"
+            " AND id IN (%s)" % marks,
+            [status, 0 if status == "pending" else ts, note, x_user] + ids)
+        conn.commit()
+        pending = conn.execute(
+            "SELECT COUNT(*) AS n FROM curation_delete_queue WHERE x_user=? AND status='pending'",
+            (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, acked=ids, count=len(ids), pending=pending)
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# 마켓 전송 — 전송전 가공내역 [선택 전송] → 전송 대기(send_state=queued) → 피클이
+# send-queue 를 읽어 스피드고로 보내고 ack 로 결과를 남긴다 (guides/speedgo-curation-rules.md §6)
+# --------------------------------------------------------------------------
+@app.post("/api/curation/fields")
+def curation_fields():
+    """전송 필수값(브랜드명·스마트스토어 카테고리 코드)만 고친다 — 확인 시트의 [저장]."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        item_id = _int_or_none(data.get("id"))
+        fields, err = _send_fields(data)
+        if err or not item_id or not fields:
+            return jsonify(ok=False, code="BAD_REQUEST",
+                           error=err or "id 와 brand · ss_cate_code 중 하나가 필요합니다."), 400
+        if not via_token and not rate_ok(conn, x_user, "curation_fields", 120, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        sets = ", ".join("%s=?" % key for key in fields)
+        cur = conn.execute("UPDATE curation_logs SET %s, updated_at=? WHERE x_user=? AND id=?" % sets,
+                           list(fields.values()) + [now(), x_user, item_id])
+        if not cur.rowcount:
+            return jsonify(ok=False, code="NOT_FOUND", error="그 항목을 찾지 못했습니다."), 404
+        conn.commit()
+        row = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
+        return jsonify(ok=True, item=curation_view(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/send-queue")
+def curation_send_queue_add():
+    """고른 항목을 전송 대기로 올린다 — 필수값이 빠진 항목이 하나라도 있으면 아무것도 올리지 않는다."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        ids = _delete_ids(data.get("ids"))
+        if not ids:
+            return jsonify(ok=False, code="BAD_REQUEST", error="보낼 항목(ids)이 필요합니다."), 400
+        if not via_token and not rate_ok(conn, x_user, "curation_send", 60, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        rows = conn.execute(
+            "SELECT * FROM curation_logs WHERE x_user=? AND (sent=0 OR send_state='partial') AND id IN (%s)"
+            % ", ".join("?" for _ in ids), [x_user] + ids).fetchall()
+        if not rows:
+            return jsonify(ok=False, code="NOT_FOUND", error="보낼 항목을 찾지 못했습니다."), 404
+        lacking = [{"id": int(r["id"]), "item_no": r["item_no"], "missing": send_missing(r)}
+                   for r in rows if send_missing(r)]
+        if lacking:
+            return jsonify(ok=False, code="MISSING_FIELDS", items=lacking,
+                           error="필수값이 빠진 항목이 %d건 있습니다." % len(lacking)), 400
+        queued = [int(r["id"]) for r in rows]
+        asked = _market_list(data.get("markets"))
+        for r in rows:
+            # 부분완료 재전송 = 아직 안 간 마켓만(고른 마켓이 없으면 기록에서 실패한 마켓)
+            done = _market_dict(_json(r["sent_markets"]))
+            todo = asked or ([m for m, ok in done.items() if not ok] if r["send_state"] == "partial" else [])
+            todo = [m for m in todo if not done.get(m)]
+            conn.execute("UPDATE curation_logs SET send_state='queued', send_note='', send_queued_at=?,"
+                         " send_markets=? WHERE id=?",
+                         (now(), json.dumps(todo) if todo else "", int(r["id"])))
+        conn.commit()
+        waiting = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE x_user=?"
+                               " AND send_state='queued'", (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, queued=queued, count=len(queued), waiting=waiting)
+    finally:
+        conn.close()
+
+
+@app.get("/api/curation/send-queue")
+def curation_send_queue():
+    """전송 대기 목록 — 피클이 읽어 스피드고로 보낸다(오래 기다린 것부터, 최대 50건).
+    사은품을 바꿔 배너·대표이미지를 다시 만들 상품은 빼고 held 로 센다 — 재생성 ack 가 오면 저절로 실린다."""
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        rows = conn.execute(
+            "SELECT * FROM curation_logs WHERE x_user=? AND send_state='queued' AND banner_wait=0"
+            " ORDER BY send_queued_at, id LIMIT 50", (x_user,)).fetchall()
+        held = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE x_user=? AND send_state='queued'"
+                            " AND banner_wait=1", (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, count=len(rows), held=held, items=[curation_view(r) for r in rows])
+    finally:
+        conn.close()
+
+
+@app.get("/api/curation/send-status")
+def curation_send_status():
+    """[선택 전송] 진행 카드 — 보낸 번호들의 전송 상태만(가볍게). 끝난 것은 «대기» 목록에서 빠져 여기서 읽는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    ids = _delete_ids((request.args.get("ids") or "").split(",")[:CURATION_STATUS_MAX], CURATION_STATUS_MAX)
+    if not ids:
+        return jsonify(ok=False, code="BAD_REQUEST", error="ids 가 필요합니다."), 400
+    conn = db()
+    try:
+        rows = conn.execute(
+            "SELECT id, item_no, send_state, send_note, sent_markets, updated_at FROM curation_logs"
+            " WHERE x_user=? AND id IN (%s)" % ", ".join("?" for _ in ids), [x_user] + ids).fetchall()
+        return jsonify(ok=True, now=now(), items=[
+            {"id": int(r["id"]), "item_no": r["item_no"], "send_state": r["send_state"] or "",
+             "send_note": _text(r["send_note"], 80), "sent_markets": _market_dict(_json(r["sent_markets"])),
+             "updated_at": int(r["updated_at"] or 0)} for r in rows])
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/send-queue/ack")
+def curation_send_queue_ack():
+    """전송 진행·결과 {ids | item_nos(+biz_id), status?, note?, markets?}
+    sending = 보내기 시작 · done = 전송완료 · failed = 모든 마켓 실패(사유 한 줄).
+    markets = {마켓: {ok, note}} 이 오면 상품마다 기록에 합쳐 상태를 정한다 —
+    전부 성공 sent · 일부 성공 partial(목록 «대기»에서 빠지고 빠진 마켓만 [재전송]) · 전부 실패 failed.
+    item_nos 는 냥아모 밖(스크립트·스피드고 직접)으로 보낸 상품도 전송 완료를 찍게 한다."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        status = _text(data.get("status") or data.get("state"), 12).strip().lower()
+        status = "done" if status == "sent" else status
+        raw_markets = data.get("markets") if isinstance(data.get("markets"), dict) else {}
+        markets = _market_dict(raw_markets)
+        if markets and status != "sending":
+            status = "markets"
+        ids = _delete_ids(data.get("ids"))
+        raw_nos = data.get("item_nos") if isinstance(data.get("item_nos"), list) else []
+        nos = list(dict.fromkeys(n for n in (_item_no(v) for v in raw_nos[:CURATION_DELETE_MAX]) if n))
+        if status not in ("sending", "done", "failed", "markets") or not (ids or nos):
+            return jsonify(ok=False, code="BAD_REQUEST",
+                           error="ids 또는 item_nos 와 status(sending · done · failed)가 필요합니다."), 400
+        picks, args = [], [x_user]
+        if ids:
+            picks.append("id IN (%s)" % ", ".join("?" for _ in ids))
+            args += ids
+        if nos:
+            picks.append("item_no IN (%s)" % ", ".join("?" for _ in nos))
+            args += nos
+        where = "x_user=? AND (%s)" % " OR ".join(picks)
+        biz_id = _text(data.get("biz_id"), 64).strip()
+        if biz_id:
+            where += " AND biz_id=?"
+            args.append(biz_id)
+        if status == "markets":
+            notes = "; ".join(
+                "%s %s" % (m, _text(v.get("note"), 60).strip()) for m, v in raw_markets.items()
+                if m in markets and not markets[m] and isinstance(v, dict) and _text(v.get("note"), 60).strip())
+            count, all_sent = 0, []
+            for row in conn.execute("SELECT id, item_no, sent_markets FROM curation_logs WHERE " + where, args).fetchall():
+                merged = _market_dict(_json(row["sent_markets"]))
+                for m, ok in markets.items():
+                    merged[m] = ok or merged.get(m) is True     # 한 번 간 마켓은 실패로 되돌리지 않는다
+                good = [m for m, ok in merged.items() if ok]
+                state = "sent" if len(good) == len(merged) else "partial" if good else "failed"
+                conn.execute(
+                    "UPDATE curation_logs SET sent_markets=?, send_markets='', send_state=?, sent=?,"
+                    " market_status=CASE WHEN ? THEN '전송완료' ELSE market_status END, send_note=?,"
+                    " sent_at=?, updated_at=? WHERE id=?",
+                    (json.dumps(merged), state, 1 if good else 0, 1 if good else 0,
+                     "" if state == "sent" else (notes or _text(data.get("note"), 120).strip())[:120],
+                     now(), now(), int(row["id"])))
+                count += 1
+                if state == "sent":
+                    all_sent.append(row["item_no"])
+            conn.commit()
+            return jsonify(ok=True, status="markets", count=count, queue=queue_sent_sync(conn, x_user, all_sent))
+        if status == "done":
+            sets, vals = "market_status='전송완료', sent=1, send_state='sent', send_note='', send_markets='', sent_at=?", [now()]
+        elif status == "failed":
+            sets, vals = "send_state='failed', send_note=?", [_text(data.get("note"), 120).strip()]
+        else:
+            sets, vals = "send_state='sending', send_note=''", []
+            where += " AND (sent=0 OR send_state='queued')"
+        cur = conn.execute("UPDATE curation_logs SET %s, updated_at=? WHERE %s" % (sets, where), vals + [now()] + args)
+        conn.commit()
+        if status != "done":
+            return jsonify(ok=True, status=status, count=cur.rowcount)
+        all_sent = [r["item_no"] for r in conn.execute("SELECT item_no FROM curation_logs WHERE " + where, args).fetchall()]
+        return jsonify(ok=True, status=status, count=cur.rowcount, queue=queue_sent_sync(conn, x_user, all_sent))
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# 재생성 요청 큐 — 전후 비교 [재생성] → POST api/curation/regen 으로 쌓고, 링크는 고정 문구
+# «냥아모: 재생성 요청 처리해 줘» 하나. 피클은 GET api/curation/regen 으로 읽어 그 상품의 그 단계만
+# 다시 하고(guides/speedgo-curation-rules.md §6.2) ack 로 지운다. 같은 상품·단계는 한 줄로 합친다.
+# --------------------------------------------------------------------------
+REGEN_PARTS = {"name": "상품명", "image": "대표이미지", "banner": "상단 배너", "thumb": "대표이미지 사은품 다시 얹기", "all": "상품명·대표이미지·상단 배너 전체"}
+GIFT_REDO_PARTS = ("banner", "thumb")     # 사은품이 바뀌면 둘 다 — 다 끝나야 전송 보류가 풀린다
+REGEN_MAX = 50              # 사람당 쌓아 두는 요청 상한
+
+
+def regen_view(row):
+    return {"id": int(row["id"]), "biz_id": row["biz_id"], "item_no": row["item_no"], "part": row["part"],
+            "part_label": REGEN_PARTS.get(row["part"], row["part"]), "created_at": int(row["created_at"] or 0)}
+
+
+@app.post("/api/curation/regen")
+def curation_regen_add():
+    """{id 또는 item_no(+biz_id), part} — 가공 기록이 있는 상품만 받는다."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        part = _text(data.get("part"), 12).strip()
+        item_id, item_no = _int_or_none(data.get("id")), _item_no(data.get("item_no"))
+        if part not in REGEN_PARTS or not (item_id or item_no):
+            return jsonify(ok=False, code="BAD_REQUEST",
+                           error="id 또는 item_no 와 part(name · image · banner · thumb · all)가 필요합니다."), 400
+        if not via_token and not rate_ok(conn, x_user, "curation_regen", 30, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        if item_id:
+            row = conn.execute("SELECT biz_id, item_no FROM curation_logs WHERE x_user=? AND id=?",
+                               (x_user, item_id)).fetchone()
+        else:
+            biz_id = _text(data.get("biz_id"), 64).strip()
+            row = conn.execute("SELECT biz_id, item_no FROM curation_logs WHERE x_user=? AND item_no=?"
+                               + (" AND biz_id=?" if biz_id else "") + " ORDER BY updated_at DESC LIMIT 1",
+                               [x_user, item_no] + ([biz_id] if biz_id else [])).fetchone()
+        if row is None:
+            return jsonify(ok=False, code="NOT_FOUND", error="그 가공 기록을 찾지 못했습니다."), 404
+        key = (x_user, row["biz_id"], row["item_no"], part)
+        found = conn.execute("SELECT * FROM curation_regen WHERE x_user=? AND biz_id=? AND item_no=? AND part=?",
+                             key).fetchone()
+        if found is None:
+            count = conn.execute("SELECT COUNT(*) AS n FROM curation_regen WHERE x_user=?", (x_user,)).fetchone()["n"]
+            if count >= REGEN_MAX:
+                return jsonify(ok=False, code="QUEUE_FULL",
+                               error="재생성 요청이 %d건 쌓여 있어요. 피클이 처리한 뒤 다시 눌러 주세요." % REGEN_MAX), 409
+            cur = conn.execute("INSERT INTO curation_regen(x_user, biz_id, item_no, part, created_at) VALUES(?,?,?,?,?)",
+                               key + (now(),))
+            conn.commit()
+            found = conn.execute("SELECT * FROM curation_regen WHERE id=?", (cur.lastrowid,)).fetchone()
+        pending = conn.execute("SELECT COUNT(*) AS n FROM curation_regen WHERE x_user=?", (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, request=regen_view(found), pending=pending)
+    finally:
+        conn.close()
+
+
+@app.get("/api/curation/regen")
+def curation_regen_list():
+    """쌓인 재생성 요청(오래된 것부터) — 피클이 읽어 처리한다."""
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        rows = conn.execute("SELECT * FROM curation_regen WHERE x_user=? ORDER BY created_at, id LIMIT ?",
+                            (x_user, REGEN_MAX)).fetchall()
+        return jsonify(ok=True, count=len(rows), items=[regen_view(r) for r in rows])
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/regen/ack")
+def curation_regen_ack():
+    """{ids:[…]} — 처리한 요청을 지운다(done)."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        ids = _delete_ids(data.get("ids"), REGEN_MAX)
+        if not ids:
+            return jsonify(ok=False, code="BAD_REQUEST", error="ids 가 필요합니다."), 400
+        marks = ", ".join("?" for _ in ids)
+        cur = conn.execute("DELETE FROM curation_regen WHERE x_user=? AND id IN (%s)" % marks, [x_user] + ids)
+        conn.execute("UPDATE curation_logs SET banner_wait=0 WHERE x_user=? AND banner_wait=1 AND (biz_id, item_no) NOT IN"
+                     " (SELECT biz_id, item_no FROM curation_regen WHERE x_user=? AND part IN (?,?))", (x_user, x_user) + GIFT_REDO_PARTS)
+        conn.commit()
+        left = conn.execute("SELECT COUNT(*) AS n FROM curation_regen WHERE x_user=?", (x_user,)).fetchone()["n"]
+        return jsonify(ok=True, done=cur.rowcount, pending=left)
+    finally:
+        conn.close()

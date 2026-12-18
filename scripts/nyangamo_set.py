@@ -1,0 +1,1319 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""세트 묶음 명령 — 세트 시작(블록·결제·작업 폴더·사은품)과 진행 보고를 명령이 스스로 한다.
+
+AI 가 작업 화면 신호를 기억하지 않아도 되게, 일을 하는 명령이 끝날 때 작업 폴더를 훑어(sync) 새로 생긴 결과만 보낸다.
+Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩) — 피클 셸은 명령이 끝나면 뒤 프로세스를 정리한다(nohup·setsid 모두 · 실측 확정 — 다시 시험하지 않는다).
+
+    start [--run ID] [--dir 폴더] [--biz ID] [--scheduled] [--skip-clean] [--new]
+                    건너뛸지 확인 → 블록 받기 → 세트권 결제 → 작업 폴더 → 사은품 후보 → «다음에 할 일» 출력.
+                    끊기거나 «다시 실행»이 나오면 같은 명령을 그대로 — 같은 번호로 이어지고 결제는 한 번뿐이다.
+    sync            작업 폴더에서 지난번 이후 새로 생긴 결과만 작업 화면에 보낸다(이 폴더 스크립트들은 스스로 부른다)
+    names --file F  상품명 일부(몇 개든 — 보통 10개씩)를 content.json 에 합치고 카드에 새 이름을 올린다(- 는 stdin)
+    banner --item-no N --title 1줄 [--title 2줄] --color 강조색 [--desc 사은품 설명]… [--point 이유 ×3]
+    banner --file F 상단 배너(banners/<번호>.jpg). 사은품 이름·사진은 고른 기록(pick_<번호>.json 등)에서 스스로 — 손으로 넘기지 않는다.
+                    사은품 없음이면 --point 3개. 파일은 [{no, title:[…], color, desc?, points?, gift_label?}](- 는 stdin)
+                    사은품 이름 = why 끝 칸(또는 gift_label) «수식어+지칭어» 1~3단어·16자 — 단어가 모두 원 상품명에 있어야 한다
+    flow-start --item-no N              Flow 생성을 건 시각을 남긴다(한 상품만 다시 걸 때 · 한 번에 올린 세트는 flow-watch 가 적는다)
+    flow-watch --dir 폴더 [--max 280]   Flow 도구가 그림을 내려받는 폴더를 보며 도착할 때마다 · 안 바뀌어도 30초마다(다 온 뒤에도) 작업 화면에 알리고
+                    상품마다 도착 시각을 적는다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
+    image-done --item-no N --file F [--from crop]   받은 Flow 그림(또는 상세 컷 크롭)을 폴더에 넣고 보고한다
+    flow-fail --item-no N | --all --reason quota|policy|timeout|login|error|no_tool --note "Flow 가 띄운 문구"
+                    Flow 가 막힌 기록 — 이것이 있어야 자체 AI 가 돈다. --all 은 계정이 막힌 때(quota·login)·도구 주소를 못 받은 때(no_tool)만
+    image-prompt --item-no N --type "<영어 일반 명칭>" [--size "<크기>"]
+                    자체 AI 대표이미지 프롬프트 파일을 만든다(냥AI 마켓 원문 + 앞 한 줄) → 경로 출력. 내용 그대로 이미지 명령에
+    image --item-no N [--out 파일] -- <자체 AI 이미지 명령 그대로>
+                    명령을 그대로 돌리고 끝나면 그 1건을 보고한다. 종료코드도 그대로. 여러 개를 동시에 돌려도 된다.
+                    Flow 를 켠 세트에서 그 상품의 flow-fail 기록이 없으면 돌리지 않는다(종료코드 16)
+    status [--full] 어디까지 됐나 — 상품별 남은 것과 단계별 걸린 시간은 --full(끝난 세트는 늘 전체)
+    watch [--max 240]   선택: 앞에서 기다리며 sync 를 되풀이한다(300초 안에 끝남)
+
+종료코드: 0 정상 · 2 사용법 · 3 연결 실패(같은 명령 다시) · 10 건너뜀(목표·휴식·이미 도는 중) · 11 받을 블록 없음
+          · 12 세트권 모자람 · 13 공간 확보 먼저 · 14 기다렸다 같은 명령 다시 · 15 중단·블록 잃음 · 16 Flow 부터 · image 는 감싼 명령의 종료코드
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live_signal  # noqa: E402
+import install_config  # noqa: E402
+from install_config import INSTALL_DIR, install_lock, is_release, os_lock as _os_lock, os_unlock as _os_unlock  # noqa: E402
+
+# 작업 폴더의 파일 이름 규칙은 여기 한 곳
+LAYOUT = {
+    "content": "content.json",          # 상품명(한 번에 또는 names 로 나눠서)
+    "batch": "batch.json",              # speedgo_batch_apply.py 입력 — 이름을 여기서도 읽는다
+    "pools": "pools.jsonl",             # 네이버 파싱, 상품당 한 줄 {"no": …}
+    "image": "final/{no}.png",          # 사은품 없는 원본 — 고치지 않는다
+    "thumb": "final_gift/{no}.jpg",     # 원본에 사은품을 얹은 것(올리는 그림) — 언제든 원본에서 다시 만든다
+    "banner": "banners/{no}.jpg",
+    "gifts": "gifts.json",              # 사은품 후보 응답
+    "pick": "pick_{no}.json",
+    "state": ".set.json",
+    "lock": ".set.lock",
+    "stop": "STOP",
+    "prompt": "prompts/{no}.txt",       # 자체 AI 대표이미지 프롬프트(image-prompt 가 만든다)
+}
+ROOT = os.environ.get("NYANGAMO_WORK") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work")
+KST = timezone(timedelta(hours=9))
+START_BUDGET = 40                       # start 가 새 요청을 시작하는 마지막 초(셸 기본 60초)
+NEXT_GUIDE = os.path.join(INSTALL_DIR, "guides", "set-next.md")
+NEXT_PARTS = ("flow", "no_tool", "own", "early", "end", "note", "gift_done", "gift_wait", "gift_none")
+FETCH_LIMIT = 15 * 60                   # 블록 목록을 기다리는 전체 시간(지침 §7.3)
+CHECK_GAP, LEASE_GAP = 60, 8 * 60       # 중단·끝 확인 · 블록 점유(2시간) 연장 간격
+LOCK_WAIT = 30
+GIFT_TRIES = 4
+WATCH_MAX, WATCH_GAP, WATCH_TAIL = 280, 8, 30
+FLOW_FILE = re.compile(r"^(\d{5,10})(?:\D[^.]*)?\.(png|jpe?g|webp)$", re.I)     # Flow 도구가 내려받은 그림 «<상품번호>.png»(같은 이름이면 «… (1).png»)
+FLOW_COPY = re.compile(r"(?:-\d+| ?\(\d+\))\.\w+$")      # 같은 그림을 두 번 받아 붙은 꼬리 «-2»·«(1)» — 꼬리 없는 원본을 먼저 쓴다(실측)
+FLOW_BEAT, FLOW_GAP, FLOW_WATCH_MAX, FLOW_STALE = 30, 5, 2 * 3600, 90   # 신호 간격 · 폴더 보는 간격 · 뒤에서 도는 상한 · 감시가 죽었다고 볼 때
+# Flow 도구(v0.25)는 1장씩 만들고(장당 평균 105초) 다 끝난 뒤에 몰아 내려받는다 — 자동 받기가 일부(1~8번)에서 멈춘 적이 있다(피클 실측)
+FLOW_PER, FLOW_STUCK = 105, 120
+# shortcut: 피클 자체 AI 쿨타임 실제 값을 모른다(피클에 묻는 중) — 보수적 기본값, 값을 받으면 고친다
+OWN_GAP = float(os.environ.get("NYANGAMO_OWN_GAP", 15))   # 자체 AI 장 사이 간격(초)
+OWN_COOL_WAIT, OWN_COOL_TRIES = 60, 2                     # 쿨타임 문구로 실패하면 기다렸다 다시(횟수) — 셸 300초 안
+OWN_COOL_RE = re.compile(r"cool\s*-?down|쿨\s*타임|rate.?limit|too many requests|\b429\b|잠시 후", re.I)
+EXIT_OK, EXIT_USAGE, EXIT_NETWORK = 0, 2, 3
+EXIT_SKIP, EXIT_NO_BLOCK, EXIT_NO_SETS, EXIT_CLEAN, EXIT_AGAIN, EXIT_STOP, EXIT_FLOW = 10, 11, 12, 13, 14, 15, 16
+KINDS = (("image", "이미지 생성"), ("name", "상품명"), ("banner", "배너"), ("pick", "사은품 고르기"), ("parse", "네이버 태그 파싱"))
+FLOW_FAIL = {"quota": "한도 소진", "policy": "정책 차단", "timeout": "시간 초과", "login": "로그인 풀림", "error": "생성 오류", "no_tool": "도구 주소 없음"}
+FLOW_FAIL_ALL = ("quota", "login", "no_tool")      # 계정 전체가 막힌 것 · no_tool = 관리자 «냥AI 자동화판» 주소를 못 받음
+ENGINES = (("flow", "Flow"), ("own", "자체 AI"), ("crop", "크롭"), ("unknown", "기록 없음"))
+STEPS = (("paid", "결제"), ("gift", "사은품 후보"), ("parse", "네이버 파싱"), ("name", "상품명"), ("banner", "배너"),
+         ("save", "저장"), ("settle", "정산"))
+NET = {"ok": False, "code": "NETWORK_ERROR", "error": "미니앱에 연결하지 못했습니다."}
+ME = "python3 scripts/nyangamo_set.py"
+
+
+class Halt(Exception):
+    """여기서 멈춘다 — code 는 종료코드."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def app_call(method: str, path: str, body: dict | None = None) -> dict:
+    """미니앱 호출 → 응답 본문. 연결 실패·해석 실패는 NETWORK_ERROR 로 돌려준다(예외를 내지 않는다)."""
+    from speedgo_mybox_delete import SpeedgoError, unwrap_mini_app
+    try:
+        out = live_signal.request(method, path, body, 15)[1]
+        data = unwrap_mini_app(out)
+        if isinstance(data, dict) and "ok" in data:
+            return data
+        outer = json.loads(out)                          # 앱까지 닿지 못했다 — mini-app 이 말한 까닭을 그대로 보인다
+        return dict(NET, error=f"{outer.get('code')}: {outer.get('message')}"[:200]) if outer.get("ok") is False else dict(NET)
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError, SpeedgoError):
+        return dict(NET)
+
+
+# ---- 파일 ------------------------------------------------------------------
+def _patient(do):
+    """Windows 는 다른 명령이 파일을 읽고 바꾸는 순간 잠깐 거절한다(PermissionError) — 2초까지 다시 한다."""
+    until = time.monotonic() + 2
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.02)
+
+
+def read_json(path: str):
+    """없거나 깨졌거나 쓰는 중이면 None — 다음 sync 때 다시 읽는다."""
+    try:
+        return json.loads(_patient(lambda: _read(path)))
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: str, data) -> None:
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    _patient(lambda: os.replace(tmp, path))
+
+
+def _read(path: str) -> str:
+    with open(path, encoding="utf-8-sig") as fh:
+        return fh.read().strip()
+
+
+def whole_image(path: str) -> bool:
+    """끝까지 다 쓰인 그림인가 — 확장자가 아니라 내용으로 본다(쓰는 중·깨진 파일은 세지 않는다)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - 4096))
+            tail = fh.read()
+    except OSError:
+        return False
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return b"IEND" in tail
+    if head.startswith(b"\xff\xd8"):
+        return b"\xff\xd9" in tail
+    return head[:4] == b"RIFF" and head[8:12] == b"WEBP" and size >= int.from_bytes(head[4:8], "little") + 8
+
+
+def entry_no(entry) -> str:
+    return str(entry.get("item_no") or entry.get("no") or "").strip() if isinstance(entry, dict) else ""
+
+
+def entries_of(data) -> dict:
+    """상품별 묶음 → {번호: 값}. [{no|item_no, …}] · {번호: {…}} · {"items": 앞의 둘} 을 읽는다."""
+    if isinstance(data, dict) and isinstance(data.get("items"), (list, dict)):
+        data = data["items"]
+    if isinstance(data, dict):
+        return {entry_no(data): data} if entry_no(data) else {str(k): v for k, v in data.items() if str(k).isdigit()}
+    return {entry_no(e): e for e in data if entry_no(e)} if isinstance(data, list) else {}
+
+
+def entry_title(entry) -> str:
+    if isinstance(entry, str):
+        return entry.strip()
+    if not isinstance(entry, dict):
+        return ""
+    name = entry.get("name")
+    for value in (name.get("final_product_name") if isinstance(name, dict) else name,
+                  entry.get("final_product_name"), entry.get("after_title")):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+class Work:
+    """작업 폴더 하나 = 세트 하나."""
+
+    def __init__(self, folder: str, app=app_call, clock=time.time):
+        self.dir, self.app, self.clock = os.path.abspath(folder), app, clock
+
+    def path(self, kind: str, no: str = "") -> str:
+        return os.path.join(self.dir, LAYOUT[kind].format(no=no))
+
+    def load(self) -> dict:
+        return read_json(self.path("state")) or {}
+
+    def save(self, state: dict) -> None:
+        write_json(self.path("state"), state)
+
+    @contextlib.contextmanager
+    def lock(self, wait: float = LOCK_WAIT):
+        """동시에 부른 명령끼리 상태 파일을 지킨다. 운영체제 잠금이라 잡은 프로세스가 죽으면 저절로 풀린다 → 잡았는지."""
+        fh = open(self.path("lock"), "a+b")
+        until, got = time.monotonic() + wait, False
+        try:
+            while not got:
+                try:
+                    _os_lock(fh)
+                    got = True
+                except OSError:
+                    if time.monotonic() >= until:
+                        break
+                    time.sleep(0.05)
+            yield got
+        finally:
+            if got:
+                _os_unlock(fh)
+            fh.close()
+
+    @contextlib.contextmanager
+    def locked(self):
+        with self.lock() as got:
+            if not got:
+                raise Halt(EXIT_AGAIN, "다른 명령이 작업 폴더를 쓰고 있습니다 — 잠시 뒤 같은 명령을 다시 실행하세요.")
+            yield
+
+    def update(self, change=None, **values) -> dict:
+        """잠근 채로 상태를 읽어 고쳐 쓴다."""
+        with self.locked():
+            state = self.load()
+            state.update(values)
+            if change:
+                change(state)
+            self.save(state)
+            return state
+
+    def stopped(self) -> str:
+        return _read(self.path("stop")) if os.path.exists(self.path("stop")) else ""
+
+    def stop(self, why: str) -> None:
+        if not self.stopped():
+            with open(self.path("stop"), "w", encoding="utf-8") as fh:
+                fh.write(why + " — 지금 상품까지만 저장하고 새 상품을 시작하지 않습니다(지침 §7.3).\n")
+
+
+USER_STOP = "사용자가 [중단]을 눌렀습니다"
+
+
+def current(app=app_call, clock=time.time) -> Work | None:
+    """마지막으로 시작한 세트의 작업 폴더."""
+    ref = read_json(os.path.join(ROOT, "current.json"))
+    return Work(ref["dir"], app, clock) if isinstance(ref, dict) and os.path.isdir(str(ref.get("dir") or "")) else None
+
+
+# ---- 진행 보고 ---------------------------------------------------------------
+def scan(work: Work, nos: list[str], arrived: dict | None = None) -> dict:
+    """작업 폴더에 지금 있는 결과 — {kind: {번호: 값}} (이 세트 상품만). 이미지 = 폴더에 넣은 그림 ∪ Flow 가 내려받은 그림(한 번만)."""
+    arrived = work.load().get("arrived") or {} if arrived is None else arrived
+    entries, pools = {}, set()
+    for kind in ("batch", "content"):                # content.json 이 이긴다(names 가 고치는 파일)
+        entries.update({no: e for no, e in entries_of(read_json(work.path(kind))).items() if entry_title(e)})
+    try:
+        with open(work.path("pools"), encoding="utf-8-sig") as fh:
+            for line in fh:
+                try:
+                    pools.add(entry_no(json.loads(line)))
+                except ValueError:                   # 쓰는 중인 마지막 줄
+                    continue
+    except (OSError, UnicodeDecodeError):
+        pass
+    return {"entries": entries,
+            "name": {no: entry_title(entries[no]) for no in nos if no in entries},
+            "parse": {no: True for no in nos if no in pools},
+            "image": {no: True for no in nos if no in arrived or whole_image(work.path("image", no))},
+            "banner": {no: True for no in nos if whole_image(work.path("banner", no))},
+            "pick": {no: True for no in nos if read_json(work.path("pick", no)) is not None}}
+
+
+def flow_failed(state: dict, no: str) -> dict | None:
+    fail = state.get("flow_fail") or {}
+    return fail.get(no) or fail.get("*")
+
+
+def engine_count(state: dict, images) -> dict | None:
+    """대표이미지를 무엇으로 만들었나 {flow, own, crop, unknown, why} — 기록이 없는 그림은 unknown 으로 드러난다."""
+    if not images:
+        return None
+    by = {no: state.get("engine", {}).get(no, "unknown") for no in images}
+    out = {k: list(by.values()).count(k) for k, _ in ENGINES}
+    why = [FLOW_FAIL.get((flow_failed(state, no) or {}).get("reason"), "이유 없음") for no, k in by.items() if k == "own"]
+    return dict(out, why=" · ".join(dict.fromkeys(why)) if state.get("use_flow") else "")
+
+
+def engine_text(engine: dict) -> str:
+    return " · ".join(f"{label} {engine[k]}장" + (f"({engine['why']})" if k == "own" and engine["why"] else "")
+                      for k, label in ENGINES if engine[k] or k in ("flow", "own"))
+
+
+def flow_line(work: Work) -> str:
+    """명령마다 끝에 붙는 한 줄 — Flow 가 얼마나 왔고 image-done 이 몇 장인지 · 감시가 안 돌면 다시 띄우라고."""
+    state = work.load()
+    if not state.get("use_flow") or not state.get("paid") or state.get("closed"):
+        return ""
+    nos, arrived = state["nos"], state.get("arrived") or {}
+    got = sum(1 for no in nos if no in arrived)
+    line = f"Flow 받음 {got}/{len(nos)} · image-done {sum(1 for no in nos if whole_image(work.path('image', no)))}/{len(nos)}"
+    if flow_waiting(state):                              # Flow 실패(--all 포함) 상품은 기다리지 않는다
+        if not state.get("flow_dir"):
+            line += f" · 올렸으면 `{ME} flow-watch --dir <Flow 내려받기 폴더>` 를 띄운다"
+        elif work.clock() - state.get("watch_at", 0) > FLOW_STALE:
+            line += f" · 감시 꺼짐 — `{ME} flow-watch --dir {state['flow_dir']}`"
+    return line
+
+
+def flow_waiting(state: dict) -> list[str]:
+    """아직 Flow 그림이 오지 않았고 Flow 실패도 아닌 상품."""
+    arrived = state.get("arrived") or {}
+    return [no for no in state.get("nos") or [] if no not in arrived and not flow_failed(state, no)]
+
+
+def flow_files(state: dict) -> dict:
+    """내려받기 폴더에 새로 온 이 세트 그림 {번호: (경로, 파일 시각)} — 다 쓰인 것만 · 결제 전에 있던 옛 파일은 뺀다."""
+    folder, nos, arrived = state.get("flow_dir") or "", set(state.get("nos") or []), state.get("arrived") or {}
+    since = (state.get("times", {}).get("paid") or [0])[0] - 60
+    try:
+        names = sorted(os.listdir(folder), key=lambda n: (bool(FLOW_COPY.search(n)), n)) if folder else []
+    except OSError:
+        return {}
+    out = {}
+    for name in names:
+        m, path = FLOW_FILE.match(name), os.path.join(folder, name)
+        no = m.group(1) if m else ""
+        if no in nos and no not in arrived and no not in out and whole_image(path) and os.path.getmtime(path) >= since:
+            out[no] = (path, os.path.getmtime(path))
+    return out
+
+
+def take_arrivals(state: dict) -> int:
+    """새로 온 Flow 그림을 상품마다 적는다 — 도착 시각(파일 시각) = 그 상품 이미지의 끝 · 엔진 Flow. 새로 온 수."""
+    files = flow_files(state)
+    for no, (path, at) in files.items():
+        state.setdefault("arrived", {})[no] = at
+        state.setdefault("flow_file", {})[no] = path                 # 워터마크 제거·image-done 에 쓸 파일
+        state.setdefault("engine", {}).setdefault(no, "flow")
+        shots = state.setdefault("shots", {})
+        shots[no] = [(shots.get(no) or [None])[0] or state.get("flow_at"), at]
+    return len(files)
+
+
+def note_time(state: dict, kind: str, at: float) -> None:
+    """단계의 처음·마지막 시각 — 명령이 실제로 본 때만."""
+    state.setdefault("times", {}).setdefault(kind, [at, at])[1] = at
+
+
+def shot_time(state: dict, no: str, at: float, end: bool) -> None:
+    """상품 이미지 한 장의 시작·끝(다시 만들면 새로 잰다)."""
+    shots = state.setdefault("shots", {})
+    if not end:
+        shots[no] = [at, None]
+    else:
+        shots[no] = [shots[no][0] if no in shots and not shots[no][1] else None, at]
+
+
+def sync(work: Work, note: str = "", wait: float = LOCK_WAIT, n: int | None = None, total: int | None = None) -> None:
+    """새로 생긴 결과만 한 요청으로 보낸다(다른 sync 가 오래 잡고 있으면 넘어간다 — 다음 sync 가 보낸다). note 에 n/total 을 붙일 수 있다."""
+    gift_step(work)
+    with work.lock(wait) as got:
+        state, now = work.load(), work.clock()
+        if not got or not state.get("paid") or state.get("closed"):
+            return
+        take_arrivals(state)
+        found, sent, seen = scan(work, state["nos"], state.get("arrived") or {}), state.setdefault("sent", {}), state.setdefault("seen", {})
+        new = {}
+        for k, _ in KINDS:
+            have = sent.setdefault(k, {})
+            new[k] = [no for no, v in found[k].items() if have.get(no) != v]
+            fresh = [no for no in new[k] if no not in seen.setdefault(k, [])]
+            if fresh:                                # 못 보내 다시 보내는 것은 새로 본 것이 아니다
+                seen[k] += fresh
+                note_time(state, k, now)
+        engine = engine_count(state, {**sent["image"], **found["image"]})
+        body = {}
+        if new["name"]:
+            body["items"] = []
+            for no in new["name"]:
+                entry = found["entries"][no] if isinstance(found["entries"][no], dict) else {}
+                row = {"stage": "image", "item_no": no, "after_title": found["name"][no],
+                       "before_title": entry.get("before_title"), "thumb": entry.get("before_image")}
+                body["items"].append({k: v for k, v in row.items() if v})
+        if note:
+            body.update({"detail": note}, **({"n": n, "total": total} if n is not None else {}))
+        else:
+            kind, label = next(((k, label) for k, label in KINDS if new[k]), ("", ""))
+            if kind == "image":
+                body["detail"] = f"이미지 {len({**sent[kind], **found[kind]})}/{len(state['nos'])} · {engine_text(engine)}"
+            elif kind:
+                body.update(detail=label, n=len({**sent[kind], **found[kind]}), total=len(state["nos"]))
+        if engine and engine != state.get("engine_sent"):
+            body["engine"] = engine
+        stop = False
+        if body:
+            res = work.app("POST", "api/live", dict(body, run_id=state["run_id"]))
+            if res.get("ok"):                        # 못 보낸 것은 적지 않는다 — 다음 sync 가 다시 보낸다
+                for kind in new:
+                    sent[kind].update({no: found[kind][no] for no in new[kind]})
+                state["engine_sent"], stop = engine, bool(res.get("stop"))
+        if not stop and now - state.get("checked_at", 0) >= CHECK_GAP:
+            run = work.app("GET", "api/live").get("run") or {}
+            if run:
+                mine = run.get("run_id") == state["run_id"]
+                state.update(checked_at=now, closed=not mine or run.get("state") == "ended")
+                stop = mine and bool(run.get("stop"))
+                if mine and run.get("settled"):
+                    note_time(state, "settle", now)
+        if not (stop or state.get("closed")) and now - state.get("leased_at", 0) >= LEASE_GAP:
+            res = work.app("POST", "api/sourcing/queue/next", {"run_id": state["run_id"]})
+            if res.get("ok"):
+                state["leased_at"], stop = now, bool(res.get("stop"))
+            elif res.get("code") == "BLOCK_LOST":
+                work.stop("BLOCK_LOST 블록 점유를 잃었습니다")
+        if stop:
+            work.stop(USER_STOP)
+        work.save(state)
+
+
+def quiet_sync() -> None:
+    """다른 스크립트의 시작·끝에서 — 세트가 없으면 아무 일도 하지 않고, 실패해도 본 작업을 막지 않는다."""
+    try:
+        work = current() if os.environ.get("NYANGAMO_LIVE", "1") != "0" else None
+        if work:
+            sync(work, wait=5)
+            if work.stopped() and not work.load().get("closed"):
+                print("!! " + work.stopped(), file=sys.stderr)
+    except Exception:          # 화면 보고는 보기용
+        pass
+
+
+_saving = False                         # 이 프로세스가 세트 상품을 저장했다(끝 시각을 남긴다)
+
+
+def synced(main) -> int:
+    """세트 관련 스크립트의 실행부 — 시작과 끝에 sync, 끝나면 stderr 에 Flow 한 줄."""
+    try:
+        _guard()
+    except Halt as exc:
+        print(exc, file=sys.stderr)
+        return exc.code
+    quiet_sync()
+    code = main()
+    quiet_sync()
+    try:
+        work = current() if os.environ.get("NYANGAMO_LIVE", "1") != "0" else None
+        if work and _saving:
+            work.update(lambda state: note_time(state, "save", work.clock()))
+        if work and flow_line(work):
+            print(flow_line(work), file=sys.stderr)
+    except Exception:          # 곁 기록이 저장 결과를 바꾸지 않는다
+        pass
+    return code
+
+
+def warn_outside(item_nos, app=app_call) -> bool:
+    """저장하려는 상품이 도는 세트의 것인데 묶음 명령으로 시작하지 않았으면 경고 한 줄(막지 않는다)."""
+    global _saving
+    try:
+        if os.environ.get("NYANGAMO_LIVE", "1") == "0":
+            return False
+        nos, work = {str(n) for n in item_nos}, current()
+        if work and nos & set(work.load().get("nos") or []):
+            _saving = True
+            work.update(lambda state: note_time(state, "save", work.clock()))
+            return False
+        run = app("GET", "api/live").get("run") or {}
+        if run.get("state") != "running" or not nos & {str(i.get("item_no")) for i in run.get("items") or []}:
+            return False
+        print(f"! 이 세트({run['run_id']})는 묶음 명령 없이 시작해 작업 화면이 진행을 모릅니다 — "
+              f"`{ME} start --run {run['run_id']} --dir <작업 폴더>` 로 이어 붙이세요(결제는 다시 안 됩니다).", file=sys.stderr)
+        return True
+    except Exception:          # 확인 실패가 저장을 막지 않는다
+        return False
+
+
+# ---- 사은품 후보 --------------------------------------------------------------
+def _gift_due(work: Work, state: dict) -> bool:
+    gift = state.get("gift") or {}
+    return bool(state.get("paid")) and not state.get("closed") and gift.get("status") == "wait" and work.clock() >= gift.get("retry_at", 0)
+
+
+def gift_step(work: Work) -> None:
+    """후보를 한 번 조회한다 — 기다리지 않는다. 503·429 면 retry_at 을 적어 두고 다음 명령이 다시 부른다."""
+    if not _gift_due(work, work.load()):
+        return
+    with work.locked():
+        state = work.load()
+        if not _gift_due(work, state):
+            return
+        note_time(state, "gift", work.clock())
+        state["gift"]["retry_at"] = work.clock() + 60    # 부르는 동안 다른 명령이 겹쳐 부르지 않게
+        work.save(state)
+    if os.path.exists(work.path("gifts")):               # 이미 받아 둔 후보가 있다
+        return _gift_set(work, "done", "")
+    biz, sid = state.get("biz_id"), state.get("supplier_id")
+    if not biz:
+        res = work.app("GET", "api/biz/list")
+        rows = res.get("businesses") or []
+        biz = res.get("last_biz") or (rows[0].get("id") if len(rows) == 1 else "")
+        if not biz:
+            return _gift_set(work, "wait" if not res.get("ok") else "fail", "사업자를 못 정함 — start --biz <번호>")
+        work.update(biz_id=biz)
+    if "skips" not in state:                             # 사은품을 켰든 껐든 — 이미 사은품으로 쓰는 상품은 본품으로 다시 올리지 않는다
+        res = work.app("POST", "api/sourcing/queue/gift-skip", {"run_id": state["run_id"], "biz_id": biz})
+        if not res.get("ok"):
+            return _gift_set(work, "wait", f"사은품으로 쓰는 상품을 확인하지 못함({res.get('code')})")
+        skips = [str(n) for n in res.get("skipped") or []]
+        work.update(lambda s: s.update(skips=skips, nos=[n for n in s["nos"] if n not in skips]))
+    conf = work.app("GET", f"api/gift/settings?biz_id={biz}")
+    rows = work.app("GET", f"api/gift/suppliers?biz_id={biz}")
+    if not (conf.get("ok") and rows.get("ok")):
+        return _gift_set(work, "wait", "사은품 설정을 읽지 못함")
+    row = next((s for s in rows.get("suppliers") or [] if str(s.get("supplier_id")) == sid), None)
+    on = bool((conf.get("settings") or {}).get("active")) and (row is None or row.get("active")) if conf.get("global") \
+        else bool(row and row.get("active"))
+    if not on:
+        return _gift_set(work, "off", "사은품 꺼짐")
+    res = work.app("GET", f"api/gift/candidates?biz_id={biz}&supplier_id={sid}")
+    code = res.get("code")
+    if res.get("ok"):
+        write_json(work.path("gifts"), res)
+        _gift_set(work, "done", "" if res.get("lines") else str(res.get("why") or "후보 0개"))
+    elif code in ("GIFT_WARMING", "RATE_LIMITED", "NETWORK_ERROR"):
+        _gift_set(work, "wait", code, after=60 if code == "RATE_LIMITED" else int(res.get("retry_after") or 30))
+    else:
+        off = code in ("GIFT_OFF", "SUPPLIER_OFF", "NOT_MERGEABLE")
+        _gift_set(work, "off" if off else "fail", f"{code} {res.get('error') or ''}".strip())
+
+
+def _gift_set(work: Work, status: str, why: str, after: float = 30) -> None:
+    def change(state):
+        gift = state["gift"]
+        gift["tries"] = gift.get("tries", 0) + 1
+        gift.update(status="fail" if status == "wait" and gift["tries"] >= GIFT_TRIES else status, why=why,
+                    retry_at=work.clock() + after)
+        note_time(state, "gift", work.clock())
+    work.update(change)
+
+
+# ---- 올릴 대표이미지 ------------------------------------------------------------
+def _gift_pick(entry) -> str | None:
+    """AI 가 고른 사은품 번호 — 안 고르기로 했으면 "", 아직이면 None. `gift: 번호|같이 씀|이유` 줄도 읽는다."""
+    if not isinstance(entry, dict):
+        return None
+    if isinstance(entry.get("item"), dict):              # gift/pick 응답을 그대로 둔 것
+        entry = entry["item"]
+    if "gift_item_no" not in entry and "gift" not in entry:
+        return None
+    no = str(entry.get("gift_item_no", entry.get("gift")) or "").replace("gift:", "").split("|")[0].strip()
+    return no if no.isdigit() else ""
+
+
+def _app_record(no: str, app) -> dict:
+    """앱의 가공 기록 한 줄(없으면 빈 dict). 미니앱이 없는 컴퓨터에서는 조회하지 않는다."""
+    online = live_signal.reachable() or app is not app_call
+    res = app("GET", f"api/curation/list?item_no={no}&include_sent=1&limit=1") if online else {"ok": True}
+    if not res.get("ok"):
+        raise Halt(EXIT_NETWORK, f"{no} 의 사은품을 확인하지 못했습니다(미니앱 연결 실패) — 같은 명령을 다시 실행하세요.")
+    return next((r for r in res.get("items") or [] if str(r.get("item_no")) == no), {})
+
+
+def gift_photo(no: str, row: dict, app=app_call) -> str:
+    """그 상품에 고른 사은품 사진 주소(없으면 ""). row 는 앱의 가공 기록. 아직 안 골랐으면 멈춘다."""
+    work = current(app)
+    state = work.load() if work else {}
+    mine = no in (state.get("nos") or []) and not state.get("closed")
+    by_user = row.get("banner_wait") or str(row.get("gift_why") or "").startswith("직접")     # 사용자가 [바꾸기]·[빼기] 한 것이 이긴다
+    if mine and not by_user:
+        gift, picked = picked_gift(work, no)
+        if gift == "":
+            return ""
+        if gift:
+            if not picked["thumb"]:
+                raise Halt(EXIT_USAGE, f"{no} 의 사은품 {gift} 사진 주소를 모릅니다 — {work.path('pick', no)} 에 gift_thumb 를 넣거나 --gift-image 로 주세요.")
+            return picked["thumb"]
+    if row.get("gift_enabled"):
+        if not row.get("gift_thumb"):
+            raise Halt(EXIT_USAGE, f"{no} 의 가공 기록에 사은품 사진이 없습니다 — --gift-image 로 주세요.")
+        return row["gift_thumb"]
+    if mine and not row.get("gift_why") and gift_waiting(work, state):
+        raise Halt(EXIT_AGAIN, gift_waiting(work, state, no))
+    return ""
+
+
+def picked_gift(work: Work, no: str) -> tuple[str | None, dict]:
+    """세트 기록(pick → content → batch)에서 고른 사은품 → (번호 · 안 붙임 "" · 아직 None, {title, thumb, opt_count}).
+    기록에 없는 이름·사진·옵션 수는 받아 둔 후보(gifts.json)에서."""
+    for entry in (read_json(work.path("pick", no)), *(entries_of(read_json(work.path(k))).get(no) for k in ("content", "batch"))):
+        gift = _gift_pick(entry)
+        if gift is None:
+            continue
+        item = entry["item"] if isinstance(entry.get("item"), dict) else entry
+        cand = next((g for g in (read_json(work.path("gifts")) or {}).get("items") or [] if str(g.get("item_no")) == gift), {}) if gift else {}
+        return gift, {"title": str(item.get("gift_title") or cand.get("title") or ""), "thumb": str(item.get("gift_thumb") or cand.get("thumb") or ""),
+                      "opt_count": int(item.get("gift_opt_count") or cand.get("opt_count") or 0),
+                      "why": str(item.get("gift_why") or item.get("why") or "|".join(str(item.get("gift") or "").split("|")[1:]))}
+    return None, {}
+
+
+def gift_waiting(work: Work, state: dict, no: str = "") -> str:
+    """사은품을 아직 정해야 하나 — 후보를 받았는데 안 정했으면 안내 글(no 를 주면 그 상품 문구), 아니면 ""."""
+    if (state.get("gift") or {}).get("status") in ("off", "fail") or not (read_json(work.path("gifts")) or {"lines": 1}).get("lines"):
+        return ""
+    return (f"{no} 의 사은품을 아직 정하지 않았습니다 — 고른 뒤 하세요(지침 §0.1). 안 붙이면 `{ME} names` 로 "
+            f'{{"no":"{no}","gift_item_no":""}} 를 남깁니다.')
+
+
+def original_image(no: str) -> str:
+    """사은품을 얹지 않은 원본 — 지금 세트, 없으면 앞 세트 폴더 중 최근 것. 없으면 빈 글."""
+    from make_thumb_gift import is_composed
+    work = current()
+    found = sorted(glob.glob(os.path.join(glob.escape(ROOT), "*", LAYOUT["image"].format(no=no))), key=os.path.getmtime, reverse=True)
+    return next((f for f in ([work.path("image", no)] if work else []) + found if whole_image(f) and not is_composed(f)), "")
+
+
+def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[str, dict]:
+    """올릴 대표이미지 → (파일, 가공 기록). 고른 사은품이 있으면 원본에 얹은 새 파일, 없으면 원본을 1000×1000 JPG 로만 바꾼 새 파일.
+
+    path 가 비었거나 이미 얹은 그림이면 원본을 찾는다. 얹지 못하면 멈춘다 — 원본을 대신 올리지 않는다.
+    """
+    from make_thumb_gift import ThumbError, compose, is_composed, plain
+    if not path or is_composed(path):
+        path = original_image(no)
+        if not path:
+            raise Halt(EXIT_USAGE, f"{no} 의 사은품 없는 원본이 없습니다 — 대표이미지를 새로 만들어(지침 §4) --image-file 로 저장하세요.")
+    row = _app_record(no, app)
+    photo = photo or gift_photo(no, row, app)
+    work = current(app)
+    if work and no in (work.load().get("nos") or []) and whole_image(path) and not os.path.exists(work.path("image", no)):
+        add_image(work, no, path)                        # 폴더 밖에서 바로 온 그림 — 원본을 남기고 «기록 없음»으로 센다
+    folder, name = os.path.split(os.path.abspath(path))
+    out = os.path.join(os.path.dirname(folder), LAYOUT["thumb"].format(no=no)) if os.path.basename(folder) == "final" \
+        else os.path.join(folder, f"{os.path.splitext(name)[0]}.{'gift' if photo else 'up'}.jpg")
+    try:
+        if photo:
+            return compose(path, photo, out), row
+    except ThumbError as exc:
+        raise Halt(EXIT_USAGE, f"{no} 사은품 합성 실패 — {exc}") from None
+    if not os.path.isfile(path) or open(path, "rb").read(3) == b"\xff\xd8\xff":     # 없는 파일은 업로드가 알린다 · 이미 JPG 면 그대로
+        return path, row
+    try:        # 사은품이 없어도 JPG 로 — Flow 는 1024 PNG 를 준다(지침 §4.1 · 피클 시험). 못 바꾸면 예전처럼 그대로 올린다
+        return plain(path, out), row
+    except ThumbError:
+        return path, row
+
+
+# ---- 세트 시작 ----------------------------------------------------------------
+def start(args, app=app_call, clock=time.time, sleep=time.sleep) -> Work:
+    began = clock()
+    work = _open_work(args, app, clock)
+    if work.stopped():
+        raise Halt(EXIT_STOP, work.stopped())
+    if not work.load().get("paid"):
+        _clean_gate(work, args)
+        _pay(work, _take_block(work, began, sleep))
+    for kind in ("image", "banner"):
+        os.makedirs(os.path.dirname(work.path(kind, "0")), exist_ok=True)
+    if clock() - began < START_BUDGET:                   # 시간이 모자라면 다음 명령이 이어서 한다
+        sync(work)
+    return work
+
+
+def _skip_why(prog: dict, view: dict, scheduled: bool) -> str:
+    """새 세트를 시작하지 않는 까닭(계약 §23.5) — 없으면 빈 글."""
+    if prog.get("running"):
+        return "지금 도는 세트가 있습니다 — 이어 하려면 start --run %s" % prog.get("running_run_id")
+    if view.get("today_done_items", 0) >= view.get("goal_items", 1):
+        return "오늘 목표를 다 했습니다"
+    if prog.get("capped"):
+        return "오늘 시작할 수 있는 세트 수를 넘었습니다"
+    if prog.get("resting"):
+        return "세트 사이 쉬는 중입니다"
+    return "자동 작업이 꺼져 있거나 중단됐습니다" if scheduled and (not view.get("enabled") or prog.get("stopped")) else ""
+
+
+def _check_update() -> bool:
+    """끝나지 않은 업데이트가 있으면 멈춘다(잠금을 잡고 부른다) → 앱이 쓰는 판에 스크립트를 맞췄나. 업데이트 자체는 사용자가 앱에서 [업데이트]를 누를 때만 한다."""
+    import nyangamo_update
+    code, text = nyangamo_update.pending()
+    if code == nyangamo_update.EXIT_REVERTED:
+        print(text, file=sys.stderr)
+        return True
+    if code:
+        raise Halt(EXIT_NETWORK, "세트 작업을 하지 않았습니다 — " + text)
+    return False
+
+
+def _restart() -> None:
+    """스크립트 파일이 바뀌었다 — 이 프로세스는 옛 코드를 들고 있으니 같은 명령을 새로 돌린다(잠금을 푼 뒤에)."""
+    raise SystemExit(subprocess.call([sys.executable, *sys.argv]))
+
+
+def _guard() -> None:
+    """start 밖의 세트 명령 — 파일을 바꾸다 끊긴 업데이트 위에서 일하지 않는다."""
+    if not (read_json(install_config.state_path("update.json")) or {}).get("journal"):
+        return
+    with install_lock() as got:
+        if not got:
+            raise Halt(EXIT_AGAIN, "업데이트가 도는 중입니다 — 잠시 뒤 같은 명령을 다시 실행하세요.")
+        changed = _check_update()
+    if changed:
+        _restart()
+
+
+def _get_guides() -> None:
+    """새 세트를 열기 직전 — 배포 사본이면 가공 지침을 새로 받는다. 하나도 없으면 멈춘다."""
+    if is_release():
+        import nyangamo_api_client
+        code, text = nyangamo_api_client.sync_guides()
+        print(text)
+        if code:
+            raise Halt(EXIT_NETWORK, "가공 지침이 없어 세트를 시작하지 않았습니다.")
+    next_guide()
+
+
+def next_guide() -> dict[str, list[str]]:
+    """start 가 끝에 알려 주는 순서(guides/set-next.md) → {구역: [줄]}."""
+    out, rows = {}, None
+    try:
+        text = _read(NEXT_GUIDE)
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        if line.startswith("## "):
+            rows = out.setdefault(line[3:].strip(), [])
+        elif rows is not None and line.startswith("- "):
+            rows.append(line[2:].strip())
+    if not all(out.get(name) for name in NEXT_PARTS):
+        raise Halt(EXIT_NETWORK, "세트 순서 지침(guides/set-next.md)이 없습니다 — 지침을 먼저 받으세요: `python3 scripts/nyangamo_api_client.py guides`")
+    return out
+
+
+def _open_work(args, app, clock) -> Work:
+    """이어 할 세트를 찾거나 새 번호를 만든다(번호는 요청보다 먼저 파일에 적는다)."""
+    with install_lock() as got:                          # 유휴 확인부터 시작 보고까지 — 그 사이에 업데이트나 다른 start 가 끼지 않게
+        if not got:
+            raise Halt(EXIT_AGAIN, "업데이트나 다른 시작 명령이 도는 중입니다 — 잠시 뒤 같은 명령을 다시 실행하세요.")
+        if not _check_update():
+            return _open_locked(args, app, clock)
+    _restart()
+
+
+def _open_locked(args, app, clock) -> Work:
+    live, sched = app("GET", "api/live"), app("GET", "api/schedule")
+    if not (live.get("ok") and sched.get("ok")):
+        raise Halt(EXIT_NETWORK, "미니앱에 연결하지 못했습니다 — 앱을 열어 [신뢰하기]가 보이면 사용자가 한 번 눌러야 합니다. 안 보이면 잠시 뒤 같은 명령을 다시 실행하세요.")
+    run, prog = live.get("run") or {}, sched.get("progress") or {}
+    work = None if args.new or args.run else current(app, clock)
+    state = work.load() if work else {}
+    mine = run.get("run_id") == state.get("run_id") and run.get("state") != "ended"
+    if not state.get("run_id") or state.get("closed") or state.get("reported") and not mine:
+        run_id = args.run
+        if not run_id:
+            why = _skip_why(prog, sched.get("schedule") or {}, args.scheduled)
+            if why:
+                raise Halt(EXIT_SKIP, why)
+            run_id = datetime.fromtimestamp(clock(), KST).strftime("%Y%m%d-%H%M-") + str(int(prog.get("today_runs") or 0) + 1)
+        folder = "set" + "".join(c if c.isalnum() or c in "-_" else "-" for c in run_id)
+        work = Work(args.dir or os.path.join(ROOT, folder), app, clock)
+        fresh = work.load().get("run_id") != run_id
+        if fresh and not prog.get("running"):
+            _get_guides()
+        os.makedirs(work.dir, exist_ok=True)
+        if fresh:
+            work.save({"run_id": run_id, "paid": False, "biz_id": args.biz or "", "nos": [],
+                       "use_flow": (sched.get("settings") or {}).get("use_flow") is not False})
+        os.makedirs(ROOT, exist_ok=True)
+        write_json(os.path.join(ROOT, "current.json"), {"run_id": run_id, "dir": work.dir})
+    if args.biz:
+        work.update(biz_id=args.biz)
+    state = work.load()
+    if not state.get("reported"):
+        res = app("POST", "api/schedule/run", {"run_id": state["run_id"], "phase": "start"})
+        if not res.get("ok"):
+            raise Halt(EXIT_NETWORK, f"시작 보고 실패({res.get('error')}) — 같은 명령을 다시 실행하세요.")
+        work.update(reported=True, clean_on=bool((sched.get("cleanup") or {}).get("on")))
+        if res.get("stop"):
+            work.stop(USER_STOP)
+    return work
+
+
+def _clean_gate(work: Work, args) -> None:
+    """공간 확보가 켜져 있으면 블록·결제보다 먼저(지침 §7.1) — 지우기는 이 명령이 대신하지 않는다."""
+    if not work.load().get("clean_on"):
+        return
+    if args.skip_clean:
+        work.app("POST", "api/live", {"stage": "clean", "state": "skip"})
+    elif (work.app("GET", "api/live").get("run") or {}).get("clean") in (None, "", "run"):      # 아직 소식이 없거나 지우는 중
+        raise Halt(EXIT_CLEAN, "공간 확보부터 하세요(지침 §7.1 의 1~5: 계획 받기 → speedgo_cleanup.py run → api/cleanup/report). "
+                               f"끝나면 `{ME} start` 를 다시 · 건너뛸 때는 `{ME} start --skip-clean`")
+    work.update(clean_on=False)
+
+
+def _end_empty(work: Work, code: int, message: str) -> None:
+    """가공을 시작하지 못한 세트를 닫고 멈춘다(오늘 가공 수에 안 들어간다)."""
+    work.app("POST", "api/schedule/run", {"run_id": work.load()["run_id"], "phase": "end", "done_items": 0})
+    work.update(closed=True)
+    raise Halt(code, message)
+
+
+def _take_block(work: Work, began: float, sleep) -> list[str]:
+    state = work.load()
+    first = state.get("first_next_at") or work.clock()
+    work.update(first_next_at=first)
+    while True:
+        res = work.app("POST", "api/sourcing/queue/next", {"run_id": state["run_id"]})
+        if res.get("stop"):
+            work.stop(USER_STOP)
+            raise Halt(EXIT_STOP, work.stopped())
+        block = res.get("block") if res.get("ok") else None
+        if block and block.get("nos"):
+            nos = [str(n) for n in block["nos"]]
+            work.update(nos=nos, supplier_id=str(block.get("supplier_id") or ""), supplier_name=block.get("supplier_name") or "",
+                        leased_at=work.clock())
+            return nos
+        wait = 10
+        if res.get("ok"):
+            if res.get("reason") not in ("fetching", "fetch_wait"):
+                _end_empty(work, EXIT_NO_BLOCK, str(res.get("message") or res.get("reason") or "받을 상품이 없습니다"))
+            wait = max(1, int(res.get("retry_after") or 10))
+        elif res.get("feature_pending") or res.get("code") not in ("NETWORK_ERROR", "BUSY", None) and not res.get("retryable"):
+            _end_empty(work, EXIT_STOP, f"블록을 받지 못했습니다: {res.get('code')} {res.get('error') or ''}")
+        if work.clock() + wait - first > FETCH_LIMIT:
+            _end_empty(work, EXIT_NO_BLOCK, "상품 목록을 15분 안에 받지 못했습니다")
+        if work.clock() + wait - began > START_BUDGET:
+            raise Halt(EXIT_AGAIN, f"상품 목록을 받는 중입니다 — {wait}초 뒤 같은 명령을 다시 실행하세요.")
+        sleep(wait)
+
+
+def _pay(work: Work, nos: list[str]) -> None:
+    """세트권 결제 — set_id = run_id 라 몇 번 불러도 한 번만 빠진다. 결과를 모르면 반납하지 않고 다시 부르게 한다."""
+    run_id = work.load()["run_id"]
+    res = work.app("POST", "api/sets/start", {"set_id": run_id, "items": len(nos)})
+    if res.get("ok") and res.get("status") == "paid":
+        work.update(lambda state: note_time(state, "paid", work.clock()), paid=True,
+                    gift={"status": "wait", "tries": 0, "retry_at": 0})
+        return
+    code = res.get("code")
+    if not res.get("ok") and code not in ("NO_SETS", "SET_CLOSED", "ITEMS_MISMATCH"):
+        raise Halt(EXIT_NETWORK, f"결제 확인을 못 했습니다({code}: {res.get('error') or ''}) — 같은 명령을 다시 실행하세요(두 번 빠지지 않습니다).")
+    work.app("POST", "api/sourcing/queue/release", {"run_id": run_id})
+    if code == "NO_SETS":
+        _end_empty(work, EXIT_NO_SETS, "세트권이 모자라요 · 미니앱 [세트권 구매]에서 포인트로 사 주세요 — 블록을 반납했고 남은 세트도 멈춥니다.")
+    _end_empty(work, EXIT_AGAIN, f"이 번호로는 결제할 수 없습니다({code or res.get('status')}) — 블록을 반납했습니다. `{ME} start` 를 다시 실행하세요.")
+
+
+# ---- 이미지 · 상품명 -----------------------------------------------------------
+def run_image(work: Work, no: str, out: str | None, cmd: list[str], sleep=time.sleep) -> int:
+    """감싼 명령을 그대로 돌린다 — 종료코드도 그대로. 실패해도 상품 실패로 단정하지 않는다(다시 만들면 된다).
+    자체 AI 는 장 사이 OWN_GAP 초(여러 개를 동시에 불러도 차례로 띄운다) · 쿨타임 문구로 실패하면 기다렸다 다시."""
+    sync(work, wait=1)
+    slot = []
+
+    def reserve(state):
+        slot.append(max(work.clock(), state.get("own_next", 0)))
+        state["own_next"] = slot[0] + OWN_GAP
+    work.update(reserve)
+    sleep(max(0.0, slot[0] - work.clock()))
+    work.update(lambda state: shot_time(state, no, work.clock(), False))
+    for tries in range(OWN_COOL_TRIES + 1):
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            code, said = res.returncode, res.stdout + res.stderr
+            print(said.strip()[-2000:])
+        except OSError as exc:
+            code, said = 127, ""
+            print(f"명령을 실행하지 못했습니다: {exc}", file=sys.stderr)
+        if code == 0 or not OWN_COOL_RE.search(said) or tries == OWN_COOL_TRIES:
+            break
+        print(f"쿨타임 — {OWN_COOL_WAIT}초 기다렸다 다시({tries + 1}/{OWN_COOL_TRIES})")
+        sleep(OWN_COOL_WAIT)
+    made = next((p for p in (out, os.path.join(work.dir, out)) if os.path.isfile(p)), out) if out else work.path("image", no)
+    if code == 0 and whole_image(made):
+        add_image(work, no, made, "own")
+    else:
+        print(f"! {no} 이미지가 없거나 완성되지 않았습니다(명령 종료 {code}, 찾은 곳 {made})", file=sys.stderr)
+        sync(work, note=f"이미지 {no} 생성 실패 · 다시 만들 차례")
+    return code
+
+
+def add_image(work: Work, no: str, made: str, engine: str = "") -> None:
+    to = work.path("image", no)
+    if os.path.abspath(made) != os.path.abspath(to):
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        tmp = f"{to}.{os.getpid()}.tmp"
+        shutil.copyfile(made, tmp)
+        os.replace(tmp, to)
+
+    def change(state):
+        if engine:
+            state.setdefault("engine", {})[no] = engine
+            if no not in (state.get("arrived") or {}):         # Flow 가 내려받은 때가 그 상품 이미지의 끝이다
+                shot_time(state, no, work.clock(), True)
+        state.setdefault("sent", {}).setdefault("image", {}).pop(no, None)       # 다시 만든 그림도 한 번 더 알린다
+    work.update(change)
+    sync(work)
+
+
+def add_names(work: Work, data) -> tuple[list[str], list[str]]:
+    """부분 상품명을 content.json 에 합친다 → (합친 번호, 버린 번호). 원래 파일의 모양(배열·번호 사전·items)을 지킨다."""
+    done, bad, path = [], [], work.path("content")
+    with work.locked():
+        state, whole = work.load(), read_json(path)
+        if whole is None:
+            if os.path.exists(path) and os.path.getsize(path):
+                raise Halt(EXIT_USAGE, f"{path} 가 깨져 있어 덮어쓰지 않았습니다 — 고친 뒤 다시 실행하세요.")
+            whole = []
+        box = whole["items"] if isinstance(whole, dict) and isinstance(whole.get("items"), (list, dict)) else whole
+        have = entries_of(box)
+        for no, entry in entries_of(data).items():
+            if no not in state.get("nos", []) or not (entry_title(entry) or entry_title(have.get(no))):
+                bad.append(no)
+                continue
+            done.append(no)
+            entry = entry if isinstance(entry, dict) else {"name": entry}
+            if isinstance(have.get(no), dict):
+                have[no].update(entry)
+            elif isinstance(box, list):              # 저장 배치(speedgo_batch_apply)의 입력 모양에 맞춘다
+                box.append({"item_no": no, **({"biz_id": state["biz_id"]} if state.get("biz_id") else {}), **entry})
+            else:
+                box[no] = entry
+        if done:
+            write_json(path, whole)
+    sync(work)
+    return done, bad
+
+
+def _lines(value) -> list[str]:
+    return [s.strip() for s in ([value] if isinstance(value, str) else value or []) if str(s).strip()]
+
+
+def gift_label(label: str, title: str, limit: int = 16) -> str:
+    """배너 사은품 이름 «수식어 + 지칭어»(예 «반투명 방수 파우치»)가 쓸 만하면 그대로, 아니면 "".
+    1~3단어 · 16자 이내 · 모든 단어가 사은품 원 상품명에 있어야 한다 — 지어낸 말을 막는다.
+    원 상품명을 길이로 자르지 않는다(엉뚱한 단어가 들어간다)."""
+    name = " ".join(str(label or "").split())
+    return name if name and len(name) <= limit and len(name.split()) <= 3 and all(w in title for w in name.split()) else ""
+
+
+def make_banners(work: Work, specs: dict) -> tuple[list[str], list[str]]:
+    """상단 배너를 그린다 → (만든 번호, «번호 이유»). 사은품 이름·사진은 고른 기록에서만 — AI 가 넘기지 않는다(본품 이름이 사은품 칸에 찍히지 않게)."""
+    from make_thumb_gift import ThumbError       # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+    from make_top_banner import make_banner
+    state, done, bad = work.load(), [], []
+    for no, spec in specs.items():
+        spec = spec if isinstance(spec, dict) else {}
+        titles, color = _lines(spec.get("title")), str(spec.get("color") or spec.get("banner_color") or "").strip()
+        desc, points = _lines(spec.get("desc")), _lines(spec.get("points") or spec.get("point"))
+        gift, picked = picked_gift(work, no)
+        label = spec.get("gift_label") or (picked.get("why", "").split("|")[-1] if "|" in picked.get("why", "") else "")
+        name = gift_label(label, picked.get("title", "")) if gift else ""
+        if no not in (state.get("nos") or []):
+            bad.append(f"{no} 이 세트 상품이 아님")
+        elif not titles or not color:
+            bad.append(f"{no} title·color 가 필요함")
+        elif gift is None and gift_waiting(work, state):
+            bad.append(f"{no} 사은품을 아직 정하지 않음 — 먼저 정한다(지침 §0.1)")
+        elif gift and not (picked["title"] and picked["thumb"]):
+            bad.append(f"{no} 사은품 {gift} 이름·사진을 모름 — {work.path('pick', no)} 에 gift_title·gift_thumb")
+        elif gift and not name:
+            bad.append(f"{no} 사은품 이름 «{label}» 을 못 씀(1~3단어·16자·모든 단어가 원 상품명 «{picked['title']}» 에 있어야) — "
+                       'banner 파일 항목에 gift_label: "<원 상품명의 단어로 수식어+지칭어 2~3단어>" 를 넣어 다시')
+        elif not gift and len(points) != 3:
+            bad.append(f"{no} 사은품 없음 — 구매 이유 point 3개가 필요함")
+        else:
+            if gift and picked["opt_count"] >= 2:
+                desc = desc[:1] + ["색상·디자인 랜덤"]
+            out = work.path("banner", no)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            try:
+                if gift:
+                    make_banner(titles, out, color, picked["thumb"], name, desc)
+                else:
+                    make_banner(titles, out, color, points=points)
+            except (ThumbError, ValueError, OSError) as exc:
+                bad.append(f"{no} 만들지 못함: {exc}")
+                continue
+            done.append(no)
+    sync(work)
+    return done, bad
+
+
+def flow_watch(work: Work, folder: str, limit: int, clock, sleep) -> None:
+    """Flow 를 기다리는 동안 — 새 그림이 오면 바로, 안 와도 FLOW_BEAT 초마다 작업 화면에 «Flow 경과 · 그림 받음 n/N»."""
+    folder = os.path.abspath(folder)
+    if not os.path.isdir(folder):
+        raise Halt(EXIT_USAGE, f"{folder} 폴더가 없습니다 — Flow 도구가 그림을 내려받는 폴더를 주세요.")
+    began = clock()
+
+    def first(state):
+        state["flow_dir"] = folder
+        state.setdefault("flow_at", min((s[0] for no, s in state.get("shots", {}).items() if no in state["nos"] and s[0]), default=began))
+        shots = state.setdefault("shots", {})
+        for no in flow_waiting(state):                  # 한 번에 올린 세트 — 건 시각이 없는 상품은 올린 때부터
+            if not (shots.get(no) or [None])[0]:
+                shots[no] = [state["flow_at"], None]
+    state = work.update(first)
+    since, need = state["flow_at"], len(flow_waiting(state)) + len(state.get("arrived") or {})
+    until, beat, seen, moved = began + min(max(limit, FLOW_GAP), FLOW_WATCH_MAX), 0.0, -1, began
+    while True:
+        state, now = work.load(), clock()
+        new = flow_files(state)
+        if new or now - beat >= FLOW_BEAT:
+            got = len({no for no in state["nos"] if no in (state.get("arrived") or {})} | set(new))
+            seen, moved = got, now if got != seen else moved
+            sync(work, note=flow_note(int(now - since), need, got, now - moved), wait=5, n=got if got else None, total=need)
+            state, beat = work.update(watch_at=now), now
+        if state.get("closed") or work.stopped() or now + FLOW_GAP > until:      # 다 와도 세트 끝까지 30초 신호(저장 동안 «끊김» 오탐 방지)
+            break
+        sleep(FLOW_GAP)
+    done = {no for no in state["nos"] if whole_image(work.path("image", no))}
+    for no, path in (work.load().get("flow_file") or {}).items():          # 받았는데 image-done 전인 것 — 이 파일로 워터마크 제거
+        if no not in done:
+            print(f"받음 {no} → {path}")
+
+
+def flow_note(sec: int, need: int, got: int, still: float) -> str:
+    """감시의 세부 한 줄 — 아직 0장이면 경과·예상, 오다가 멈췄으면 [받기] 안내, 그 밖엔 받은 장수(뒤에 n/N 이 붙는다)."""
+    clock = f"경과 {sec // 60:02d}:{sec % 60:02d}"
+    if not got:
+        return f"Flow 생성 중 · {clock} · 예상 약 {-(-need * FLOW_PER // 60)}분"
+    if got >= need:
+        return f"Flow 받음 · 저장 진행 중 · {clock} ·"
+    if still > FLOW_STUCK:
+        return f"Flow 일부만 받음 — Flow 탭 [받기] · {clock} ·"
+    return f"Flow 그림 받음 · {clock} ·"
+
+
+# ---- 보여 주기 ----------------------------------------------------------------
+def summary(work: Work) -> str:
+    nos = work.load().get("nos") or []
+    found = scan(work, nos)
+    return " · ".join(f"{label} {len(found[k])}/{len(nos)}" for k, label in reversed(KINDS)) \
+        + (f"\n!! {work.stopped()}" if work.stopped() else "")
+
+
+def status_text(work: Work, full: bool = False) -> str:
+    """기본은 짧게(한 일 · 이미지 출처 · 실패) — 끝난 세트와 --full 은 상품별 남은 것·걸린 시간까지."""
+    state = work.load()
+    nos = state.get("nos") or []
+    run = work.app("GET", "api/live").get("run") or {}
+    run = run if run.get("run_id") == state.get("run_id") else {}
+    if run.get("settled") and "settle" not in state.get("times", {}):
+        state = work.update(lambda state: note_time(state, "settle", work.clock()))
+    ended = state.get("closed") or run.get("state") == "ended"
+    found = scan(work, nos)
+    engine = engine_count(state, found["image"])
+    lines = [summary(work) + f" · 저장 {sum(1 for i in run.get('items') or [] if i.get('saved'))}/{len(nos)}"]
+    if engine:
+        lines.append(f"이미지 {engine_text(engine)}" + ("  ← 세트 끝 보고에 이 줄을 그대로" if ended else ""))
+    fails = [f"{no} {i.get('reason_text') or '저장 실패'}" for i in run.get("items") or [] if i.get("fail") for no in [i.get("item_no")]]
+    fails += [f"{'전체' if no == '*' else no} Flow {FLOW_FAIL[f['reason']]}" + (f"({f['note']})" if f.get("note") else "")
+              for no, f in (state.get("flow_fail") or {}).items()]
+    if fails:
+        lines.append("실패: " + " · ".join(fails))
+    if not (full or ended):
+        return "\n".join(lines)
+    if ended and work.app("GET", "api/update").get("available"):
+        lines.append("새 판이 있어요 — 앱에서 [업데이트]를 눌러 주세요(사용자에게 그대로 전한다 · 대신 실행하지 않는다).")
+    lines.insert(0, f"세트 {state.get('run_id')} · {state.get('supplier_name') or '공급사 모름'} · 상품 {len(nos)}개 · {work.dir}"
+                 + (" · 세트 끝남" if ended else ""))
+    for kind, label in reversed(KINDS):
+        left = [no for no in nos if no not in found[kind]]
+        if found[kind] and left:
+            lines.append(f"{label} 남은 것: {', '.join(left)}")
+    lines += skip_lines(state)
+    gift = state.get("gift")
+    if gift:
+        lines.append("사은품 후보 " + {"done": "받음", "off": "안 씀", "fail": "못 받음 — 사은품 없이", "wait": "아직 — 다음 명령이 다시 조회"}[gift["status"]]
+                     + (f" ({gift['why']})" if gift.get("why") else ""))
+    return "\n".join(lines + [times_text(state)])
+
+
+def skip_lines(state: dict) -> list[str]:
+    """사은품으로 건너뛴 블록 상품 — 작업도 완료 보고도 하지 않는다(미니앱이 제외로 채운다)."""
+    return [f"건너뜀(이미 사은품으로 쓰는 상품 — 작업·완료 보고 안 함): {' '.join(state['skips'])}"] if state.get("skips") else []
+
+
+def times_text(state: dict) -> str:
+    """단계별 걸린 시간 — 명령이 본 시각만. 겹친 구간은 합치지 않는다."""
+    def span(pair):
+        a, b = (datetime.fromtimestamp(t, KST).strftime("%H:%M:%S") if t else "기록 없음" for t in pair)
+        if pair[0] == pair[1]:
+            return a
+        sec = round(pair[1] - pair[0]) if pair[0] and pair[1] else None
+        return f"{a}~{b}" + (f" · {sec // 60}분 {sec % 60}초" if sec is not None else "")
+    times, shots, engine = state.get("times", {}), state.get("shots", {}), state.get("engine", {})
+    rows = [f"  {label}  {span(times[k]) if k in times else '기록 없음'}" for k, label in STEPS]
+    rows += [f"  이미지 {no} {dict(ENGINES)[engine.get(no, 'unknown')]}  {span(shots[no])}" for no in state.get("nos") or [] if no in shots]
+    return "\n".join(["단계별 걸린 시간(시작~끝 · 겹친 구간은 각각 · 명령이 본 시각만)", *rows] + ([] if shots else ["  이미지  기록 없음"]))
+
+
+PROMPT_TYPE_MAX, PROMPT_SIZE_MAX = 80, 40
+
+
+def image_prompt(work: Work, no: str, kind: str, size: str = "") -> str:
+    """자체 AI 대표이미지 프롬프트 — Flow 도구와 같은 앞 한 줄([PRODUCT TYPE]·[SIZE]) + 냥AI 마켓 원문(미니앱이 받아 준다). 파일 경로."""
+    kind, size = " ".join(kind.split()), " ".join(size.split())
+    if not kind or len(kind) > PROMPT_TYPE_MAX or not kind.isascii():
+        raise Halt(EXIT_USAGE, f"--type 은 상품을 브랜드 없는 영어 일반 명사구로(3~8단어 · {PROMPT_TYPE_MAX}자 이하). 예: \"long wooden shoe horn\"")
+    if len(size) > PROMPT_SIZE_MAX or not size.isascii():
+        raise Halt(EXIT_USAGE, f"--size 는 영어 단위로 짧게({PROMPT_SIZE_MAX}자 이하). 예: \"55 cm long\" · 없으면 빼세요")
+    res = work.app("GET", "api/flow/thumb-prompt")
+    body = res.get("content") if res.get("ok") and isinstance(res.get("content"), str) else ""
+    if not body.strip():
+        raise Halt(EXIT_NETWORK, f"대표이미지 프롬프트를 받지 못했습니다({res.get('code')}: {res.get('error') or ''}) — 같은 명령을 다시 실행하세요.")
+    head = f"[PRODUCT TYPE] {kind}." + (f" [SIZE] {size}, keep realistic scale." if size else "")
+    path = work.path("prompt", no)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(f"{head} {body}")
+    return path
+
+
+def flow_tool_url(app) -> str:
+    """냥아모용 Flow 도구 주소 — 서버 관리자 한 곳에서 관리(그 칸이 정본이라 부를 때마다 받는다). 못 받으면 ''."""
+    res = app("GET", "api/flow/tool")
+    return str(res.get("tool_url") or "") if res.get("ok") else ""
+
+
+def next_text(work: Work) -> str:
+    """start 의 마지막 출력 — 이것만 보고 세트를 돌 수 있게. 순서의 글은 지침(guides/set-next.md)이 정본이고 여기서는 이 세트의 값만 채운다."""
+    state, guide = work.load(), next_guide()
+    tool = flow_tool_url(work.app) if state.get("use_flow") else ""
+    mode = "own" if not state.get("use_flow") else "flow" if tool else "no_tool"
+    values = {"tool": tool, "pools": work.path("pools"), "content": work.path("content"), "gifts": work.path("gifts"),
+              "image": work.path("image", "<번호>"), "stop": work.path("stop"), "reasons": "|".join(FLOW_FAIL)}
+
+    def fill(text: str) -> str:
+        for name, value in values.items():
+            text = text.replace("{" + name + "}", value)
+        return text
+    gift = (state.get("gift") or {}).get("status")
+    values["gift"] = fill(guide["gift_" + gift if gift in ("done", "wait") else "gift_none"][0])
+    early = [fill(t) for t in guide["early"]]
+    values["early"] = "\n   " + "\n   ".join("- " + t for t in early)
+    rows = [fill(t) for t in guide[mode]] + (early if mode != "flow" else []) + [fill(t) for t in guide["end"]]
+    return "\n".join([f"세트 준비 끝 · {state['run_id']} · {state.get('supplier_name')} · 상품 {len(state['nos'])}개 · 폴더 {work.dir}",
+                      "상품번호: " + " ".join(state["nos"]), *skip_lines(state), "", "다음에 할 일 = guides/set-runbook.md 순서(지침은 실행서가 가리킨 줄만 읽는다)",
+                      *[f"{i}. {t}" for i, t in enumerate(rows, 1)], "", *[fill(t) for t in guide["note"]]])
+
+
+# ---- 명령줄 ------------------------------------------------------------------
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start")
+    for flag in ("--run", "--dir", "--biz"):
+        p.add_argument(flag)
+    for flag in ("--scheduled", "--skip-clean", "--new"):
+        p.add_argument(flag, action="store_true")
+    sub.add_parser("sync")
+    sub.add_parser("status").add_argument("--full", action="store_true")
+    sub.add_parser("names").add_argument("--file", required=True)
+    p = sub.add_parser("banner")
+    who = p.add_mutually_exclusive_group(required=True)
+    who.add_argument("--item-no")
+    who.add_argument("--file")
+    for flag in ("--title", "--desc", "--point"):
+        p.add_argument(flag, action="append", default=[])
+    p.add_argument("--color", default="")
+    p.add_argument("--gift-label", default="")
+    p.add_argument("--set-dir", default="", help="지난 세트 폴더(배너를 다시 만들 때) — 없으면 지금 세트")
+    p = sub.add_parser("image-prompt")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--type", dest="kind", required=True)
+    p.add_argument("--size", default="")
+    p = sub.add_parser("image")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--out")
+    p = sub.add_parser("image-done")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--file", required=True)
+    p.add_argument("--from", dest="engine", choices=("flow", "crop"), default="flow")
+    sub.add_parser("flow-start").add_argument("--item-no", required=True)
+    p = sub.add_parser("flow-fail")
+    who = p.add_mutually_exclusive_group(required=True)
+    who.add_argument("--item-no")
+    who.add_argument("--all", action="store_true")
+    p.add_argument("--reason", required=True, choices=tuple(FLOW_FAIL))
+    p.add_argument("--note", default="")
+    sub.add_parser("watch").add_argument("--max", type=int, default=240)
+    p = sub.add_parser("flow-watch")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--max", type=int, default=WATCH_MAX)
+    return ap
+
+
+def main(argv=None, app=app_call, clock=time.time, sleep=time.sleep) -> int:
+    argv, wrapped = list(sys.argv[1:] if argv is None else argv), []
+    if argv[:1] == ["image"] and "--" in argv:           # 감싼 명령의 인자는 해석하지 않는다
+        cut = argv.index("--")
+        argv, wrapped = argv[:cut], argv[cut + 1:]
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        return _run(args, wrapped, app, clock, sleep)
+    except Halt as exc:
+        print(str(exc), file=sys.stderr if exc.code == EXIT_USAGE else sys.stdout)
+        return exc.code
+
+
+def _run(args, wrapped: list[str], app, clock, sleep) -> int:
+    if args.cmd != "start":
+        _guard()
+    if args.cmd == "start":
+        work = start(args, app, clock, sleep)
+        print(next_text(work))
+    elif getattr(args, "set_dir", ""):
+        if not os.path.isfile(os.path.join(args.set_dir, LAYOUT["state"])):
+            raise Halt(EXIT_USAGE, f"{args.set_dir} 는 세트 폴더가 아닙니다({LAYOUT['state']} 없음).")
+        work = Work(args.set_dir, app, clock)
+    else:
+        work = current(app, clock)
+    if work is None:
+        raise Halt(EXIT_USAGE, f"시작한 세트가 없습니다 — `{ME} start` 부터.")
+    code = EXIT_OK if args.cmd == "start" else _command(work, args, wrapped, clock, sleep)
+    if flow_line(work):
+        print(flow_line(work))
+    return code
+
+
+def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
+    if getattr(args, "item_no", None) and args.item_no not in (work.load().get("nos") or []):
+        raise Halt(EXIT_USAGE, f"{args.item_no} 는 이 세트 상품이 아닙니다.")
+    if args.cmd == "image":
+        if not wrapped:
+            raise Halt(EXIT_USAGE, "-- 뒤에 이미지 명령을 그대로 적으세요.")
+        if work.load().get("use_flow") and not flow_failed(work.load(), args.item_no):
+            print(f"Flow 부터 — {args.item_no} 는 Flow 실패 기록이 없어 자체 AI 를 돌리지 않았습니다. Flow 로 만들고, 정말 막혔으면 "
+                  f"`{ME} flow-fail --item-no {args.item_no} --reason {'|'.join(FLOW_FAIL)}` 를 남긴 뒤 다시 실행하세요.")
+            return EXIT_FLOW
+        code = run_image(work, args.item_no, args.out, wrapped, sleep)
+        print(summary(work))
+        return code
+    if args.cmd == "image-prompt":
+        path = image_prompt(work, args.item_no, args.kind, args.size)
+        print(f"프롬프트 파일: {path} — 이 내용 그대로(앞뒤를 고치지 않는다) 자체 AI 이미지 명령에 넣는다.")
+        return EXIT_OK
+    if args.cmd == "image-done":
+        if not whole_image(args.file):
+            raise Halt(EXIT_USAGE, f"{args.file} 는 없거나 완성된 그림이 아닙니다.")
+        add_image(work, args.item_no, args.file, args.engine)
+    elif args.cmd == "flow-start":
+        work.update(lambda state: shot_time(state, args.item_no, work.clock(), False))
+        sync(work)
+    elif args.cmd == "flow-fail":
+        if not args.note.strip():
+            raise Halt(EXIT_USAGE, "--note 에 Flow 가 띄운 문구를 그대로 적어 주세요. 버튼을 못 찾았거나 파일 창이 안 열린 것은 Flow 실패가 아닙니다 — "
+                                   "Flow 도구의 [사진 올리기]로 다시 하세요(지침 §4.3).")
+        if args.all and args.reason not in FLOW_FAIL_ALL:
+            raise Halt(EXIT_USAGE, f"--all 은 계정 전체가 막힌 때({'·'.join(FLOW_FAIL_ALL)})만 씁니다 — 이 사유는 --item-no 로 남기세요.")
+        work.update(lambda state: state.setdefault("flow_fail", {}).update(
+            {"*" if args.all else args.item_no: {"reason": args.reason, "note": args.note.strip(), "at": work.clock()}}))
+        sync(work)
+    elif args.cmd == "names":
+        try:
+            data = json.loads(sys.stdin.read() if args.file == "-" else _read(args.file))
+        except (OSError, ValueError) as exc:
+            raise Halt(EXIT_USAGE, f"상품명 파일을 읽지 못했습니다: {exc}") from None
+        done, bad = add_names(work, data)
+        if bad or not done:
+            print(f"! 합치지 않은 것: {', '.join(bad) or '읽을 상품명이 없음'}(이 세트 상품이 아니거나 이름이 없음)", file=sys.stderr)
+        print(f"상품명 {len(done)}개 합침")
+    elif args.cmd == "banner":
+        if args.file:
+            try:
+                specs = entries_of(json.loads(sys.stdin.read() if args.file == "-" else _read(args.file)))
+            except (OSError, ValueError) as exc:
+                raise Halt(EXIT_USAGE, f"배너 파일을 읽지 못했습니다: {exc}") from None
+        else:
+            specs = {args.item_no: {"title": args.title, "color": args.color, "desc": args.desc, "points": args.point,
+                              "gift_label": args.gift_label}}
+        done, bad = make_banners(work, specs)
+        if bad or not done:
+            print("! 못 만든 배너: " + (" · ".join(bad) or "읽을 항목이 없음"), file=sys.stderr)
+        print(f"배너 {len(done)}개 만듦")
+        if bad and not done:
+            return EXIT_USAGE
+    elif args.cmd == "flow-watch":
+        flow_watch(work, args.dir, args.max, clock, sleep)
+    elif args.cmd == "watch":
+        until = clock() + min(args.max, WATCH_MAX) - WATCH_TAIL
+        while True:
+            sync(work, wait=5)
+            if work.load().get("closed") or work.stopped() or clock() + WATCH_GAP > until:
+                break
+            sleep(WATCH_GAP)
+    else:
+        sync(work)
+    print(status_text(work, args.full) if args.cmd == "status" else summary(work))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    sys.exit(main())
