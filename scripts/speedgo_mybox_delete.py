@@ -198,6 +198,10 @@ def login_id() -> str:
     return (os.environ.get("DOMEGGOOK_ID") or os.environ.get("SPEEDGO_ID") or "").strip()
 
 
+def login_password() -> str:
+    return os.environ.get("DOMEGGOOK_PW") or os.environ.get("SPEEDGO_PW") or ""
+
+
 def account_key(user: str = "") -> str:
     """세션 캐시가 누구 것인지 — 아이디 원문은 적지 않는다."""
     user = (user or login_id()).lower()
@@ -262,9 +266,10 @@ class Speedgo:
             return  # 깨진 캐시는 조용히 버린다.
         if not isinstance(data, dict) or data.get("v") not in (2, self.CACHE_VERSION):
             return  # 3단계 로그인 시절 캐시는 쓰지 않는다 — 한 번 다시 로그인한다.
-        if self.account and data.get("account") != self.account:
+        owner = str(data.get("account") or "")
+        if self.account and owner != self.account and (owner or login_password()):      # 기록도 비밀번호도 없으면 쓰던 세션이 유일한 길이다
             return  # 금고의 계정이 바뀌었다(또는 누구의 세션인지 모른다) — 그 계정으로 다시 로그인한다.
-        self.account = self.account or str(data.get("account") or "")
+        self.account = owner                             # 빈 값 = 누구 것인지 모른다(마켓 키 읽기는 이때 멈춘다)
         cookies = data.get("cookies")
         old = isinstance(cookies, dict)
         if old:                                          # 어디 쿠키인지 모른다 — 스피드고 호스트에만 보낸다
@@ -311,7 +316,7 @@ class Speedgo:
     # --- 로그인 (스피드고 세션 → 도매매 → 회원 정보 → 스피드고 로그인) --------
     def login(self, user: str | None = None, password: str | None = None) -> None:
         user = user or login_id()
-        password = password or os.environ.get("DOMEGGOOK_PW") or os.environ.get("SPEEDGO_PW") or ""
+        password = password or login_password()
         if not user or not password:
             raise SpeedgoError(
                 EXIT_USAGE,

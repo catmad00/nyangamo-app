@@ -24,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError  # noqa: E402
-from speedgo_mybox_delete import SpeedgoError, login_id  # noqa: E402
+from speedgo_mybox_delete import SpeedgoError, account_key, login_id  # noqa: E402
 from speedgo_setup_status import MARKETS, StatusReader, read_form, text_value  # noqa: E402
 
 EXIT_PARTIAL = 6
@@ -104,7 +104,10 @@ def run(args, client: NyangamoClient, reader) -> int:
         if not login_id():
             raise Stop(EXIT_AUTH, "금고의 도매매 계정(DOMEGGOOK_ID)이 없어 어느 스피드고 계정인지 확인할 수 없습니다.")
         print(f"스피드고 계정 {login_id()[:3]}*** → 냥허브 사업자 «{name}»")
-    creds = read_creds(reader().config_with_login(), todo, accounts) if todo else {}
+        sg = reader()
+        if sg.account != account_key():
+            raise Stop(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
+    creds = read_creds(sg.config_with_login(), todo, accounts) if todo else {}
     failed = 0
     for key, cred in creds.items():
         if not cred:
