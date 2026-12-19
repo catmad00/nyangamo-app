@@ -14,6 +14,8 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
     banner --file F 상단 배너(banners/<번호>.jpg). 사은품 이름·사진은 고른 기록(pick_<번호>.json 등)에서 스스로 — 손으로 넘기지 않는다.
                     사은품 없음이면 --point 3개. 파일은 [{no, title:[…], color, desc?, points?, gift_label?}](- 는 stdin)
                     사은품 이름 = why 끝 칸(또는 gift_label) «수식어+지칭어» 1~3단어·16자 — 단어가 모두 원 상품명에 있어야 한다
+    detail-check [--file F]   공급사 상세 맨 위의 홍보 그림 고르기 — 상세를 저장하기 전에. 볼 그림을 번호 붙인 시트로 내고, 판정 파일
+                    {"1":"keep","2":"remove|사유","3":"notice"} 을 넣으면 다음 시트나 «끝»을 낸다. 빼는 것은 저장 명령이 스스로 한다
     flow-start --item-no N              Flow 생성을 건 시각을 남긴다(한 상품만 다시 걸 때 · 한 번에 올린 세트는 flow-watch 가 적는다)
     flow-watch --dir 폴더 [--max 280]   Flow 도구가 그림을 내려받는 폴더를 보며 도착할 때마다 · 안 바뀌어도 30초마다(다 온 뒤에도) 작업 화면에 알리고
                     상품마다 도착 시각을 적는다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
@@ -63,6 +65,9 @@ LAYOUT = {
     "state": ".set.json",
     "lock": ".set.lock",
     "stop": "STOP",
+    "detail_meta": "detail_meta.json",  # 공급사 상세 맨 위 홍보 판정(detail_top.py — 그 칸만 쓴다)
+    "detail": "detail/{no}.html",       # 공급사 원본 상세 사본
+    "detail_sheet": "detail/sheet_{no}.jpg",
     "prompt": "prompts/{no}.txt",       # 자체 AI 대표이미지 프롬프트(image-prompt 가 만든다)
 }
 ROOT = os.environ.get("NYANGAMO_WORK") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work")
@@ -652,7 +657,8 @@ def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[
         else os.path.join(folder, f"{os.path.splitext(name)[0]}.{'gift' if photo else 'up'}.jpg")
     try:
         if photo:
-            return compose(path, photo, out), row
+            look = app("GET", "api/settings").get("settings") or {}          # 못 읽으면 기본 모양으로
+            return compose(path, photo, out, **{k: look.get(f"gift_photo_{k}") for k in ("size", "pos", "theme")}), row
     except ThumbError as exc:
         raise Halt(EXIT_USAGE, f"{no} 사은품 합성 실패 — {exc}") from None
     if not os.path.isfile(path) or open(path, "rb").read(3) == b"\xff\xd8\xff":     # 없는 파일은 업로드가 알린다 · 이미 JPG 면 그대로
@@ -1180,6 +1186,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--color", default="")
     p.add_argument("--gift-label", default="")
     p.add_argument("--set-dir", default="", help="지난 세트 폴더(배너를 다시 만들 때) — 없으면 지금 세트")
+    sub.add_parser("detail-check").add_argument("--file")
     p = sub.add_parser("image-prompt")
     p.add_argument("--item-no", required=True)
     p.add_argument("--type", dest="kind", required=True)
@@ -1257,6 +1264,21 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
     if args.cmd == "image-prompt":
         path = image_prompt(work, args.item_no, args.kind, args.size)
         print(f"프롬프트 파일: {path} — 이 내용 그대로(앞뒤를 고치지 않는다) 자체 AI 이미지 명령에 넣는다.")
+        return EXIT_OK
+    if args.cmd == "detail-check":
+        from detail_top import check                     # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+        reply = None
+        if args.file:
+            try:
+                reply = entries_of(json.loads(sys.stdin.read() if args.file == "-" else _read(args.file)))
+            except (OSError, ValueError) as exc:
+                raise Halt(EXIT_USAGE, f"판정 파일을 읽지 못했습니다: {exc}") from None
+        try:
+            print(check(work, reply))
+        except Halt:
+            raise
+        except Exception as exc:                         # 곁 정리가 세트를 멈추지 않는다 — 판정이 없으면 저장은 원본 그대로
+            print(f"! 상단 홍보 확인을 건너뜁니다({type(exc).__name__}: {str(exc)[:120]}) — 상세는 원본 그대로 저장하면 됩니다.")
         return EXIT_OK
     if args.cmd == "image-done":
         if not whole_image(args.file):

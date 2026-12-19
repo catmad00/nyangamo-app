@@ -299,6 +299,8 @@ def schedule_run_report():
 # banner_style · banner_font · banner_color: 상단 배너 테마·헤드라인 폰트·강조색(카피는 늘 AI 가 상품마다 쓴다)
 # auto_send: 가공 완료 후 마켓 자동 전송(기본 끔 = 사용자 검수 후 [선택 전송]) — 켜면 curation/log 가 필수값이
 #   다 찬 기록을 바로 전송 대기로 올린다
+# gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
+# strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
 #   POST api/settings  {"use_flow": false, "name_src_bytes": 40, ...}  보낸 것만 바꾼다
 # --------------------------------------------------------------------------
@@ -308,9 +310,14 @@ BANNER_STYLES = ("ai_auto", "premium_dark", "clean_white", "color_block", "split
 BANNER_STYLE_OLD = {"dark_grad": "premium_dark", "light_editorial": "clean_white", "vivid_pop": "color_block",
                     "minimal_line": "clean_white", "natural_beige": "soft_pastel", "black_bold": "premium_dark"}
 BANNER_FONTS = ("Pretendard", "Black Han Sans", "Do Hyeon", "Jua", "Hahmlet", "Gaegu")
+# 크기·자리(오른쪽 위/왼쪽 위/오른쪽 아래/왼쪽 아래)·테마 — make_thumb_gift.py SIZES·SPOTS·THEMES 와 같은 이름
+GIFT_PHOTO_SIZES = ("normal", "large", "xlarge")
+GIFT_PHOTO_SPOTS = ("tr", "tl", "br", "bl")
+GIFT_PHOTO_THEMES = ("basic", "square", "ring", "black")
 SETTINGS_DEFAULTS = {"use_flow": True, "name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
-                     "banner_color": "auto", "auto_send": False}
+                     "banner_color": "auto", "auto_send": False, "strip_supplier_top_banner": True,
+                     "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic"}
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
 # 모두 흰색·차콜(#111827) 중 한쪽과 4.5:1 이상 — 자동 색 규칙(대비·틴트·보색)은 고른 색에도 그대로.
@@ -362,6 +369,10 @@ SETTINGS_FIELDS = {
     "banner_font": (lambda v: v if v in BANNER_FONTS else None, "배너 폰트를 목록에서 골라 주세요."),
     "banner_color": (banner_color_of, "강조 컬러는 auto(자동) 또는 #RRGGBB 입니다."),
     "auto_send": (_bool_or_none, "가공 완료 후 마켓 자동 전송은 켜기/끄기(true/false)입니다."),
+    "strip_supplier_top_banner": (_bool_or_none, "공급사 홍보 배너 빼기는 켜기/끄기(true/false)입니다."),
+    "gift_photo_size": (lambda v: v if v in GIFT_PHOTO_SIZES else None, "추가 상품 사진 크기를 목록에서 골라 주세요."),
+    "gift_photo_pos": (lambda v: v if v in GIFT_PHOTO_SPOTS else None, "추가 상품 사진 자리를 네 귀퉁이에서 골라 주세요."),
+    "gift_photo_theme": (lambda v: v if v in GIFT_PHOTO_THEMES else None, "추가 상품 사진 테마를 목록에서 골라 주세요."),
 }
 
 

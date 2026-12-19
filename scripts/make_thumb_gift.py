@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""대표이미지 우측 상단에 사은품 사진을 원형으로 얹는다(흰 테두리 · 옅은 그림자 · 빨간 «+» · 글자 없음).
+"""대표이미지 한 귀퉁이에 사은품 사진을 얹는다(테두리 · 옅은 그림자 · «+» · 글자 없음). 크기·자리·테마는 맞춤설정.
 
     python3 scripts/make_thumb_gift.py --base <사은품 없는 이미지> --gift <파일 또는 도매매 CDN 주소> --out <파일.jpg>
 
@@ -16,9 +16,16 @@ import os
 import sys
 from urllib.parse import urlsplit
 
-SIZE, CIRCLE, MARGIN, BORDER, PLUS = 1000, 310, 34, 10, 46       # 1000px 기준: 원 지름 · 여백 · 흰 테두리 · «+» 반지름
+SIZE, UNIT, MARGIN, PLUS, INSET = 1000, 310, 34, 46, 26          # 1000px 기준: 아래 값들이 맞는 사진 크기 · 여백 · «+» 반지름 · «+» 중심이 귀퉁이에서 들어온 거리
 SCALE = 4                                                        # 크게 그려 줄인다 — 원 가장자리가 매끈하게
-RED, WHITE, SHADOW = (239, 68, 68, 255), (255, 255, 255, 255), (15, 23, 42, 70)
+RED, WHITE, BLACK, SHADOW = (239, 68, 68, 255), (255, 255, 255, 255), (17, 24, 39, 255), (15, 23, 42, 70)
+# 맞춤설정 값(app/nyangamo_setup.py GIFT_PHOTO_*) · 화면 미리보기(index.html GIFT_PHOTO)와 같은 표 — 시험이 지킨다
+SIZES = {"normal": 310, "large": 380, "xlarge": 450}
+SPOTS = {"tr": (1, 0), "tl": (0, 0), "br": (1, 1), "bl": (0, 1)}           # (오른쪽인가, 아래인가)
+THEMES = {"basic": ("circle", 10, WHITE, RED), "square": ("square", 10, WHITE, RED),      # 모양 · 테두리 두께 · 테두리 색 · «+» 바탕
+          "ring": ("circle", 18, RED, RED), "black": ("circle", 10, BLACK, BLACK)}
+CORNER = 0.16                                                    # 둥근 네모의 모서리 반지름(사진 크기의 비율)
+DEFAULTS = {"size": "large", "pos": "tr", "theme": "basic"}
 MARK = b"nyangamo-thumb-gift"
 HOSTS = ("domeggook.com", "domemedb.com", "domeme.com")
 MAX_BYTES = 15 * 1024 * 1024
@@ -94,32 +101,48 @@ def plain(base: str, out: str) -> str:
     return _save_jpg(square(base, SIZE, f"대표이미지({base})가"), out)
 
 
-def compose(base: str, gift: str, out: str) -> str:
-    """base 위에 gift 를 얹어 out(JPG)에 쓴다 → out."""
+def _look(table: dict, value, default: str):
+    return table[value if isinstance(value, str) and value in table else default]
+
+
+def compose(base: str, gift: str, out: str, size=None, pos=None, theme=None) -> str:
+    """base 위에 gift 를 얹어 out(JPG)에 쓴다 → out. 모르는 크기·자리·테마는 기본값."""
     if is_composed(base):
         raise ThumbError(f"{base} 는 이미 사은품을 얹은 그림입니다 — 원본을 주세요")
     Image, ImageDraw, ImageFilter, _ = _pil()
 
-    photo = square(io.BytesIO(read_gift(gift)), CIRCLE * SCALE, f"사은품 사진({gift})이")
+    wide = _look(SIZES, size, DEFAULTS["size"])
+    right, low = _look(SPOTS, pos, DEFAULTS["pos"])
+    shape, border, edge, badge = _look(THEMES, theme, DEFAULTS["theme"])
+    k = wide / UNIT                                              # 여백·테두리·«+»·그림자는 사진 크기에 비례
+    photo = square(io.BytesIO(read_gift(gift)), wide * SCALE, f"사은품 사진({gift})이")
     canvas = square(base, SIZE, f"대표이미지({base})가")
-    left, top = SIZE - MARGIN - CIRCLE, MARGIN
-    px, py = left + 26, top + CIRCLE - 26                        # «+» 는 원의 왼쪽 아래
-    ring = (left - BORDER, top - BORDER, left + CIRCLE + BORDER, top + CIRCLE + BORDER)
+    margin, border, inset, plus = MARGIN * k, border * k, INSET * k, PLUS * k
+    left, top = SIZE - margin - wide if right else margin, SIZE - margin - wide if low else margin
+    px = left + inset if right else left + wide - inset          # «+» 는 늘 그림 한가운데를 향한 귀퉁이
+    py = top + inset if low else top + wide - inset
 
     def box(*xy):
-        return [v * SCALE for v in xy]
+        return [round(v * SCALE) for v in xy]
+
+    def photo_shape(draw, xy, grow, fill):
+        if shape == "square":
+            draw.rounded_rectangle(xy, round((wide * CORNER + grow) * SCALE), fill=fill)
+        else:
+            draw.ellipse(xy, fill=fill)
     layer = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE), SHADOW[:3] + (0,))
-    ImageDraw.Draw(layer).ellipse(box(ring[0], ring[1] + 6, ring[2], ring[3] + 6), fill=SHADOW)
-    layer = layer.filter(ImageFilter.GaussianBlur(7 * SCALE))
+    ring = (left - border, top - border, left + wide + border, top + wide + border)
+    photo_shape(ImageDraw.Draw(layer), box(ring[0], ring[1] + 6 * k, ring[2], ring[3] + 6 * k), border, SHADOW)
+    layer = layer.filter(ImageFilter.GaussianBlur(7 * k * SCALE))
     draw = ImageDraw.Draw(layer)
-    draw.ellipse(box(*ring), fill=WHITE)
+    photo_shape(draw, box(*ring), border, edge)
     mask = Image.new("L", photo.size, 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, photo.width - 1, photo.height - 1), fill=255)
-    layer.paste(photo, (left * SCALE, top * SCALE), mask)
-    draw.ellipse(box(px - PLUS - 5, py - PLUS - 5, px + PLUS + 5, py + PLUS + 5), fill=WHITE)
-    draw.ellipse(box(px - PLUS, py - PLUS, px + PLUS, py + PLUS), fill=RED)
-    draw.rectangle(box(px - 23, py - 7, px + 23, py + 7), fill=WHITE)
-    draw.rectangle(box(px - 7, py - 23, px + 7, py + 23), fill=WHITE)
+    photo_shape(ImageDraw.Draw(mask), (0, 0, photo.width - 1, photo.height - 1), 0, 255)
+    layer.paste(photo, tuple(box(left, top)), mask)
+    for r, fill in ((plus + 5 * k, WHITE), (plus, badge)):
+        draw.ellipse(box(px - r, py - r, px + r, py + r), fill=fill)
+    for dx, dy in ((23 * k, 7 * k), (7 * k, 23 * k)):
+        draw.rectangle(box(px - dx, py - dy, px + dx, py + dy), fill=WHITE)
     canvas.alpha_composite(layer.resize((SIZE, SIZE), Image.Resampling.LANCZOS))
 
     return _save_jpg(canvas, out, MARK)

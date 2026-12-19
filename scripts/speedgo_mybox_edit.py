@@ -570,13 +570,15 @@ class Result:
     alerts: list[str] = field(default_factory=list)
     uploaded: dict[str, str] = field(default_factory=dict)
     sent_fields: int = 0
+    top_removed: int = 0                      # 공급사 상세 맨 위에서 뺀 홍보 그림 수
     before: dict[str, str] = field(default_factory=dict, repr=False)   # 읽은 폼 값(출력에는 안 싣는다)
 
     def as_dict(self) -> dict:
         return {"ok": (not self.mismatches) and (self.verified is not False),
                 "item_no": self.item_no, "dry_run": not self.saved, "saved": self.saved,
                 "verified": self.verified, "changed": self.changed, "mismatches": self.mismatches,
-                "alerts": self.alerts, "uploaded": self.uploaded, "sent_fields": self.sent_fields}
+                "alerts": self.alerts, "uploaded": self.uploaded, "sent_fields": self.sent_fields,
+                "top_removed": self.top_removed}
 
 
 def _verify(editor: Editor, item_no: str, expect: dict[str, str]) -> list[dict[str, str]]:
@@ -645,8 +647,15 @@ def remember_after(item_no: str, link: str) -> None:
     _before_save(data)
 
 
+def remember_detail(item_no: str) -> None:
+    """상세를 우리가 저장했다 — 그 뒤의 상세는 공급사 원본이 아니다(detail_top)."""
+    data = _before_load()
+    data[item_no] = dict(data.get(item_no) or {}, detail_saved=True)
+    _before_save(data)
+
+
 def recall_before(item_no: str) -> dict:
-    """{title, image, after?} — 남긴 게 없으면 빈 dict."""
+    """{title, image, after?, detail_saved?} — 남긴 게 없으면 빈 dict."""
     row = _before_load().get(str(item_no).strip())
     return row if isinstance(row, dict) else {}
 
@@ -684,6 +693,12 @@ def run(editor: Editor, item_no: str, edits: Edits, *, confirm: bool,
         print("바꿀 값이 없습니다 (--name/--keywords/--content-file/--image-url … 중 하나 이상).", file=sys.stderr)
         raise SpeedgoError(EXIT_USAGE, "바꿀 값이 없어 아무것도 보내지 않았습니다.")
 
+    if edits.content is not None:
+        from detail_top import strip_saved               # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+        edits.content, res.top_removed, note = strip_saved(item_no, edits.content)
+        if note:
+            print(f"· {note}", file=sys.stderr)
+
     if edits.content is not None and len(edits.content.encode("utf-8")) > MAX_CONTENT_BYTES:
         raise SpeedgoError(EXIT_USAGE,
                            f"상세 HTML 이 {MAX_CONTENT_BYTES:,}바이트를 넘습니다 — 보내지 않았습니다.")
@@ -712,6 +727,8 @@ def run(editor: Editor, item_no: str, edits: Edits, *, confirm: bool,
 
     r = editor.save(item_no, fields)
     res.saved = True
+    if edits.content is not None:
+        remember_detail(item_no)
     res.alerts = alerts_in(r.text)
     for msg in res.alerts:
         print(f"· 서버 알림: {msg}", file=sys.stderr)
@@ -929,7 +946,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(res.as_dict(), ensure_ascii=False))
     else:
         state = "저장 안 함(미리보기)" if not res.saved else ("확인됨" if res.verified else "확인 실패")
-        print(f"상품 {res.item_no} · 바뀐 필드 {len(res.changed)}개 · {state}")
+        print(f"상품 {res.item_no} · 바뀐 필드 {len(res.changed)}개 · {state}"
+              + (f" · 상단 홍보 {res.top_removed}장 뺌" if res.top_removed else ""))
         if res.uploaded:
             print(f"업로드: {res.uploaded}")
 

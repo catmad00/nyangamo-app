@@ -721,6 +721,20 @@
   .livepanel .actions{margin-top:auto; padding-top:20px}
   .btn.ghost.stopbtn{color:var(--bad-ink)}
   /* 강조 컬러 — 칩 두 개 + 팔레트(좁으면 팔레트만 다음 줄) · 원은 26px, 누르는 칸 44px */
+  /* 추가 상품 사진 — 미리보기 네 귀퉁이가 곧 자리 버튼 · 그림은 paintGiftPhoto 가 그린다 */
+  .gpview{position:relative; width:min(220px, 100%); aspect-ratio:1; margin:0 auto; border:1px solid var(--line); border-radius:12px; overflow:hidden}
+  .gpview svg{display:block; width:100%; height:100%}
+  .gpspots{position:absolute; inset:0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr}
+  .gpspots button{min-width:44px; min-height:44px; padding:0; border:0; background:none; cursor:pointer; -webkit-tap-highlight-color:transparent}
+  .gpspots button:focus-visible{outline:2px solid var(--accent); outline-offset:-4px; border-radius:12px}
+  .gppick{flex:1 1 100%; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); gap:6px; min-width:0}
+  .gppick button{min-width:0; min-height:44px; padding:4px 2px; border:1.3px solid var(--line); border-radius:12px; background:var(--card);
+    color:var(--ink-2); font:inherit; font-size:12px; font-weight:800; cursor:pointer}
+  .gppick button[aria-pressed="true"]{border-color:var(--accent); background:var(--accent-soft); color:var(--accent-text)}
+  .gppick svg{display:block; width:40px; height:40px; margin:2px auto; border-radius:8px}
+  .gp-bg{fill:var(--line)} .gp-item{fill:var(--muted); opacity:.45}
+  .gp-photo{fill:var(--accent-soft)} .gp-box{fill:none; stroke:var(--accent-text); stroke-width:1.6; stroke-linejoin:round}
+  .gp-shade{fill:var(--scrim); opacity:.45} .gp-slot{fill:none; stroke:var(--muted); stroke-width:5; stroke-dasharray:18 16; opacity:.6}
   .bcfield{flex-wrap:wrap; row-gap:6px}
   .bcfield .lbl2{flex:1 1 auto}
   .bcrow{flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0}
@@ -1814,6 +1828,13 @@
           <button class="switch" id="fFlow" type="button" role="switch" aria-checked="true" aria-label="Google Flow 사용"></button>
         </div>
         <div class="field bnrfield">
+          <span class="lbl2">추가 상품 사진<span>모서리를 누르면 그리로 옮겨요 · 다음 가공부터</span></span>
+          <div class="gpview"><div id="fGiftPhotoView" aria-hidden="true"></div>
+            <div class="gpspots" id="fGiftPhotoSpots" role="group" aria-label="추가 상품 사진 자리"></div></div>
+          <div class="gppick" id="fGiftPhotoSizes" role="group" aria-label="추가 상품 사진 크기"></div>
+          <div class="gppick" id="fGiftPhotoThemes" role="group" aria-label="추가 상품 사진 테마"></div>
+        </div>
+        <div class="field bnrfield">
           <span class="lbl2">상단 배너 커스텀<span id="fBannerSub">AI 추천 · 기본체</span></span>
           <div class="bnrsel">
             <div><span id="fBannerStyleLbl">테마</span><select id="fBannerStyle" aria-labelledby="fBannerStyleLbl"></select></div>
@@ -1842,6 +1863,10 @@
             <span class="hexcode" id="fBannerHex"></span>
             <span class="bcpal" id="fBannerPal"></span>
           </div>
+        </div>
+        <div class="field">
+          <span class="lbl2">공급사 홍보 배너 빼기<span id="fTopStripSub">상세 맨 위 다른 상품·스토어 홍보를 빼요</span></span>
+          <button class="switch" id="fTopStrip" type="button" role="switch" aria-checked="true" aria-label="공급사 홍보 배너 빼기"></button>
         </div>
       </div>
     </section>
@@ -2976,7 +3001,7 @@
   var LOCK_IDS = ("loopOn loopGoal loopStart loopRest runLink topRun liveStop stopGo loopAsk cleanOn cleanConfirm cleanCountLink cleanNow"
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear sgMin sgMax sgSave gpClear buyBtn buyGo invInput invGo"
-    + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fAutoSend saveBtn"
+    + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend saveBtn"
     + " spShop spPhone spAs spSave setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate readyCheck readySetup"
     + " cMode cPct cMax cCount cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
@@ -6430,7 +6455,17 @@
   // 맞춤설정 값(상품명 byte·금칙어·상단 배너) — 서버 app_settings 한곳. api/load 의 settings 로 시작하고
   // 시트 [저장] 때 바뀐 것만 api/settings 로 보낸다(가공하는 피클이 같은 값을 읽는다 · 기기에는 두지 않는다).
   var CSET_DEFAULT = { name_src_bytes: 50, name_out_bytes: 60, ban_filter: true, banner_style: "ai_auto",
-    banner_font: "Pretendard", banner_color: "auto", auto_send: false };
+    banner_font: "Pretendard", banner_color: "auto", auto_send: false, strip_supplier_top_banner: true,
+    gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic" };
+  // 추가 상품 사진 모양 — 1000px 그림 기준, scripts/make_thumb_gift.py 와 같은 값(시험이 지킨다). themes = 모양 · 테두리 두께 · 테두리 색 · «+» 바탕
+  var GIFT_PHOTO = {"unit": 310, "margin": 34, "plus": 46, "inset": 26, "corner": 0.16,
+    "sizes": {"normal": 310, "large": 380, "xlarge": 450},
+    "spots": {"tl": [0, 0], "tr": [1, 0], "bl": [0, 1], "br": [1, 1]},
+    "themes": {"basic": ["circle", 10, "#FFFFFF", "#EF4444"], "square": ["square", 10, "#FFFFFF", "#EF4444"],
+      "ring": ["circle", 18, "#EF4444", "#EF4444"], "black": ["circle", 10, "#111827", "#111827"]}};
+  var GIFT_PHOTO_NAMES = { sizes: { normal: "보통", large: "크게", xlarge: "아주 크게" },
+    spots: { tl: "왼쪽 위로", tr: "오른쪽 위로", bl: "왼쪽 아래로", br: "오른쪽 아래로" },
+    themes: { basic: "기본", square: "둥근 네모", ring: "컬러 링", black: "블랙" } };
   // 강조 컬러 팔레트 — 서버 BANNER_PALETTE · 지침 §5 표와 같은 값(흰색·차콜 중 한쪽과 4.5:1 이상). auto = AI 가 상품마다 이름 하나를 고른다
   var BANNER_PALETTE = [["teal", "#00A8C6", "청록"], ["navy", "#1F4E8C", "네이비"], ["coral", "#E4572E", "코랄"],
     ["mustard", "#E0A100", "머스터드"], ["forest", "#2E7D4F", "포레스트"], ["plum", "#7B3F8C", "플럼"],
@@ -6608,6 +6643,68 @@
     $("fBan").setAttribute("aria-checked", cdraft.ban_filter ? "true" : "false");
     $("fBanSub").textContent = cdraft.ban_filter ? "금칙어를 찾아 지워요" : "꺼짐 — 금칙어 단계를 건너뛰어요";
   }
+  // 사진 자리 — make_thumb_gift.py compose 와 같은 셈. «+» 는 늘 그림 한가운데를 향한 귀퉁이
+  function giftSpot(wide, pos) {
+    var g = GIFT_PHOTO, k = wide / g.unit, at = g.spots[pos], far = 1000 - g.margin * k - wide;
+    var left = at[0] ? far : g.margin * k, top = at[1] ? far : g.margin * k;
+    return { k: k, wide: wide, left: left, top: top,
+      px: at[0] ? left + g.inset * k : left + wide - g.inset * k, py: at[1] ? top + g.inset * k : top + wide - g.inset * k };
+  }
+  // 사진 한 장(SVG 글) — 값은 모두 위 표의 숫자·색이다
+  function giftMark(p, theme) {
+    var t = GIFT_PHOTO.themes[theme], k = p.k, edge = t[1] * k;
+    function shape(grow, dy, paint) {
+      var w = p.wide + grow * 2;
+      return '<rect x="' + (p.left - grow) + '" y="' + (p.top - grow + dy) + '" width="' + w + '" height="' + w + '" rx="'
+        + (t[0] === "square" ? p.wide * GIFT_PHOTO.corner + grow : w / 2) + '" ' + paint + '/>';
+    }
+    function dot(r, color) { return '<circle cx="' + p.px + '" cy="' + p.py + '" r="' + r * k + '" fill="' + color + '"/>'; }
+    function bar(w, h) { return '<rect x="' + (p.px - w * k) + '" y="' + (p.py - h * k) + '" width="' + w * 2 * k + '" height="' + h * 2 * k + '" fill="#FFFFFF"/>'; }
+    return shape(edge, 10 * k, 'class="gp-shade"') + shape(edge, 0, 'fill="' + t[2] + '"') + shape(0, 0, 'class="gp-photo"')
+      + '<g class="gp-box" transform="translate(' + (p.left + p.wide * .26) + " " + (p.top + p.wide * .24) + ") scale(" + p.wide * .02 + ')">'
+      + '<path d="M3.5 8h17v4h-17zM5 12v8h14v-8M12 8v12M12 8C9 8 7.5 6.5 8.5 5S12 5 12 8c0-3 2.5-4.5 3.5-3S15 8 12 8"/></g>'
+      + dot(GIFT_PHOTO.plus + 5, "#FFFFFF") + dot(GIFT_PHOTO.plus, t[3]) + bar(23, 7) + bar(7, 23);
+  }
+  function giftPick(kind, field, boxId, icon) {
+    var box = $(boxId), table = GIFT_PHOTO[kind];
+    if (!box._picks) {
+      box._picks = Object.keys(table).map(function (key) {
+        var b = el("button", "js-lock"), name = GIFT_PHOTO_NAMES[kind][key];
+        b.type = "button";
+        if (kind === "spots") b.setAttribute("aria-label", name);
+        else {
+          if (icon) { var pic = el("span"); pic.innerHTML = icon(key); b.appendChild(pic); }
+          b.appendChild(el("span", null, name));
+        }
+        b.addEventListener("click", function () { cdraft[field] = key; paintGiftPhoto(); });
+        box.appendChild(b);
+        return [key, b];
+      });
+    }
+    if (!table[cdraft[field]]) cdraft[field] = CSET_DEFAULT[field];
+    box._picks.forEach(function (p) { p[1].setAttribute("aria-pressed", p[0] === cdraft[field] ? "true" : "false"); });
+  }
+  function paintGiftPhoto() {
+    giftPick("sizes", "gift_photo_size", "fGiftPhotoSizes");
+    giftPick("spots", "gift_photo_pos", "fGiftPhotoSpots");
+    giftPick("themes", "gift_photo_theme", "fGiftPhotoThemes", function (key) {
+      return '<svg viewBox="0 0 400 400" aria-hidden="true"><rect class="gp-bg" width="400" height="400"/>'
+        + giftMark({ k: 1, wide: 310, left: 45, top: 45, px: 71, py: 329 }, key) + "</svg>";
+    });
+    var wide = GIFT_PHOTO.sizes[cdraft.gift_photo_size], slots = "";
+    Object.keys(GIFT_PHOTO.spots).forEach(function (pos) {
+      var p = giftSpot(wide, pos);
+      if (pos !== cdraft.gift_photo_pos) slots += '<circle class="gp-slot" cx="' + (p.left + wide / 2) + '" cy="' + (p.top + wide / 2) + '" r="' + (wide / 2 - 6) + '"/>';
+    });
+    $("fGiftPhotoView").innerHTML = '<svg viewBox="0 0 1000 1000"><rect class="gp-bg" width="1000" height="1000"/>'
+      + '<path class="gp-item" d="M430 170h140v110q90 40 90 140v370q0 60-60 60H400q-60 0-60-60V420q0-100 90-140z"/>'
+      + slots + giftMark(giftSpot(wide, cdraft.gift_photo_pos), cdraft.gift_photo_theme) + "</svg>";
+  }
+  function paintTopStrip() {
+    $("fTopStrip").setAttribute("aria-checked", cdraft.strip_supplier_top_banner ? "true" : "false");
+    $("fTopStripSub").textContent = cdraft.strip_supplier_top_banner ? "상세 맨 위 다른 상품·스토어 홍보를 빼요"
+      : "꺼짐 — 공급사 상세를 그대로 둬요";
+  }
   function paintAutoSend() {
     $("fAutoSend").setAttribute("aria-checked", cdraft.auto_send ? "true" : "false");
     $("fAutoSendSub").textContent = cdraft.auto_send ? "켬 — 가공 끝나는 대로 보내요 · «같은 타겟» 사은품은 확인하게 남겨요"
@@ -6622,6 +6719,8 @@
     flow.on = flowFromLocal();
     paintFlow();
     paintBan();
+    paintTopStrip();
+    paintGiftPhoto();
     paintAutoSend();
     paintBanner();
   }
@@ -9817,6 +9916,10 @@
   $("fBan").addEventListener("click", function () {
     cdraft.ban_filter = this.getAttribute("aria-checked") !== "true";
     paintBan();
+  });
+  $("fTopStrip").addEventListener("click", function () {
+    cdraft.strip_supplier_top_banner = this.getAttribute("aria-checked") !== "true";
+    paintTopStrip();
   });
   $("fAutoSend").addEventListener("click", function () {
     cdraft.auto_send = this.getAttribute("aria-checked") !== "true";
