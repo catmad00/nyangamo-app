@@ -763,4 +763,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from nyangamo_set import synced
+    sys.exit(synced(main, speedgo="add"))

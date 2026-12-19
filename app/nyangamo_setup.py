@@ -401,13 +401,12 @@ def _settings_row(conn, x_user):
 
 
 def _settings_write(conn, x_user, values, updated):
-    """values(이미 검사한 필드 일부)를 지금 값에 얹어 한 줄로 쓴다."""
-    merged = _settings_values(_settings_row(conn, x_user))
-    merged.update(values)
+    """values(이미 검사한 필드 일부)만 쓴다 — 동시에 온 다른 저장의 필드는 건드리지 않는다(읽고 통째로 덮어쓰기 금지)."""
+    first = dict(SETTINGS_DEFAULTS, **values)
     names = list(SETTINGS_DEFAULTS)
-    conn.execute("INSERT OR REPLACE INTO app_settings(x_user, updated_at, %s) VALUES(?,?%s)"
-                 % (", ".join(names), ",?" * len(names)),
-                 [x_user, updated] + [int(merged[n]) if isinstance(merged[n], bool) else merged[n] for n in names])
+    conn.execute("INSERT INTO app_settings(x_user, updated_at, %s) VALUES(?,?%s) ON CONFLICT(x_user) DO UPDATE SET %s"
+                 % (", ".join(names), ",?" * len(names), ", ".join("%s=excluded.%s" % (n, n) for n in ["updated_at"] + list(values))),
+                 [x_user, updated] + [int(first[n]) if isinstance(first[n], bool) else first[n] for n in names])
 
 
 @app.get("/api/settings")
@@ -874,9 +873,9 @@ def setup_prefs():
 # 공간 확보 — 세트 시작 전 피클이 scripts/speedgo_cleanup.py 로 안 팔린 상품을 지워 마켓 등록 한도 자리를 만든다
 #
 #   GET  api/cleanup               → 켜짐·확인·계획·등록 수·마지막 결과·막대(bars)
-#   POST api/cleanup/prefs         {on?, plan?}  범위 검사 · 꺼짐→켜짐이면 confirmed=false(미리보기부터)
+#   POST api/cleanup/prefs         {on?, plan?, agreed?}  범위 검사 · 확인 창에서 [켜기](on+agreed)를 눌러야 confirmed=true —
+#                                  그 전엔 켜져 있어도 지우지 않는다. 확인한 계획을 넓히려면 다시 확인(409 NEED_AGREE)
 #   POST api/cleanup/report        스크립트 출력 JSON 그대로(16KB) — registered·last 를 화이트리스트로 다시 짠다
-#   POST api/cleanup/confirm       마지막 결과가 미리보기(dry_run)일 때만 confirmed=true
 #   흐름은 guides/speedgo-curation-rules.md «세트 시작 전 공간 확보»
 # --------------------------------------------------------------------------
 CLEANUP_MARKETS = ("smartstore", "coupang", "elevenst", "lotteon", "iac", "gmkt")
@@ -904,8 +903,8 @@ CLEANUP_PLAN_FIELDS = {
 }
 
 
-def cleanup_plan_from(raw):
-    """저장된 계획 → 기본값을 채운 모양(틀린 칸은 기본값)."""
+def cleanup_plan_from(raw, used=()):
+    """저장된 계획 → 기본값을 채운 모양(틀린 칸은 기본값). used = 스위치를 한 번도 안 만졌을 때 켠 것으로 보여 줄 마켓."""
     raw = raw if isinstance(raw, dict) else {}
     plan = {}
     for name, (check, _msg) in CLEANUP_PLAN_FIELDS.items():
@@ -916,7 +915,7 @@ def cleanup_plan_from(raw):
     for key in CLEANUP_MARKETS:
         m = given.get(key) if isinstance(given.get(key), dict) else {}
         limit = _cleanup_int(m.get("limit"), 1, 100000)
-        plan["markets"][key] = {"on": m.get("on") is True,
+        plan["markets"][key] = {"on": m["on"] if isinstance(m.get("on"), bool) else key in used,
                                 "limit": CLEANUP_LIMIT_DEFAULT[key] if limit is None else limit}
     return plan
 
@@ -998,21 +997,50 @@ def cleanup_bars(plan, registered):
     return out
 
 
+def _cleanup_stored(plan, given, stored, agreed):
+    """저장할 계획 — 직접 정한 적 없는 마켓의 on 은 적지 않는다(«그냥 기본값»과 «직접 끔»을 가르려고)."""
+    had = (stored or {}).get("markets") or {}
+    for key, m in plan["markets"].items():
+        told = ((given.get("markets") or {}).get(key) or {}).get("on")
+        if not (isinstance((had.get(key) or {}).get("on"), bool) or (m["on"] if agreed else isinstance(told, bool))):
+            del m["on"]
+    return json.dumps(plan, ensure_ascii=False)
+
+
+def _cleanup_wider(old, new):
+    """새 계획이 더 많이 지울 수 있나 — 마켓을 더 켬 · 한도·비율을 낮춤 · 한 번에 지울 수를 늘림 · 방식을 바꿈."""
+    on = [k for k in CLEANUP_MARKETS if new["markets"][k]["on"]]
+    more = ("count",) if new["mode"] == "count" else ("max",)
+    return any(not old["markets"][k]["on"] or new["markets"][k]["limit"] < old["markets"][k]["limit"] for k in on) or bool(on) and (
+        new["mode"] != old["mode"] or new["mode"] == "ratio" and new["pct"] < old["pct"] or any(new[k] > old[k] for k in more))
+
+
+def cleanup_used(conn, x_user, registered):
+    """이 사람이 쓰는 마켓 — 스피드고 세팅에서 연결됐거나 등록 수가 1 이상. 모르면 빈 목록."""
+    state = setup_view(_setup_row(conn, x_user))["state"]
+    linked = {m.get("market") for m in state.get("markets") or [] if m.get("status") == "connected"}
+    return [k for k in CLEANUP_MARKETS if k in linked or registered.get(k)]
+
+
 def _cleanup_row(conn, x_user):
     return conn.execute("SELECT * FROM cleanup_plan WHERE x_user=? AND biz=?", (x_user, SETUP_BIZ)).fetchone()
 
 
 def cleanup_summary(row):
     """예약 실행(api/load · api/schedule · 내보내기)이 읽는 요약."""
-    return {"on": bool(row and row["enabled"]), "confirmed": bool(row and row["confirmed"]),
+    return {"on": bool(row and row["enabled"]), "confirmed": bool(row and row["enabled"] and row["confirmed"]),
             "plan": cleanup_plan_from(_json(row["plan_json"]) if row else None)}
 
 
-def cleanup_view(row):
+def cleanup_view(conn, x_user):
+    row = _cleanup_row(conn, x_user)
     out = cleanup_summary(row)
     reg = (_json(row["registered_json"]) if row else None) or {}
     registered = _cleanup_counts(reg.get("counts"))
-    out.update(ok=True, registered=registered, registered_at=int(reg.get("at") or 0),
+    used = cleanup_used(conn, x_user, registered)
+    if not out["confirmed"]:                       # 확인 창에 보일 기본값 — 이미 확인한 계획은 저절로 넓히지 않는다
+        out["plan"] = cleanup_plan_from(_json(row["plan_json"]) if row else None, used)
+    out.update(ok=True, used=used, registered=registered, registered_at=int(reg.get("at") or 0),
                last=(_json(row["last_json"]) if row else None) or None,
                bars=cleanup_bars(out["plan"], registered),
                updated_at=int(row["updated_at"] or 0) if row else 0)
@@ -1020,15 +1048,11 @@ def cleanup_view(row):
 
 
 def _cleanup_write(conn, x_user, **cols):
-    row = _cleanup_row(conn, x_user)
-    vals = {"plan_json": row["plan_json"] if row else "", "enabled": row["enabled"] if row else 0,
-            "confirmed": row["confirmed"] if row else 0, "last_json": row["last_json"] if row else "",
-            "registered_json": row["registered_json"] if row else ""}
-    vals.update(cols)
-    conn.execute("INSERT OR REPLACE INTO cleanup_plan(x_user, biz, plan_json, enabled, confirmed, last_json,"
-                 " registered_json, updated_at) VALUES(?,?,?,?,?,?,?,?)",
-                 (x_user, SETUP_BIZ, vals["plan_json"], int(vals["enabled"]), int(vals["confirmed"]),
-                  vals["last_json"], vals["registered_json"], now()))
+    """보낸 칸만 고친다 — 정리 보고와 설정 저장이 겹쳐도 서로의 값을 되돌리지 않게."""
+    cols["updated_at"] = now()
+    conn.execute("INSERT OR IGNORE INTO cleanup_plan(x_user, biz, updated_at) VALUES(?,?,?)", (x_user, SETUP_BIZ, cols["updated_at"]))
+    conn.execute("UPDATE cleanup_plan SET %s WHERE x_user=? AND biz=?" % ", ".join("%s=?" % k for k in cols),
+                 [int(v) if isinstance(v, bool) else v for v in cols.values()] + [x_user, SETUP_BIZ])
     conn.commit()
 
 
@@ -1039,7 +1063,7 @@ def cleanup_get():
         x_user, _ = curation_writer(conn)
         if not x_user:
             return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
-        return jsonify(cleanup_view(_cleanup_row(conn, x_user)))
+        return jsonify(cleanup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1047,7 +1071,7 @@ def cleanup_get():
 @app.post("/api/cleanup/prefs")
 def cleanup_prefs():
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not ({"on", "plan"} & set(data)) or set(data) - {"on", "plan"}:
+    if not isinstance(data, dict) or not ({"on", "plan"} & set(data)) or set(data) - {"on", "plan", "agreed"}:
         return jsonify(ok=False, code="BAD_REQUEST", error="바꿀 값(on · plan)만 보내 주세요."), 400
     if "on" in data and not isinstance(data["on"], bool):
         return jsonify(ok=False, code="BAD_REQUEST", field="on", error="on 은 true/false 입니다."), 400
@@ -1058,19 +1082,23 @@ def cleanup_prefs():
     try:
         if not rate_ok(conn, x_user, "cleanup_prefs", 60, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
-        row = _cleanup_row(conn, x_user)
-        cols = {}
-        if "plan" in data:
-            plan, err = _cleanup_plan_input(data["plan"], cleanup_summary(row)["plan"])
+        row, view, cols = _cleanup_row(conn, x_user), cleanup_view(conn, x_user), {}
+        agreed = data.get("agreed") is True and data.get("on") is True          # 확인 창에서 본 계획 그대로 켠다
+        if "plan" in data or agreed:
+            given = data.get("plan", {})
+            plan, err = _cleanup_plan_input(given, view["plan"])
             if err:
                 return jsonify(ok=False, code="BAD_REQUEST", field="plan", error=err), 400
-            cols["plan_json"] = json.dumps(plan, ensure_ascii=False)
+            if view["confirmed"] and not agreed and data.get("on") is not False and _cleanup_wider(view["plan"], plan):
+                return jsonify(ok=False, code="NEED_AGREE", plan=plan, bars=cleanup_bars(plan, view["registered"]),
+                               error="지울 범위가 넓어져요 — 앱을 다시 열어 확인한 뒤 저장해 주세요."), 409
+            cols["plan_json"] = _cleanup_stored(plan, given, _json(row["plan_json"]) if row else None, agreed)
         if "on" in data:
             cols["enabled"] = data["on"]
-            if data["on"] and not (row and row["enabled"]):
-                cols["confirmed"] = False             # 켤 때마다 미리보기부터 — 사용자가 보고 확인해야 지운다
+            if agreed or not data["on"] or not view["on"]:
+                cols["confirmed"] = agreed
         _cleanup_write(conn, x_user, **cols)
-        return jsonify(cleanup_view(_cleanup_row(conn, x_user)))
+        return jsonify(cleanup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1105,27 +1133,7 @@ def cleanup_report():
         if "result" in data:                       # count(등록 수만)에는 result 가 없다 — 마지막 결과는 그대로
             cols["last_json"] = json.dumps(cleanup_last_from(data, ts), ensure_ascii=False)
         _cleanup_write(conn, x_user, **cols)
-        return jsonify(cleanup_view(_cleanup_row(conn, x_user)))
-    finally:
-        conn.close()
-
-
-@app.post("/api/cleanup/confirm")
-def cleanup_confirm():
-    x_user = user_key()
-    if not x_user:
-        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
-    conn = db()
-    try:
-        row = _cleanup_row(conn, x_user)
-        last = (_json(row["last_json"]) if row else None) or {}
-        if not (row and row["enabled"]):
-            return jsonify(ok=False, code="NOT_ON", error="먼저 [세트 전 삭제]를 켜 주세요."), 409
-        if not last.get("dry_run"):
-            return jsonify(ok=False, code="NO_PREVIEW",
-                           error="미리보기 결과를 본 뒤에만 시작할 수 있어요 — 다음 세트 전에 미리보기를 돌려요."), 409
-        _cleanup_write(conn, x_user, confirmed=True)
-        return jsonify(cleanup_view(_cleanup_row(conn, x_user)))
+        return jsonify(cleanup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1231,10 +1239,11 @@ def _open_run(conn, x_user):
 
 
 def _clean_step(conn, x_user, run, state):
-    """삭제 단계를 끝낸다(done·skip·fail) — 다음 공정은 대기열."""
+    """삭제 단계를 끝낸다(done·skip·fail) — 블록을 받기 전이었으면 다음 공정은 대기열."""
     conn.execute("UPDATE schedule_runs SET clean=? WHERE x_user=? AND run_id=?", (state, x_user, run["run_id"]))
     conn.commit()
-    live_record_quiet(conn, x_user, "queue")
+    if not run["paid_at"]:
+        live_record_quiet(conn, x_user, "queue")
 
 
 def live_record(conn, x_user, stage, **fields):
@@ -1309,7 +1318,7 @@ def _live_steps(clean, ended, items, total, paid=False):
     head = ["cur" if clean == "run" else clean or "todo"]
     if ended:
         return head + ["done"] * 5
-    if clean == "run":
+    if clean == "run" and not items and not paid:
         return head + ["todo"] * 5
     if not items and not paid:                  # 결제가 확인됐으면 상품명 단계가 시작된 것(끝난 것은 아니다)
         return head + ["cur"] + ["todo"] * 4
@@ -1352,8 +1361,10 @@ def live_run_view(conn, x_user):
         for i in items:
             st, why, raw = (list(marks.get(i["item_no"]) or []) + ["", "", ""])[:3]
             i["result"], i["reason"], i["reason_text"] = st, why, raw
-    if clean in ("", "run") and (ended or items or run["paid_at"]):
-        clean = "unknown" if clean else "skip"
+    if not clean and (ended or items or run["paid_at"]):
+        clean = "skip"
+    elif clean == "run" and ended:                       # 삭제는 이미지를 기다리는 동안 다른 단계와 함께 돈다 — 끝까지 결과가 없을 때만 모름
+        clean = "unknown"
     total = run["items"] or SCHEDULE_SET_SIZE
     steps = _live_steps(clean, ended, items, total, run["paid_at"] > 0)
     if not ended:                                        # 받은 블록의 나머지 상품 — 아직 시작 전
@@ -1362,7 +1373,7 @@ def live_run_view(conn, x_user):
                    "saved": False, "fail": False, "todo": True} for no in nos if no not in known]
     # 도는 동안 개수는 카드와 같은 근거(저장까지 끝난 상품) · 완료 보고·정산 뒤엔 서버가 센 수
     done = run["done_items"] if run["done_items"] >= 0 else sum(1 for i in items if i["saved"])
-    step = LIVE_STAGES[steps.index("cur")] if "cur" in steps else ""
+    step = next((s for s, st in reversed(list(zip(LIVE_STAGES, steps))) if st == "cur"), "")
     return {"run_id": run["run_id"], "state": state, "started_at": run["started_at"], "ended_at": ended, "seen_at": seen,
             "stop": run["stop_at"] > 0, "clean": clean, "supplier": run["supplier"], "note": run["note"],
             "done": done, "failed": run["failed"], "total": total, "steps": steps, "items": items,
@@ -1458,6 +1469,8 @@ def _live_item_signal(conn, x_user, run, data):
     stage, state = data["stage"], data.get("state")
     if run and stage == "clean":
         conn.execute("UPDATE schedule_runs SET clean='run' WHERE x_user=? AND run_id=?", (x_user, run["run_id"]))
+        if run["paid_at"]:                               # 다른 단계와 함께 도는 중 — «지금 상품»을 밀어내지 않는다
+            return
     elif run and state == "fail":
         last = conn.execute("SELECT item_no, state FROM live_signals WHERE x_user=? ORDER BY id DESC LIMIT 1",
                             (x_user,)).fetchone()
@@ -1818,6 +1831,12 @@ def _snapshot_image(value, item_no, slot):
     return _curation_image(s, item_no, slot)
 
 
+def _snapshot_older(raw, row):
+    """백업보다 나중에 저장한 설정이 있으면 그 백업으로 되돌리지 않는다(켜 둔 자동 전송·예약이 꺼지던 길)."""
+    at = _epoch(raw.get("updated_at"))
+    return bool(row is not None and at and int(row["updated_at"] or 0) > at)
+
+
 def _snapshot_settings(conn, x_user, snap, ts):
     raw = snap.get("app_settings")
     if raw is None:
@@ -1827,7 +1846,7 @@ def _snapshot_settings(conn, x_user, snap, ts):
     # 틀린 값은 그 필드만 기존 값 유지 · 읽을 수 있는 필드가 하나도 없으면 심지 않는다
     values = {name: read(raw[name]) for name, (read, _msg) in SETTINGS_FIELDS.items() if name in raw}
     values = {name: v for name, v in values.items() if v is not None}
-    if not values:
+    if not values or _snapshot_older(raw, _settings_row(conn, x_user)):
         return 0
     _settings_write(conn, x_user, values, _epoch(raw.get("updated_at")) or ts)
     return 1
@@ -1838,7 +1857,10 @@ def _snapshot_schedule(conn, x_user, raw, ts):
     틀린 값은 그 필드만 기존 값 유지."""
     if not isinstance(raw, dict):
         return 0
-    cur = schedule_view(conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone())
+    row = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
+    if _snapshot_older(raw, row):
+        return 0
+    cur = schedule_view(row)
     picked = {}
     enabled = _bool_or_none(raw.get("enabled"))
     if enabled is not None:

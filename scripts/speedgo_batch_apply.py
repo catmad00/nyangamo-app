@@ -34,7 +34,7 @@ from speedgo_mybox_edit import (  # noqa: E402
     ADD_FAILED, NOT_IN_BOX,
     DEFAULT_DOMEME, DEFAULT_JS_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO,
     EXIT_AUTH, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE, MAX_KEYWORDS, SS_SWITCH,
-    Editor, Edits, SpeedgoError, recall_before, run as edit_run, ss_category_from_parse,
+    Editor, Edits, SpeedgoError, our_upload, recall_before, run as edit_run, ss_category_from_parse,
 )
 
 NAME_FIELDS = ("anchor_narrow", "anchor_broad", "best_category_query", "final_product_name")
@@ -168,6 +168,8 @@ def record_curation(item: dict, final: str, tags: list[str], code: str, brand: s
         before = recall_before(item["item_no"])
         for key, alt in (("before_title", "title"), ("before_image", "image"), ("after_image", "after")):
             value = str(item.get(key) or before.get(alt) or "").strip()
+            if key == "before_image" and our_upload(value):
+                value = str(before.get(alt) or "").strip()
             if value:
                 payload[key] = value
         data = shlex.quote(json.dumps(payload, ensure_ascii=False))
@@ -357,4 +359,4 @@ def main(argv=None, client=None, live=None) -> int:
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    sys.exit(synced(main))
+    sys.exit(synced(main, speedgo="save"))

@@ -614,9 +614,16 @@ def _before_load() -> dict:
         return {}
 
 
+def our_upload(url: str) -> bool:
+    """스피드고로 올린(= 우리가 가공한) 대표이미지 주소 — 공급사 원본은 /upload/item/ 아래에 있다."""
+    return "/upload/speedgo" in (url or "").lower()
+
+
 def remember_before(item_no: str, title: str, image: str) -> None:
     """처음 본 원본만 남긴다(이미 있으면 그대로) — 기록 실패는 본 작업을 막지 않는다."""
     item_no, title, image = str(item_no).strip(), (title or "").strip(), (image or "").strip()
+    if our_upload(image):              # 이미 가공해 둔 상품 — 지금 값은 원본이 아니다(미니앱이 도매매에서 찾는다)
+        return
     data = _before_load()
     if not item_no or item_no in data or not (title or image):
         return
@@ -657,7 +664,9 @@ def remember_detail(item_no: str) -> None:
 def recall_before(item_no: str) -> dict:
     """{title, image, after?, detail_saved?} — 남긴 게 없으면 빈 dict."""
     row = _before_load().get(str(item_no).strip())
-    return row if isinstance(row, dict) else {}
+    if not isinstance(row, dict):
+        return {}
+    return {k: v for k, v in row.items() if k not in ("title", "image")} if our_upload(row.get("image")) else row
 
 
 def run(editor: Editor, item_no: str, edits: Edits, *, confirm: bool,
@@ -957,4 +966,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(synced(main))
+    sys.exit(synced(main, speedgo="save"))

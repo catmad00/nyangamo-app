@@ -230,7 +230,7 @@
   }
   .sect-h h2{margin:0; font-size:var(--fs-title); font-weight:700; letter-spacing:-.02em}
   .sect-h .lnkbtn{margin-left:auto; padding:6px 0; white-space:nowrap}
-  .sect-h .hublink{margin-left:0; padding:14px 4px; font-size:11px; text-decoration:none}
+  .sect-h .hublink{padding:14px 4px; font-size:11px; text-decoration:none}
   .hublinks{display:flex; gap:8px; margin-top:10px}
   .hublinks[hidden]{display:none}
   .hublinks .btn{flex:1 1 0; min-width:0}
@@ -468,7 +468,7 @@
   .field .unit.w{width:auto}
   .sublbl{margin:2px 0 6px; font-size:12px; font-weight:700; color:var(--ink-2)}
   .pgroup{margin:18px 0 0}
-  /* 맞춤설정 — 카드 하나 안에서 묶음마다 한 줄, 누르면 펼침(안에 상자를 또 넣지 않는다) */
+  /* 맞춤설정 — 묶음마다 한 줄, 누르면 펼침. 펼친 내용만 옅은 상자에 넣고 들여 써서 바깥 목록과 구분한다(상자 안에는 선·상자를 또 넣지 않는다) */
   .setnote{margin:0 0 8px; padding:0 4px}
   .setpanel{overflow:hidden}
   .acc + .acc, .acc-h.acc-more, #setMore .acc{border-top:1px solid var(--line-2)}
@@ -482,7 +482,14 @@
   .acc.unsaved .acc-sum::before{content:"저장 안 된 값 있음 · "; color:var(--bad-ink); font-weight:700}
   .acc-go{flex:none; width:18px; height:18px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .16s ease}
   .acc-h[aria-expanded="true"] .acc-go{transform:rotate(180deg)}
-  .acc-b{padding:0 14px 12px}
+  .acc-h[aria-expanded="true"] .acc-t b{color:var(--accent-text)}
+  .acc-h[aria-expanded="true"] .sg-ico,.acc-h[aria-expanded="true"] .acc-go{stroke:var(--accent-text)}
+  .acc-b{--hover:var(--card); margin:0 12px 14px 24px; padding:6px 12px; border-radius:12px; background:var(--card-2)}
+  @media (min-width:480px){ .acc-b{margin-left:42px; padding:6px 14px} }      /* 바깥 제목 글자와 같은 자리(여백 14 + 아이콘 18 + 사이 10) */
+  .acc-b .field{padding:8px 0; border-top:0}
+  .acc-b .lbl2{font-size:13px; font-weight:600}
+  .acc-b .field :is(input:not([type=color]), select, textarea){background:var(--card)}
+  .switch[aria-busy="true"]{opacity:.45}
   /* 피클에 보낸 버튼 — 그 자리에 «보냈어요»(원래 글자는 숨긴다) */
   .asked{font-size:0 !important; white-space:normal; pointer-events:none; border-color:var(--line) !important; background:var(--card-2) !important; color:var(--ink-2) !important}
   .asked::after{content:attr(data-asked); font-size:13px; font-weight:700; line-height:1.4}
@@ -517,8 +524,8 @@
   .xchg .wico{width:22px; height:22px}
   .xarrow{color:var(--muted); font-weight:600}
   .xleft{margin:6px 0 0; text-align:center; font-size:var(--fs-sub); color:var(--muted)}
-  .goalshort{margin:-2px 0 8px; font-size:var(--fs-sub); font-weight:700; color:var(--bad-ink); line-height:1.6}
-  .goalshort .lnk{margin-left:4px; padding:0; border:0; background:none; font:inherit; color:var(--accent-text);
+  .goalshort{display:flex; align-items:center; gap:5px; margin:-8px 0 2px; font-size:var(--fs-sub); font-weight:700; color:var(--bad-ink); white-space:nowrap}
+  .goalshort .lnk{min-height:44px; padding:0 4px; border:0; background:none; font:inherit; color:var(--accent-text);
     text-decoration:underline; cursor:pointer}
   #paySheet .sgroup{margin-top:24px}
   .sgroup{margin:18px 0 0}
@@ -696,10 +703,12 @@
   @media (prefers-reduced-motion:reduce){ .lst.cur .lst-ring{animation:none} }
 
   /* 바텀 시트 — 위쪽 머리(로고·상태 칩)가 보이게 그 아래부터. 바깥을 눌러도 닫히지 않고 [작게 보기](끝난 뒤엔 [닫기])로만 접는다 */
-  .livepanel{top:var(--live-top, calc(64px + env(safe-area-inset-top))); max-height:none; padding-top:16px; display:flex; flex-direction:column}
-  .lv-top{display:flex; align-items:center; gap:10px}
-  .lv-top .spacer{flex:1}
-  .livepanel h3{margin:0}
+  .livepanel{top:var(--live-top, calc(64px + env(safe-area-inset-top))); max-height:none; padding-top:0; display:flex; flex-direction:column}
+  /* 제목·시간과 [중단][작게 보기]는 아래로 내려도 늘 위에 붙어 있다 · 좁으면 시간이 제목 아래로 */
+  .lv-top{position:sticky; top:0; z-index:2; flex:none; display:flex; align-items:center; gap:8px; margin:0 -16px; padding:10px 16px 8px; background:var(--card)}
+  .lv-name{flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px}
+  .lv-top .btn{flex:none; min-height:44px}
+  .livepanel h3{margin:0; white-space:nowrap}
   #liveDesc{margin:6px 0 0; font-size:var(--fs-row); font-weight:600; color:var(--ink-2)}
   #liveDesc.warn{color:var(--warn-ink)}
   /* 이번 세트 상품 카드 — 신호가 온 상품부터 위에 하나씩 쌓인다(상품 하나에 카드 하나) */
@@ -744,8 +753,7 @@
   .lf-main{min-width:0}
   .lf-main b{display:block; font-size:16px}
   .lf-main span{font-size:12px; color:var(--muted); font-weight:600}
-  .livepanel .actions{margin-top:auto; padding-top:20px}
-  .btn.ghost.stopbtn{color:var(--bad-ink)}
+  .btn.ghost.stopbtn{color:var(--bad-ink); background:none; border-color:transparent; box-shadow:none}
   /* 강조 컬러 — 칩 두 개 + 팔레트(좁으면 팔레트만 다음 줄) · 원은 26px, 누르는 칸 44px */
   /* 추가 상품 사진 — 미리보기 네 귀퉁이가 곧 자리 버튼 · 그림은 paintGiftPhoto 가 그린다 */
   .gpview{position:relative; width:min(220px, 100%); aspect-ratio:1; margin:0 auto; border:1px solid var(--line); border-radius:12px; overflow:hidden}
@@ -922,12 +930,10 @@
   .qsort[aria-pressed="true"]{color:var(--accent-text); background:var(--accent-soft); border-color:var(--accent)}
 
   #queueList,#hubQList{gap:6px; margin:10px 0 0}
-  /* 대기열 탭 — 필터 칩은 위에 두고 목록만 카드 안에서 스크롤(페이지가 같이 끌려가지 않게) */
   .hubq{margin:0 0 12px; padding:12px 13px}
+  .hubqsum{margin:0; font-size:var(--fs-sub); font-weight:700; color:var(--ink-2)}
+  #srcQueueBtn{margin-top:10px; min-height:48px}
   #gsEx{word-break:keep-all}               /* «50만원 → 10,000원» 가운데서 줄이 끊기지 않게 */
-  #hubQList > *{flex:none}                 /* 높이 상한 안에서 줄이 눌려 글자가 잘리지 않게 — 넘치면 스크롤 */
-  .hubq #hubQList{max-height:62vh; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch}
-  .hubq .qfilters{flex-wrap:wrap}
   /* 오늘 작업 «대기열 다음 순서» */
   .nextq{margin:0 0 11px; padding:12px 13px}
   .nqhead{display:flex; align-items:center; gap:8px}
@@ -1203,34 +1209,30 @@
   .todaygrid{display:grid; grid-template-columns:minmax(0, 1fr)}
   @media (min-width:820px){ .todaygrid{grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:11px; align-items:start} }
   .swl{display:flex; align-items:center; gap:6px; flex:none; font-size:11px; font-weight:800; color:var(--ink-2)}
-  .cleanbanner{margin:10px 0 0; padding:9px 11px; border:1.3px solid var(--warn-line); border-radius:10px;
-    background:var(--warn-soft); color:var(--warn-ink); font-size:11.5px; font-weight:700; line-height:1.5}
-  .cleanbanner .btn{margin-top:8px; width:100%; justify-content:center}
-  .cleanbars{display:block; width:100%; margin:11px 0 0; padding:11px 0 0; border:0; border-top:1px solid var(--line-2);
-    background:none; font-family:inherit; text-align:left; cursor:pointer; color:inherit; -webkit-tap-highlight-color:transparent}
-  .cbar{display:grid; grid-template-columns:46px minmax(0, 1fr) auto 5ch; align-items:center; column-gap:8px; margin:0 0 7px}
+  .cleanset{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:44px; margin:6px 0 0; padding:6px 0; border:0;
+    border-bottom:1px solid var(--line-2); background:none; font:inherit; font-size:var(--fs-sub); color:var(--ink-2); text-align:left; cursor:pointer}
+  .cleanset span{min-width:0}
+  .cleanset b{flex:none; color:var(--accent-text)}
+  .cleanbanner{display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0 0; padding:6px 6px 6px 11px; border:1.3px solid var(--warn-line);
+    border-radius:10px; background:var(--warn-soft); color:var(--warn-ink); font-size:var(--fs-sub); font-weight:700; line-height:1.5}
+  .cleanbanner .btn{flex:none; min-height:44px}
+  .cleanbars{margin:10px 0 0}
+  .cbar{display:grid; grid-template-columns:46px minmax(0, 1fr) auto 5ch; align-items:center; column-gap:8px; margin:0 0 5px}
   .cb-name{font-size:11.5px; font-weight:800; color:var(--ink-2); white-space:nowrap}
   .cb-track{position:relative; height:8px; border-radius:999px; background:var(--line-2); overflow:hidden}
   .cb-fill{position:absolute; left:0; top:0; bottom:0; border-radius:999px; background:var(--accent)}
-  /* 공간 확보를 쓰면 한도 근처가 평상시 — 채움은 주색, 유지선 넘은 부분(다음 세트 때 지울 몫)만 옅은 주황,
-     한도 이상(등록이 막힘)일 때만 진한 주황 막대 + 빨간 숫자. 삭제 끈 마켓은 회색·유지선 없음 */
-  .cb-cut{position:absolute; top:0; bottom:0; background:var(--warn); opacity:.45}
-  .cbar.full .cb-fill{background:var(--warn)}
-  .cbar.off .cb-fill{background:var(--muted); opacity:.5}
+  /* 한도의 90% 를 넘으면 주황, 한도에 닿으면(등록이 막힘) 빨강 */
+  .cbar.near .cb-fill{background:var(--warn)}
+  .cbar.full .cb-fill{background:var(--bad)}
   .cb-keep{position:absolute; top:0; bottom:0; width:2px; background:var(--ink-2); opacity:.45}
   .cb-num{font-size:10.5px; font-weight:700; color:var(--muted); white-space:nowrap; min-width:12.5ch; text-align:right}
   .cbar.full .cb-num{color:var(--bad-ink)}
   .cb-trim{font-size:9.5px; font-weight:800; color:var(--warn-ink); text-align:right; white-space:nowrap}
-  .cbar.off .cb-name{color:var(--muted)}
-  .cb-off{grid-column:2 / -1; font-size:10.5px; font-weight:700; color:var(--muted); margin-top:1px}
-  .cleanedit{display:block; margin-top:2px; font-size:11px; font-weight:800; color:var(--accent-text); text-align:right}
-  .cleanlast{margin:6px 0 0; font-size:11.5px; font-weight:700; color:var(--ink-2); line-height:1.5}
-  .cleanask{margin:6px 0 0; display:flex; align-items:center; justify-content:space-between; gap:8px;
-    font-size:11.5px; font-weight:700; color:var(--muted); line-height:1.5}
-  .cleanask span{min-width:0}
-  .cleanask .btn{flex:none; padding:6px 11px; font-size:12px}
-  .cleannow{margin:8px 0 0; display:flex; justify-content:flex-end}
-  .cleannow .btn{padding:6px 11px; font-size:12px}
+  .cleanlast{margin:8px 0 0; font-size:11.5px; font-weight:700; color:var(--muted); line-height:1.5}
+  .asklist{margin:10px 0 0; padding:0; list-style:none; font-size:var(--fs-sub); font-weight:700; line-height:1.9}
+  .asknote{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px; margin:8px 0 0; font-size:var(--fs-sub); color:var(--muted)}
+  .asknote .btn{min-height:44px}
+  .cmk.nolink{opacity:.55}
   .cmk input[type=number]{width:86px}
 
   /* ④-1 전송전 가공내역 — 고르기·지우기 */
@@ -1562,7 +1564,7 @@
           <span class="lbl2" id="loopGoalLbl">하루 목표</span>
           <span class="lin"><input id="loopGoal" aria-labelledby="loopGoalLbl" type="number" inputmode="numeric" min="1" max="25" step="1" value="5"><span class="lunit">세트</span><span class="lsub" id="loopGoalSub">· 100개</span></span>
         </div>
-        <p class="goalshort" id="goalShort" hidden><span class="wal tk"><svg class="wico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5h18v3a1.5 1.5 0 0 0 0 3v3H3v-3a1.5 1.5 0 0 0 0-3z"/><path d="M15 7.5v9" stroke-dasharray="1.6 1.8"/></svg><b id="goalTk">0장</b></span> · <span id="goalShortText">세트권이 없어요</span><button class="lnk" id="goalBuy" type="button">세트권 구매</button></p>
+        <p class="goalshort" id="goalShort" hidden><span class="wal tk"><svg class="wico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5h18v3a1.5 1.5 0 0 0 0 3v3H3v-3a1.5 1.5 0 0 0 0-3z"/><path d="M15 7.5v9" stroke-dasharray="1.6 1.8"/></svg><b id="goalTk">0장</b></span><span>·</span><span id="goalShortText"></span><button class="lnk" id="goalBuy" type="button">세트권 구매</button></p>
         <div class="looprow">
           <span class="lbl2" id="loopStartLbl">시작 시각</span>
           <span class="lin"><input id="loopStart" aria-labelledby="loopStartLbl" type="time" min="04:30" value="05:00" step="600"></span>
@@ -1590,25 +1592,15 @@
           <b>공간 확보</b>
           <span id="cleanState">불러오는 중…</span>
         </div>
-        <span class="swl">세트 전 삭제<button class="sw" id="cleanOn" type="button" role="switch" aria-checked="false" aria-pressed="false" aria-label="세트 전 삭제"><i></i></button></span>
+        <span class="swl">세트마다 삭제<button class="sw" id="cleanOn" type="button" role="switch" aria-checked="false" aria-pressed="false" aria-label="세트마다 삭제"><i></i></button></span>
       </div>
+      <button class="cleanset" id="cleanSet" type="button"><span id="cleanPlan"></span><b>삭제 설정 ›</b></button>
       <div class="cleanbanner" id="cleanBanner" hidden>
         <span id="cleanBannerText"></span>
-        <a class="btn small" id="cleanConfirm" href="prompt:냥아모: 공간 확보 지금 실행해 줘 (가공 지침 공간 확보)" hidden>이대로 지금 지우기</a>
+        <button class="btn small" id="cleanAgree" type="button" hidden>켜기 확인</button>
       </div>
-      <button class="cleanbars" id="cleanBars" type="button" aria-label="공간 확보 설정 열기">
-        <span id="cleanBarList"></span>
-        <span class="cleanedit">설정 ›</span>
-      </button>
+      <div class="cleanbars" id="cleanBarList"></div>
       <p class="cleanlast" id="cleanLast"></p>
-      <div class="cleanask" id="cleanAsk" hidden>
-        <span id="cleanCountAt"></span>
-        <a class="btn ghost small" id="cleanCountLink" href="prompt:냥아모: 공간 확보 등록 수 확인해 줘 (가공 지침 공간 확보)">지금 다시 세기</a>
-      </div>
-      <!-- 확인(confirmed) 뒤에도 언제든 직접 한 번 더 — 세트를 기다리지 않고 지금 정리(고정 prompt 링크, 누른 것이 확인) -->
-      <div class="cleannow" id="cleanNowRow" hidden>
-        <a class="btn ghost small" id="cleanNow" href="prompt:냥아모: 공간 확보 지금 실행해 줘 (가공 지침 공간 확보)">지금 정리</a>
-      </div>
     </div>
     </div>
 
@@ -1683,22 +1675,16 @@
   <div class="tabpane" id="paneHub" role="tabpanel" aria-labelledby="tabBtnHub" hidden>
   <!-- ② 상품 소싱 -->
   <section class="sect" id="sourceSect">
-    <!-- 가공의 출처는 냥허브 공급사 대기열 하나 — 앞부분은 여기서 바로 보고, 순서 바꾸기·칸 상세는 [전체 보기] 시트에서만 -->
+    <!-- 가공의 출처는 냥허브 공급사 대기열 하나 — 여기는 할 곳 3곳만(안쪽 스크롤 없음), 상태 필터·순서 바꾸기·칸 상세는 [전체 보기] 시트에서만 -->
     <div class="sect-h">
       <h2>냥허브 공급사 대기열</h2>
       <a class="lnkbtn hublink" id="queueHubOpen" href="https://catmad.kr/pages/supplier/supplier.php?tab=queue" target="_blank" rel="noopener" aria-label="냥허브 공급사관리 열기" hidden>공급사관리 ›</a>
-      <button class="lnkbtn" id="srcQueueBtn" type="button">전체 보기</button>
     </div>
     <div class="card hubq">
-      <div class="qfilters" id="hubQFilters" role="group" aria-label="대기열 상태 필터" hidden>
-        <button class="qf" id="hubFilterOpen" type="button" aria-pressed="true">할 곳<b>0</b></button>
-        <button class="qf" id="hubFilterNew" type="button" aria-pressed="false">신규<b>0</b></button>
-        <button class="qf" id="hubFilterWork" type="button" aria-pressed="false">진행중<b>0</b></button>
-        <button class="qf" id="hubFilterDone" type="button" aria-pressed="false">완료<b>0</b></button>
-        <button class="qf" id="hubFilterOff" type="button" aria-pressed="false">꺼짐<b>0</b></button>
-      </div>
+      <p class="hubqsum" id="hubQSum" hidden></p>
       <p class="msg" id="hubQMsg" hidden></p>
       <div class="sres" id="hubQList"></div>
+      <button class="btn ghost block" id="srcQueueBtn" type="button" hidden>전체 보기</button>
     </div>
     <div class="card rows">
       <p class="rowhead first">대기열 채우기</p>
@@ -2154,7 +2140,7 @@
 <div class="sheet" id="liveSheet" role="dialog" aria-modal="true" aria-label="작업 화면">
   <div class="scrim"></div>
   <div class="panel livepanel">
-    <div class="lv-top"><h3>작업 화면</h3><span class="ltime" id="liveTime" hidden><span class="lspin" aria-hidden="true"></span><b class="mono" id="liveClock" role="timer" aria-label="경과 시간">00:00</b></span><span class="spacer"></span><button class="btn ghost small" id="liveClose" type="button">작게 보기</button></div>
+    <div class="lv-top"><div class="lv-name"><h3>작업 화면</h3><span class="ltime" id="liveTime" hidden><span class="lspin" aria-hidden="true"></span><b class="mono" id="liveClock" role="timer" aria-label="경과 시간">00:00</b></span></div><button class="btn ghost small stopbtn" id="liveStop" type="button" hidden>중단</button><button class="btn ghost small" id="liveClose" type="button">작게 보기</button></div>
     <p id="liveDesc" aria-live="polite">불러오는 중…</p>
     <div class="lsteps" id="liveLine" aria-hidden="true"></div>
     <p class="ldetail" id="liveDetail" hidden></p>
@@ -2167,9 +2153,6 @@
     <ul class="lresult" id="liveResult" hidden></ul>
     <ul class="litems" id="liveItems" aria-label="이번 세트 상품"></ul>
     <p class="lleft" id="liveLeft" hidden></p>
-    <div class="actions">
-      <button class="btn ghost stopbtn" id="liveStop" type="button" hidden>중단</button>
-    </div>
   </div>
 </div>
 
@@ -2178,10 +2161,10 @@
   <div class="scrim" id="stopScrim"></div>
   <div class="panel">
     <div class="grab"></div>
-    <h3 id="stopTitle">지금 상품까지만 끝내고 멈출까요?</h3>
-    <p class="desc">이어서 돌 남은 세트도 시작하지 않아요. 매일 예약 설정은 그대로예요.</p>
+    <h3 id="stopTitle">중단할까요?</h3>
+    <p class="desc">지금 상품까지만 마치고 멈춰요. 이어서 돌 남은 세트도 시작하지 않아요. 매일 예약 설정은 그대로예요.</p>
     <p class="msg" id="stopErr" hidden></p>
-    <div class="actions"><button class="btn ghost" id="stopNo" type="button">계속 작업</button><button class="btn" id="stopGo" type="button">중단하기</button></div>
+    <div class="actions"><button class="btn" id="stopNo" type="button">계속 작업</button><button class="btn ghost" id="stopGo" type="button">중단하기</button></div>
   </div>
 </div>
 
@@ -2278,7 +2261,7 @@
   </div>
 </div>
 
-<!-- 공간 확보 설정 시트 — «공간 확보» 카드의 막대를 누르면 연다 -->
+<!-- 공간 확보 설정 시트 — «공간 확보» 카드의 [삭제 설정]이 연다 -->
 <div class="sheet" id="cleanSheet" role="dialog" aria-modal="true" aria-label="공간 확보 설정">
   <div class="scrim" id="cleanScrim"></div>
   <div class="panel">
@@ -2305,41 +2288,61 @@
       <span class="unit">개</span>
     </div>
     <p class="sublbl">마켓별 — 켜면 오래된 상품도 지워요</p>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_smartstoreLbl">스마트스토어<span>등록 한도</span></span>
+    <div id="cMks">
+    <div class="field cmk" id="cMk_smartstore">
+      <span class="lbl2" id="cLim_smartstoreLbl">스마트스토어<span id="cUse_smartstore">등록 한도</span></span>
       <input id="cLim_smartstore" aria-labelledby="cLim_smartstoreLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_smartstore" type="button" role="switch" aria-checked="false" aria-label="스마트스토어 오래된 상품 삭제"></button>
     </div>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_coupangLbl">쿠팡<span>등록 한도</span></span>
+    <div class="field cmk" id="cMk_coupang">
+      <span class="lbl2" id="cLim_coupangLbl">쿠팡<span id="cUse_coupang">등록 한도</span></span>
       <input id="cLim_coupang" aria-labelledby="cLim_coupangLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_coupang" type="button" role="switch" aria-checked="false" aria-label="쿠팡 오래된 상품 삭제"></button>
     </div>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_elevenstLbl">11번가<span>등록 한도</span></span>
+    <div class="field cmk" id="cMk_elevenst">
+      <span class="lbl2" id="cLim_elevenstLbl">11번가<span id="cUse_elevenst">등록 한도</span></span>
       <input id="cLim_elevenst" aria-labelledby="cLim_elevenstLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_elevenst" type="button" role="switch" aria-checked="false" aria-label="11번가 오래된 상품 삭제"></button>
     </div>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_lotteonLbl">롯데ON<span>등록 한도</span></span>
+    <div class="field cmk" id="cMk_lotteon">
+      <span class="lbl2" id="cLim_lotteonLbl">롯데ON<span id="cUse_lotteon">등록 한도</span></span>
       <input id="cLim_lotteon" aria-labelledby="cLim_lotteonLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_lotteon" type="button" role="switch" aria-checked="false" aria-label="롯데ON 오래된 상품 삭제"></button>
     </div>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_iacLbl">옥션<span>등록 한도</span></span>
+    <div class="field cmk" id="cMk_iac">
+      <span class="lbl2" id="cLim_iacLbl">옥션<span id="cUse_iac">등록 한도</span></span>
       <input id="cLim_iac" aria-labelledby="cLim_iacLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_iac" type="button" role="switch" aria-checked="false" aria-label="옥션 오래된 상품 삭제"></button>
     </div>
-    <div class="field cmk">
-      <span class="lbl2" id="cLim_gmktLbl">G마켓<span>등록 한도</span></span>
+    <div class="field cmk" id="cMk_gmkt">
+      <span class="lbl2" id="cLim_gmktLbl">G마켓<span id="cUse_gmkt">등록 한도</span></span>
       <input id="cLim_gmkt" aria-labelledby="cLim_gmktLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
       <button class="switch" id="cOn_gmkt" type="button" role="switch" aria-checked="false" aria-label="G마켓 오래된 상품 삭제"></button>
+    </div>
     </div>
     <p class="msg" id="cleanMsg" hidden></p>
     <div class="actions">
       <button class="btn ghost" id="cleanClose" type="button">닫기</button>
       <button class="btn" id="cleanSave" type="button">저장</button>
     </div>
+    <!-- 확인한 계획으로 세트를 기다리지 않고 한 번 더(고정 prompt 링크) -->
+    <div class="actions" id="cleanNowRow" hidden>
+      <a class="btn ghost" id="cleanNow" href="prompt:냥아모: 공간 확보 지금 실행해 줘 (가공 지침 공간 확보)">지금 한 번 정리</a>
+    </div>
+  </div>
+</div>
+
+<!-- 세트마다 삭제 켜기 확인 — 되돌릴 수 없는 삭제라 [켜기]를 눌러야 지운다. 지울 범위를 넓힐 때도 다시 묻는다 -->
+<div class="sheet" id="cleanAskSheet" role="alertdialog" aria-modal="true" aria-labelledby="cleanAskTitle">
+  <div class="scrim" id="cleanAskScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="cleanAskTitle">세트마다 오래되고 안 팔린 상품을 지울까요?</h3>
+    <p class="desc" id="cleanAskText"></p>
+    <ul class="asklist" id="cleanAskList"></ul>
+    <p class="asknote" id="cleanAskNote"><span>한도가 다르면 먼저 고쳐 주세요.</span><button class="btn ghost small" id="cleanAskFix" type="button">한도 고치기</button></p>
+    <p class="msg warn">지운 상품은 되돌릴 수 없어요.</p>
+    <div class="actions"><button class="btn ghost" id="cleanAskNo" type="button">취소</button><button class="btn" id="cleanAskYes" type="button">켜기</button></div>
   </div>
 </div>
 
@@ -2565,6 +2568,7 @@
   var SET_SIZE = 20, GOAL_SETS_MAX = 25;
   var DEF = { goal: 100, rest: 10, prompt: "" };
   var WORKDAY_CUTOFF_HOUR = 4;                 // ⛔ 자정으로 바꾸지 말 것 — 피클 하루 한도가 KST 04:00 초기화
+  var CSET_FRESH_MS = 3000;                     // 맞춤설정을 잇달아 다시 읽지 않는 사이
   var LOOP_SAVE_DELAY = 700;                    // 입력이 멈추고 이만큼 뒤 자동 저장
   var REST_MAX = 180, START_MIN = "04:30";      // 시작 시각은 04:30 이후만(피클 하루 한도가 04:00 에 초기화)
   // 쓸 프롬프트 목록은 마켓을 열 때·드롭다운을 누를 때만 새로 받는다 — 직전 갱신 뒤 이만큼은 다시 안 부른다
@@ -2601,7 +2605,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "747accb6bb7b";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "33f74f9c404e";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3119,16 +3123,16 @@
     return clean(u.name || u.nickname || u.id, 40);
   }
   // 잠글 조작은 여기 한 곳 — 저장하거나 서버·피클에 일을 시키는 것. JS 가 그리는 버튼은 만들 때 js-lock 을 붙인다.
-  var LOCK_IDS = ("loopOn loopGoal loopStart loopRest runLink topRun liveStop stopGo loopAsk cleanOn cleanConfirm cleanCountLink cleanNow"
+  var LOCK_IDS = ("loopOn loopGoal loopStart loopRest runLink topRun liveStop stopGo loopAsk cleanOn cleanAgree cleanAskYes cleanNow"
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend"
     + " spShop spPhone spAs setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate guideAsk guideRun guideGo guideSkip"
     + " cMode cPct cMax cCount cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
-  var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanConfirm", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
+  var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
   // 마켓 전송 중에 잠깐 막는 것 — 피클이 같은 스피드고 로그인으로 하는 일들
-  var HOLD_IDS = ["runLink", "topRun", "guideRun", "cleanConfirm", "cleanNow", "cleanCountLink", "setupRefresh", "setupStart", "setupApplyRate",
+  var HOLD_IDS = ["runLink", "topRun", "guideRun", "cleanNow", "setupRefresh", "setupStart", "setupApplyRate",
                   "curpRgName", "curpRgThumb", "curpRgBanner", "curpRgAll", "curpBnrGo"];
   var LOCK_PASS_KEYS = ["Tab", "Escape", "Shift", "PageUp", "PageDown"];
   var locked = false;
@@ -4335,27 +4339,24 @@
 
   // 대표 템플릿 연락처(맞춤설정 «스피드고» 단락) — setup prefs 의 contact 로 저장
   var SP_AS_DEFAULT = "상품 수령 후 7일 이내 문의 주시면 빠르게 도와드리겠습니다.";
-  function fillSetupContact(data) {
-    if (unsaved("contact")) return;
-    var c = (data && data.ok && data.contact) || {};
-    $("spShop").value = c.shop_name || "";
-    $("spPhone").value = c.as_phone || "";
-    $("spAs").value = c.as_content || SP_AS_DEFAULT;
+  function fillSetupContact() {
+    var c = (setup.data && setup.data.ok && setup.data.contact) || {};
+    for (var id in SP_FIELDS) if (!mine("contact", id)) $(id).value = c[SP_FIELDS[id]] || (id === "spAs" ? SP_AS_DEFAULT : "");
   }
   function loadSetupContact() {
-    return api("api/setup/status").then(function (data) {
+    return readSaved("contact", "api/setup/status", function (data) {
       if (data && data.ok) { setup.data = data; loadNext(); }
-      fillSetupContact(data);
+      fillSetupContact();
       paintSums();
     });
   }
   var SP_FIELDS = { spShop: "shop_name", spPhone: "as_phone", spAs: "as_content" };
-  // 서버 값을 알면 다른 칸도 함께 — 처음부터 적혀 있는 기본 안내문도 이때 저장된다
+  // 서버에 비어 있는 다른 칸도 함께 — 처음부터 적혀 있는 기본 안내문도 이때 저장된다
   function readContact(touched) {
     var bad = {}, body = {}, known = setup.data && setup.data.ok && setup.data.contact;
     for (var id in SP_FIELDS) {
       var v = $(id).value.trim(), key = SP_FIELDS[id];
-      if (!touched[id] && (!known || !v)) continue;
+      if (!touched[id] && (!known || known[key] || !v)) continue;
       if (!v) bad[id] = "비워 둘 수 없어요";
       else if (id === "spPhone" && !(v.length >= 9 && v.length <= 13 && /^\d{2,4}(-?\d{3,4}){1,2}$/.test(v))) bad[id] = "010-1234-5678 처럼 넣어 주세요";
       else if (!known || known[key] !== v) body[key] = v;
@@ -4471,9 +4472,10 @@
     });
   }
   function liveSayText(steps) {
-    for (var i = 0; i < steps.length; i++) {
+    var both = steps[0] === "cur" && steps.indexOf("cur", 1) > 0;      // 삭제는 이미지를 기다리는 동안 함께 돈다
+    for (var i = both ? 1 : 0; i < steps.length; i++) {
       if (steps[i] === "cur" || (i && steps[i] === "fail") || (i === 5 && steps[i] === "done")) {
-        return "6단계 중 " + (i + 1) + "단계 " + LIVE_LABEL[LIVE_STAGES[i]] + " " + LIVE_WORD[steps[i]];
+        return "6단계 중 " + (i + 1) + "단계 " + LIVE_LABEL[LIVE_STAGES[i]] + " " + LIVE_WORD[steps[i]] + (both ? " · 삭제도 함께" : "");
       }
     }
     return "";
@@ -4797,10 +4799,16 @@
     renderToday(deployedKnown() !== false);
     openLive();
   }
+  function askStop() {
+    $("stopErr").hidden = true;
+    live.stopAsked = Date.now();
+    $("stopSheet").classList.add("open");
+    $("stopNo").focus();
+  }
   function closeStop() { $("stopSheet").classList.remove("open"); }
   function stopRun() {
     var run = live.data && live.data.run;
-    if (!run || live.stopping) return;
+    if (!run || live.stopping || Date.now() - live.stopAsked < 500) return;      // [중단]을 두 번 누른 손이 확인까지 누르지 않게
     live.stopping = true;
     $("stopGo").disabled = true;
     api("api/live/stop", { method: "POST", body: { run_id: run.run_id } }).then(function (data) {
@@ -4886,12 +4894,11 @@
     var runText = askWaiting() ? "시작을 기다리는 중" : busy ? "진행 중" : left <= 0 ? "오늘 목표 완료"
       : loop.capped ? "오늘 돌릴 수 있는 세트를 다 썼어요" : noSets ? "세트권이 없어요"
       : plan ? plan.text : "지금 시작 · 남은 " + runN + "세트";
-    // 남은 목표가 세트권보다 많으면 목표 아래 빨간 한 줄(입력은 막지 않는다)
-    var lack = have === null || !(me && me.connected) ? 0 : settings.sets * SET_SIZE - Math.max(loop.today_done_items, setsDone * SET_SIZE) - have;
+    // 오늘 남은 세트(다 했으면 하루 목표)만큼 하기에 모자란 장 수 — 목표 아래 빨간 한 줄(입력은 막지 않는다)
+    var lack = have === null || !(me && me.connected) ? 0 : (left || settings.sets) * SET_SIZE - have;
     $("goalShort").hidden = lack <= 0;
     $("goalTk").textContent = sets.data ? setsText(sets.data) : "0장";
-    $("goalShortText").textContent = noSets ? (have ? "다음 블록에 모자라요" : "세트권이 없어요")
-      : byItems() ? fmt(lack) + "개 부족" : fmt(Math.ceil(lack / SET_SIZE)) + "세트 부족";
+    $("goalShortText").textContent = fmt(Math.ceil(lack / SET_SIZE)) + "장 부족";
     var notReady = !busy && readyBlocked();       // 마켓이 한 곳도 연결되기 전엔 [지금 시작]을 막는다
     if (notReady) runText = "다음 할 일 먼저";
     if (sendOn() && !busy) runText = "마켓 전송 중 · 끝나면 시작";
@@ -5217,7 +5224,7 @@
   // 오늘 끝낸 세트·도는 중은 서버가 준다(피클이 세트 시작·끝을 api/schedule/run 으로 남긴다).
   var loop = { enabled: false, start_time: "05:00", goal_sets: 5, rest_min: 10,
                today_done_sets: 0, today_done_items: 0, capped: false, running: false, next_at: 0, stored: false,
-               busy: false, error: "", loaded: false, migrated: false,
+               busy: false, n: 0, error: "", loaded: false, migrated: false,
                bad: "", timer: 0, pending: null, loadFailed: false };
 
   function loopSets(v) { var n = goalSetsFrom(v); return n === null ? loop.goal_sets : n; }
@@ -5353,10 +5360,12 @@
   function loopSave(patch, quiet) {
     if (loop.busy) { loop.pending = Object.assign(loop.pending || {}, patch); return; }
     loop.busy = true;
+    loop.n++;
     loop.error = "";
     paintLoopAsk();
     api("api/schedule", { method: "POST", body: patch }).then(function (data) {
       loop.busy = false;
+      loop.n++;
       if (data && data.ok) {
         loop.bad = "";
         loopAdopt(data);
@@ -5389,9 +5398,10 @@
       return;
     }
     var v = loopInputs();
-    if (loopSame(v) && loop.stored && !loop.bad) { paintLoopAsk(); return; }
+    if (loopSame(v) && loop.stored && !loop.bad && !loop.busy) { paintLoopAsk(); return; }
     loop.error = "";
-    loopSave({ start_time: v.start_time, goal_sets: v.goal_sets, rest_min: v.rest_min }, true);
+    if (loop.stored && !loop.busy) for (var k in v) if (v[k] === loop[k]) delete v[k];       // 안 바꾼 칸은 보내지 않는다(다른 기기에서 바꿨을 수 있다)
+    loopSave(v, true);
   }
 
   function loopTyping() {
@@ -5401,7 +5411,9 @@
   }
 
   function loadLoop() {
+    var n = loop.n;
     return api("api/schedule").then(function (data) {
+      if (loop.n !== n) return;                  // 그 사이 저장했다 — 이 답은 옛 값
       if (loopAdopt(data)) { loop.loadFailed = false; loopMigrateLocal(); render(); }
       else { loop.loadFailed = !loop.loaded; renderLoop(); }
     });
@@ -5410,7 +5422,7 @@
   // ---------- ④-0b 공간 확보 (api/cleanup) ----------
   var CLEAN_MARKETS = ["smartstore", "coupang", "elevenst", "lotteon", "iac", "gmkt"];
   var CLEAN_SHORT = { smartstore: "스스", coupang: "쿠팡", elevenst: "11번가", lotteon: "롯데ON", iac: "옥션", gmkt: "G마켓" };
-  var space = { data: null, busy: false, draft: {}, wait: null, timer: 0 };
+  var space = { data: null, busy: false, n: 0, draft: {}, touched: {}, ask: null, back: false, wait: null, timer: 0 };
   var CLEAN_WAIT_MS = 15000;
 
   function spaceAdopt(d) {
@@ -5418,19 +5430,22 @@
     var last = space.data && space.data.last;
     if (space.wait && last && Number(last.at) !== space.wait.at) {      // 피클이 지우고 report 를 올렸다
       space.wait = null;
-      toast("공간 확보 끝 — " + cleanLastText(last));
+      toast("공간 확보 끝 — " + cleanGoneText(last));
     }
     renderCleanup();
     cleanPlan();
     return !!(d && d.ok);
   }
-  // [이대로 지금 지우기] 뒤 결과(report)가 올 때까지 15초마다 읽는다 — 숨은 탭에선 멈춤(돌아오면 visibilitychange 가 다시 읽는다)
+  // [지금 한 번 정리] 뒤 결과(report)가 올 때까지 15초마다 읽는다 — 숨은 탭에선 멈춤(돌아오면 visibilitychange 가 다시 읽는다)
   function cleanPlan() {
     if (space.timer) { clearTimeout(space.timer); space.timer = 0; }
     if (!space.wait || document.hidden) return;
     space.timer = setTimeout(function () { space.timer = 0; loadCleanup(); }, CLEAN_WAIT_MS);
   }
-  function loadCleanup() { return api("api/cleanup").then(spaceAdopt); }
+  function loadCleanup() {
+    var n = space.n;
+    return api("api/cleanup").then(function (d) { return space.n === n && spaceAdopt(d); });      // 그 사이 저장했으면 이 답은 옛 값
+  }
 
   function countSum(obj) {
     var n = 0;
@@ -5438,60 +5453,43 @@
     return n;
   }
 
-  function cleanLastText(last) {
-    if (!last) return "아직 정리한 적 없어요";
-    var r = last.result || {};
-    var parts = "판매중지 " + fmt(countSum(r.stopsell)) + " · 실패 " + fmt(countSum(r.error))
-      + " · 오래된 상품 " + fmt(countSum(r.old));
-    var when = stampText(Number(last.at) * 1000);
-    var bad = (last.failed || []).length ? " · 마켓 오류 " + last.failed.length : "";
-    return (last.dry_run ? "미리보기 " + when + ": 지울 대상 " : "마지막 정리 " + when + " · ") + parts + bad;
+  function cleanGoneText(last) {
+    var r = last.result || {}, a = countSum(r.stopsell), b = countSum(r.error), c = countSum(r.old);
+    return "지난번 지움 " + fmt(a + b + c) + "개(판매중지 " + fmt(a) + " · 실패 " + fmt(b) + " · 오래된 " + fmt(c) + ")"
+      + ((last.failed || []).length ? " · 마켓 오류 " + last.failed.length : "");
+  }
+  // 맨 아래 한 줄 — 등록 수를 센 때(세트나 전송 때 저절로 센다) · 지난번 지운 수
+  function cleanLastText(d) {
+    var at = new Date((Number(d.registered_at) || 0) * 1000);
+    var when = !at.getTime() ? "등록 수는 첫 세트 때 세요" : (at.getMonth() + 1) + "/" + at.getDate() + " "
+      + ("0" + at.getHours()).slice(-2) + ":" + ("0" + at.getMinutes()).slice(-2) + " 기준";
+    return when + (d.last && !d.last.dry_run ? " · " + cleanGoneText(d.last) : "");
   }
 
-  // 등록 수를 마지막으로 센 때 — 피클이 스피드고 일을 하는 김에 세어 올린다(화면이 스스로 셀 수는 없다)
-  function cleanCountText(d) {
-    var at = new Date((Number(d && d.registered_at) || 0) * 1000);
-    if (!at.getTime()) return "스피드고 상태를 확인하면 같이 채워져요";
-    return "등록 수 " + (at.getMonth() + 1) + "/" + at.getDate() + " " + ("0" + at.getHours()).slice(-2)
-      + ":" + ("0" + at.getMinutes()).slice(-2) + " 기준";
+  function cleanOnList(plan) { return CLEAN_MARKETS.filter(function (m) { return (plan.markets[m] || {}).on; }); }
+  function cleanPlanText(d) {
+    var on = cleanOnList(d.plan);
+    return (d.on ? "" : "켜면 ") + "판매중지 · 전송실패" + (!on.length ? "만 지워요"
+      : " + 오래된 상품: " + on.map(function (m) { return CLEAN_SHORT[m]; }).join("·")
+        + (d.plan.mode === "count" ? ", " + fmt(d.plan.count) + "개씩" : ", " + d.plan.pct + "%부터"));
   }
 
-  // 미리보기 결과의 마켓별 지울 대상 «스스 120 · 쿠팡 30»
-  function cleanTargets(last) {
-    var r = (last && last.result) || {}, out = [];
-    CLEAN_MARKETS.forEach(function (m) {
-      var n = 0;
-      ["stopsell", "error", "old"].forEach(function (k) { n += Number((r[k] || {})[m]) || 0; });
-      if (n) out.push(CLEAN_SHORT[m] + " " + fmt(n));
-    });
-    return out.length ? out.join(" · ") : "없음";
-  }
-
-  function cleanBarRow(b) {
-    var row = el("span", "cbar " + (b.state || "unknown") + (b.on ? "" : " off"));
+  function cleanBarRow(b, use) {
+    var limit = Math.max(1, Number(b.limit) || 1), reg = b.registered;
+    var row = el("div", "cbar" + (reg == null ? "" : reg >= limit ? " full" : reg > limit * 0.9 ? " near" : ""));
     row.appendChild(el("span", "cb-name", CLEAN_SHORT[b.market] || b.label));
     var track = el("span", "cb-track");
     var fill = el("span", "cb-fill");
-    var limit = Math.max(1, Number(b.limit) || 1);
-    var filled = b.registered == null ? 0 : Math.min(100, Math.round(b.registered * 100 / limit));
-    fill.style.width = filled + "%";
+    fill.style.width = (reg == null ? 0 : Math.min(100, Math.round(reg * 100 / limit))) + "%";
     track.appendChild(fill);
-    if (b.on && b.keep != null) {          // 유지선 — 삭제를 끈 마켓엔 그리지 않는다
-      var keepAt = Math.min(100, b.keep * 100 / limit);
-      if (b.state !== "full" && filled > keepAt) {
-        var cut = el("span", "cb-cut");
-        cut.style.left = keepAt + "%";
-        cut.style.width = (filled - keepAt) + "%";
-        track.appendChild(cut);
-      }
+    if (use && b.on && b.keep != null) {          // 유지선 — 삭제를 켠 마켓에만
       var keep = el("span", "cb-keep");
-      keep.style.left = keepAt + "%";
+      keep.style.left = Math.min(100, b.keep * 100 / limit) + "%";
       track.appendChild(keep);
     }
     row.appendChild(track);
-    row.appendChild(el("span", "cb-num mono", (b.registered == null ? "—" : fmt(b.registered)) + " / " + fmt(b.limit)));
-    row.appendChild(el("span", "cb-trim mono", Number(b.trim) > 0 ? "−" + fmt(b.trim) : ""));   // 칸은 늘 둬서 막대 길이를 맞춘다
-    if (!b.on) row.appendChild(el("span", "cb-off", "오래된 상품 삭제 안 함"));
+    row.appendChild(el("span", "cb-num mono", (reg == null ? "—" : fmt(reg)) + " / " + fmt(b.limit)));
+    row.appendChild(el("span", "cb-trim mono", !use || !b.on ? "" : Number(b.trim) > 0 ? "−" + fmt(b.trim) : "삭제"));   // 칸은 늘 둬서 막대 길이를 맞춘다
     return row;
   }
 
@@ -5503,69 +5501,89 @@
     $("cleanOn").setAttribute("aria-pressed", on ? "true" : "false");
     $("cleanOn").disabled = !d || space.busy;
     $("cleanState").textContent = !d ? "불러오는 중…"
-      : !on ? "꺼짐 — 세트 전에 지우지 않아요"
-        : d.confirmed ? "켬 — 세트마다 먼저 정리해요" : "켬 — 처음엔 미리보기만";
+      : !on ? "꺼짐 — 지우지 않아요"
+        : d.confirmed ? "켬 — 이미지를 만드는 동안 지워요" : "확인 전이라 아직 안 지워요";
+    $("cleanPlan").textContent = d ? cleanPlanText(d) : "";
+    $("cleanSet").disabled = !d;
     var list = $("cleanBarList");
     list.innerHTML = "";
-    var bars = (d && d.bars) || [];
-    bars.forEach(function (b) { list.appendChild(cleanBarRow(b)); });
-    $("cleanAsk").hidden = !d;
-    $("cleanCountAt").textContent = cleanCountText(d);
-    $("cleanLast").textContent = d ? cleanLastText(d.last) : "";
-    var preview = !!(d && d.last && d.last.dry_run);
-    $("cleanBanner").hidden = !(on && (!d.confirmed || space.wait));
-    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클 채팅을 확인해 주세요."
-      : preview ? "처음엔 미리보기만 해요 — 지울 대상: " + cleanTargets(d.last)
-        : "처음엔 미리보기만 해요 — 다음 세트 전에 미리보기를 돌려요.";
-    $("cleanConfirm").hidden = !preview || !!space.wait;
-    setOff("cleanConfirm", space.busy);
-    // 확인한 뒤(confirmed)엔 미리보기 배너가 사라지므로 — 언제든 한 번 더 지울 [지금 정리]를 카드 맨 아래에 둔다
-    $("cleanNowRow").hidden = !(on && d && d.confirmed && !space.wait);
+    ((d && d.bars) || []).forEach(function (b) { list.appendChild(cleanBarRow(b, on)); });
+    $("cleanLast").textContent = d ? cleanLastText(d) : "";
+    var need = on && !d.confirmed;
+    $("cleanBanner").hidden = !need && !space.wait;
+    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클 채팅을 확인해 주세요." : "확인이 필요해요";
+    $("cleanAgree").hidden = !!space.wait;
+    $("cleanNowRow").hidden = !(on && d.confirmed && !space.wait);
     setOff("cleanNow", space.busy);
   }
 
-  function cleanPost(path, body, done) {
+  function cleanPost(body, done) {
     if (space.busy) return;
     space.busy = true;
+    space.n++;
     renderCleanup();
-    api(path, { method: "POST", body: body }).then(function (data) {
+    api("api/cleanup/prefs", { method: "POST", body: body }).then(function (data) {
       space.busy = false;
       if (data && data.ok) { spaceAdopt(data); if (done) done(data); return; }
-      toast(clean(data && (data.hint || data.error)) || "저장하지 못했습니다.");
       renderCleanup();
+      if (data && data.code === "NEED_AGREE") { openCleanAsk(data.plan, data.bars, true); return; }
+      toast(clean(data && (data.hint || data.error)) || "저장하지 못했습니다.");
     });
   }
 
+  // 켤 때는 지금 값을 새로 읽어 확인 창에 보이고, 거기서 [켜기]를 눌러야 켜진다. 끄기는 바로
   function toggleCleanup() {
-    if (!space.data) return;
-    var on = !space.data.on;
-    cleanPost("api/cleanup/prefs", { on: on }, function () {
-      toast(on ? "공간 확보 켬 · 처음엔 미리보기만" : "공간 확보 끔");
+    if (!space.data || space.busy) return;
+    if (space.data.on) { cleanPost({ on: false }, function () { toast("공간 확보 끔"); }); return; }
+    askCleanup();
+  }
+  function askCleanup() {
+    loadCleanup().then(function (ok) {
+      if (ok) openCleanAsk(space.data.plan, space.data.bars, false);
+      else toast("지금 설정을 읽지 못했어요 — 잠시 뒤 다시 눌러 주세요.");
     });
   }
-
-  // [이대로 지금 지우기]는 HTML 고정 prompt 링크 — 누르는 것이 확인이다. confirm 을 먼저 남기고 링크는 피클에 간다
-  // (피클은 가이드 §7.1 대로 plan 을 --apply 로 지우고 api/cleanup/report)
-  function confirmCleanup(ev) {
-    var d = space.data;
-    if (!d || space.busy || this.getAttribute("aria-disabled") === "true") {
-      if (ev && ev.preventDefault) ev.preventDefault();
-      return;
-    }
-    var at = Number(d.last && d.last.at) || 0;
-    cleanPost("api/cleanup/confirm", {}, function () { space.wait = { at: at }; renderCleanup(); cleanPlan(); });
+  function openCleanAsk(plan, bars, wider) {
+    var on = cleanOnList(plan), list = $("cleanAskList");
+    space.ask = plan;
+    $("cleanAskText").textContent = "판매중지(주문 없는 것)와 전송실패는 모든 마켓에서 지워요. " + (!on.length ? "오래된 상품은 켠 마켓이 없어 지우지 않아요."
+      : plan.mode === "count" ? "오래된 상품(주문 없는 것)은 아래 마켓에서 세트마다 " + fmt(plan.count) + "개씩 지워요."
+        : "오래된 상품(주문 없는 것)은 아래 마켓에서 등록 한도의 " + plan.pct + "%를 넘은 만큼, 한 번에 마켓당 최대 " + fmt(plan.max) + "개까지 지워요.");
+    list.innerHTML = "";
+    bars.forEach(function (b) {
+      if (!b.on) return;
+      list.appendChild(el("li", null, CLEAN_SHORT[b.market] + " " + (b.registered == null ? "한도 " + fmt(b.limit) + " → 세트 때 세요"
+        : fmt(b.registered) + " / " + fmt(b.limit) + " → " + (b.trim > 0 ? "최대 " + fmt(b.trim) + "개" : "이번엔 없음"))));
+    });
+    $("cleanAskNote").hidden = !on.length;
+    $("cleanAskYes").textContent = wider ? "이대로 저장" : "켜기";
+    $("cleanAskSheet").classList.add("open");
+    $("cleanAskNo").focus();
+  }
+  function closeCleanAsk() { $("cleanAskSheet").classList.remove("open"); }
+  function agreeCleanup() {
+    cleanPost({ on: true, agreed: true, plan: space.ask }, function () {      // 본 계획 그대로 — 그 사이 바뀐 값에 동의한 셈이 되지 않게
+      closeCleanAsk();
+      closeCleanSheet();
+      toast("공간 확보 켬 · 다음 이미지 작업부터 지워요");
+    });
+  }
+  function fixCleanLimit() {
+    closeCleanAsk();
+    if ($("cleanSheet").classList.contains("open")) return;      // 설정에서 온 확인이면 고치던 값이 그대로 있다
+    openCleanSheet();
+    space.back = true;
   }
 
-  // [지금 정리] — 이미 확인(confirmed)을 받은 상태에서 직접 한 번 더 지울 때. confirm 은 미리보기 뒤에만 받으므로
-  // 다시 보내지 않고, [이대로 지금 지우기]와 같은 대기 표시(space.wait)만 세운 뒤 고정 prompt 링크가 피클로 간다
+  // [지금 한 번 정리] — 이미 확인한 계획으로 한 번 더. 대기 표시만 세우고 고정 prompt 링크가 피클로 간다
   function cleanNow(ev) {
     var d = space.data;
     if (!d || space.busy || this.getAttribute("aria-disabled") === "true") {
       if (ev && ev.preventDefault) ev.preventDefault();
       return;
     }
-    var at = Number(d.last && d.last.at) || 0;
-    space.wait = { at: at };
+    space.wait = { at: Number(d.last && d.last.at) || 0 };
+    closeCleanSheet();
     renderCleanup();
     cleanPlan();
   }
@@ -5587,17 +5605,24 @@
     $("cPct").value = String(plan.pct);
     $("cMax").value = String(plan.max);
     $("cCount").value = String(plan.count);
+    space.back = false;
+    space.touched = {};
+    var used = space.data.used || [];
     CLEAN_MARKETS.forEach(function (m) {
-      var mk = plan.markets[m] || {};
+      var mk = plan.markets[m] || {}, off = used.length && used.indexOf(m) < 0;      // 어느 마켓을 쓰는지 모르면 흐리게 하지 않는다
       space.draft[m] = !!mk.on;
       $("cLim_" + m).value = String(mk.limit || "");
+      $("cMk_" + m).classList.toggle("nolink", !!off);
+      $("cUse_" + m).textContent = off ? "연결 안 됨" : "등록 한도";
       paintCleanMarket(m);
     });
+    CLEAN_MARKETS.slice().sort(function (a, b) { return (used.indexOf(b) >= 0) - (used.indexOf(a) >= 0); })
+      .forEach(function (m) { $("cMks").appendChild($("cMk_" + m)); });
     paintCleanMode();
     $("cleanMsg").hidden = true;
     $("cleanSheet").classList.add("open");
   }
-  function closeCleanSheet() { $("cleanSheet").classList.remove("open"); }
+  function closeCleanSheet() { $("cleanSheet").classList.remove("open"); space.back = false; }
 
   function cleanInt(id, low, high, step) {
     var raw = String($(id).value).trim(), n = Number(raw);
@@ -5617,11 +5642,15 @@
     for (var i = 0; i < CLEAN_MARKETS.length; i++) {
       var m = CLEAN_MARKETS[i], limit = cleanInt("cLim_" + m, 1, 100000);
       if (limit === null) return bad(CLEAN_SHORT[m] + " 한도는 1~100000 정수예요.");
-      plan.markets[m] = { on: !!space.draft[m], limit: limit };
+      plan.markets[m] = { limit: limit };
+      if (space.touched[m]) plan.markets[m].on = !!space.draft[m];      // 안 만진 스위치는 보내지 않는다(«직접 끔»과 기본값을 가른다)
     }
-    cleanPost("api/cleanup/prefs", { plan: plan }, function () {
+    msg.hidden = true;
+    cleanPost({ plan: plan }, function () {
+      var back = space.back;
       closeCleanSheet();
-      toast("공간 확보 설정 저장");
+      if (back) askCleanup();
+      else toast("공간 확보 설정 저장");
     });
   }
 
@@ -6830,6 +6859,28 @@
     }
   }
   csetAdopt(null);
+  // 칸 → 그 칸이 바꾸는 값
+  var CSET_FIELDS = { fSrcBytes: ["name_src_bytes"], fOutBytes: ["name_out_bytes"], fBan: ["ban_filter"], fTopStrip: ["strip_supplier_top_banner"],
+    fAutoSend: ["auto_send"], fBannerStyle: ["banner_style", "banner_font"], fBannerColor: ["banner_color"],
+    fGiftPhoto: ["gift_photo_size", "gift_photo_pos", "gift_photo_theme"] };
+  // 초기 데이터는 오래됐거나 기본값일 수 있다 — 이번에 서버에서 확인(sure)하기 전에는 켜짐·꺼짐을 말하지 않는다
+  var csetRead = { at: 0, sure: false, failed: false };
+  function csetDoubt() { return csetRead.sure ? "" : csetRead.failed ? "저장된 값을 확인하지 못했어요" : "저장된 값 확인 중…"; }
+  function loadCset() {
+    if (Date.now() - csetRead.at < CSET_FRESH_MS) return;
+    csetRead.at = Date.now();
+    readSaved("cset", "api/settings", function (data) {
+      var ok = !!(data && data.ok && data.settings);
+      csetRead.failed = !ok;
+      if (ok) {
+        csetRead.sure = true;
+        csetAdopt(data.settings);
+        if (!mine("cset", "fFlow")) flowAdopt(data);
+        migrateBannerLocal();
+      } else csetRead.at = 0;
+      if (cdraft.banner_style) { initSheetValues(); paintSums(); }
+    });
+  }
   function labelOf(list, id) {
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
     return list[0].label;
@@ -7058,17 +7109,18 @@
   // 마켓에 나가는 값이라 고른 값이 아니라 «저장된 값»을 보인다
   function paintAutoSend() {
     $("fAutoSend").setAttribute("aria-checked", cset.auto_send ? "true" : "false");
-    $("fAutoSendSub").textContent = cset.auto_send ? "켬 — 가공 끝나는 대로 보내요 · «같은 타겟» 사은품은 확인하게 남겨요"
-      : "꺼짐 — 검수 뒤 [선택 전송]으로 보내요";
+    if (csetRead.sure) $("fAutoSend").removeAttribute("aria-busy");
+    else $("fAutoSend").setAttribute("aria-busy", "true");
+    $("fAutoSendSub").textContent = csetDoubt() || cset.auto_send &&  "켬 — 가공 끝나는 대로 보내요 · «같은 타겟» 사은품은 확인하게 남겨요"
+      || "꺼짐 — 검수 뒤 [선택 전송]으로 보내요";
   }
 
   function initSheetValues() {
-    if (unsaved("cset")) return;                  // 못 저장한 값을 지우지 않는다
-    for (var k in CSET_DEFAULT) cdraft[k] = cset[k];
-    $("fSrcBytes").value = String(cdraft.name_src_bytes);
-    $("fOutBytes").value = String(cdraft.name_out_bytes);
+    for (var id in CSET_FIELDS) if (!mine("cset", id)) CSET_FIELDS[id].forEach(function (f) { cdraft[f] = cset[f]; });     // 못 저장한 값은 지우지 않는다
+    if (!mine("cset", "fSrcBytes")) $("fSrcBytes").value = String(cdraft.name_src_bytes);
+    if (!mine("cset", "fOutBytes")) $("fOutBytes").value = String(cdraft.name_out_bytes);
     $("fBannerColor").value = cdraft.banner_color === "auto" ? "#00A8C6" : cdraft.banner_color;
-    flow.on = flowFromLocal();
+    if (!mine("cset", "fFlow")) flow.on = flowFromLocal();
     paintFlow();
     paintBan();
     paintTopStrip();
@@ -7079,8 +7131,9 @@
 
   // ---------- 자동 저장 ----------
   // 저장 창구마다 하나 — 스위치·선택은 바로, 글자·숫자는 입력이 멈추거나 칸을 벗어날 때. 저장 중에 또 바꾸면 끝난 뒤 마지막 값으로 한 번 더.
-  // 못 저장한 값은 칸에 그대로 두고(touched) 그 칸에 알린다. read(touched) → {body: 바뀐 값만 또는 null, bad: {칸: 까닭}}
-  function saver(read, path, done) { return { read: read, path: path, done: done, touched: {}, timer: 0, busy: false, again: false }; }
+  // 못 저장한 값은 칸에 그대로 두고(touched) 그 칸에 알린다. read(touched) → {body: 만진 칸의 바뀐 값만 또는 null, bad: {칸: 까닭}}
+  // 만지지 않은 칸은 보내지 않는다 — 다른 기기가 그 사이 바꾼 값을 이 화면의 옛 값으로 되돌린다(켜 둔 자동 전송이 꺼지던 까닭)
+  function saver(read, path, done) { return { read: read, path: path, done: done, touched: {}, sent: [], timer: 0, busy: false, again: false, n: 0 }; }
   var savers = {
     cset: saver(readCset, "api/settings", doneCset),
     filter: saver(readFilter, "api/sourcing/filter", doneFilter),
@@ -7089,6 +7142,13 @@
   };
   function anyKey(o) { for (var k in o) return true; return false; }
   function unsaved(key) { return savers[key].busy || anyKey(savers[key].touched); }
+  // 만졌거나 저장이 가는 중인 칸 — 새로 읽은 값으로 덮지 않는다
+  function mine(key, id) { return !!savers[key].touched[id] || savers[key].sent.indexOf(id) >= 0; }
+  // 저장된 값 새로 읽기 — 그 사이 저장했거나 더 늦게 읽은 것이 있으면 이 답은 옛 값이라 버린다
+  function readSaved(key, path, take) {
+    var s = savers[key], n = ++s.n;
+    return api(path).then(function (data) { if (savers[key] === s && s.n === n) take(data); });
+  }
   function autosave(key, id, typing) {
     var s = savers[key];
     if (id) { s.touched[id] = true; fieldSay(id, ""); }
@@ -7104,14 +7164,18 @@
     });
     if (!got.body) return;
     s.busy = true;
+    s.sent = sent;
+    s.n++;
     api(s.path, { method: "POST", body: got.body }).then(function (data) {
       if (savers[key] !== s) return;
       s.busy = false;
+      s.sent = [];
+      s.n++;
       var ok = !!(data && data.ok), why = data && data.code === "BAD_REQUEST" && clean(data.error, 80);
       sent.forEach(function (t) {
         if (s.touched[t]) return;                // 그 사이 또 바꾼 칸 — 다음 저장이 말한다
         if (!ok && t === "fAutoSend" && got.body.auto_send) {      // 켜기는 남겨 두지 않는다 — 나중에 다른 값과 함께 몰래 켜지지 않게
-          cdraft.auto_send = false;
+          cdraft.auto_send = cset.auto_send;
           return fieldSay(t, "켜지 못했어요 · 다시 눌러 주세요", "no");
         }
         if (!ok) s.touched[t] = true;
@@ -7161,15 +7225,17 @@
       if (v) cdraft[f[1]] = v;
       else bad[f[0]] = "20~100 사이로 넣어 주세요";
     });
-    for (var k in CSET_DEFAULT) if (cdraft[k] !== cset[k]) body[k] = cdraft[k];
-    if (flow.on !== flow.saved) body.use_flow = flow.on;
+    for (var id in CSET_FIELDS) if (touched[id]) CSET_FIELDS[id].forEach(function (k) { if (cdraft[k] !== cset[k]) body[k] = cdraft[k]; });
+    if (touched.fFlow && flow.on !== flow.saved) body.use_flow = flow.on;
     return { bad: bad, body: anyKey(body) ? body : null };
   }
   function doneCset(data, body) {
     csetAdopt(body);
     csetAdopt(data.settings);
-    paintAutoSend();
+    csetRead.sure = true;
     if ("use_flow" in body) { flow.saved = body.use_flow; synced.set(LS.useFlow, flow.saved ? "1" : "0"); }
+    else if (!mine("cset", "fFlow")) flowAdopt(data);
+    initSheetValues();
   }
 
   // 옛 기기 저장(배너 모드·문구·색) → 서버로 한 번 옮기고 지운다. 서버에 이미 배너를 정해 두었으면 지우기만.
@@ -7185,8 +7251,9 @@
     var body = { banner_style: { dark: "premium_dark", light: "clean_white" }[mode] || "ai_auto" };
     if (mode === "custom" && /^#[0-9a-fA-F]{6}$/.test(color)) body.banner_color = color.toUpperCase();
     if (custom || (body.banner_style === "ai_auto" && !body.banner_color)) { drop(); return; }
+    savers.cset.n++;
     api("api/settings", { method: "POST", body: body }).then(function (data) {
-      if (data && data.ok) { csetAdopt(data.settings); drop(); }
+      if (data && data.ok) { csetAdopt(data.settings); drop(); if (cdraft.banner_style) { initSheetValues(); paintSums(); } }
     });
   }
 
@@ -7197,16 +7264,20 @@
     $("setMore").hidden = !on;
     $("setMoreBtn").setAttribute("aria-expanded", on ? "true" : "false");
   }
+  function foldGroup(id, on) {
+    $(id + "Body").hidden = !on;
+    $(id + "Btn").setAttribute("aria-expanded", on ? "true" : "false");
+  }
   function openGroup(id) {
-    GROUPS.forEach(function (g) {
-      $(g + "Body").hidden = g !== id;
-      $(g + "Btn").setAttribute("aria-expanded", g === id ? "true" : "false");
+    GROUPS.forEach(function (g) {                 // 저장 안 된 값이 있는 묶음은 저절로 접지 않는다
+      if (g === id || !$(g).classList.contains("unsaved")) foldGroup(g, g === id);
     });
     if (MORE_GROUPS.indexOf(id) >= 0) showMore(true);
   }
   function tapGroup(id) {
     var btn = $(id + "Btn"), at = btn.getBoundingClientRect().top;
-    openGroup(btn.getAttribute("aria-expanded") === "true" ? "" : id);
+    if (btn.getAttribute("aria-expanded") === "true") foldGroup(id, false);
+    else openGroup(id);
     window.scrollBy(0, btn.getBoundingClientRect().top - at);       // 위 묶음이 접혀도 누른 줄이 제자리에 있게
   }
   // 다른 화면에서 특정 설정으로 — 그 묶음을 펼쳐서 연다
@@ -7227,7 +7298,7 @@
     $("grpBannerSum").textContent = labelOf(BANNERS, cdraft.banner_style) + " · 색 " + (cdraft.banner_color === "auto" ? "자동" : cdraft.banner_color)
       + " · 공급사 홍보 빼기 " + onOff(cdraft.strip_supplier_top_banner);
     $("grpGiftSum").textContent = !g ? "" : g.active ? "켜짐 · 판매가의 " + g.ratio_pct + "% · 최대 " + won(g.max_price) : "꺼짐";
-    $("grpSendSum").textContent = "자동 전송 " + onOff(cset.auto_send) + (cset.auto_send ? "" : " · 확인하고 보내요");
+    $("grpSendSum").textContent = csetDoubt() || "자동 전송 " + onOff(cset.auto_send) + (cset.auto_send ? "" : " · 확인하고 보내요");
     $("grpEngineSum").textContent = flow.on ? "Google Flow 먼저" : "피클·뮤즈로 바로";
     $("grpSpeedgoSum").textContent = !c ? "연락처 · 처음 세팅" : (c.missing || []).length ? "연락처를 넣어 주세요" : "연락처 저장됨 · " + c.shop_name;
   }
@@ -7287,9 +7358,14 @@
     fillPromptSelect();
     initSheetValues();
     paintSums();
+    loadSettings();
+  }
+  // 다른 기기에서 바꿨을 수 있다 — 탭에 들어올 때와 앱에 돌아올 때마다 다시 읽는다
+  function loadSettings() {
+    loadCset();
     loadSetupContact();
     loadFilter();
-    if (!gifts.gset) loadGiftSettings();
+    loadGiftSettings();
   }
 
   // 쓸 프롬프트 — 서버가 아니라 이 앱의 저장소에 남는다(비우면 다시 기본 프롬프트로 자동 선택)
@@ -7680,11 +7756,8 @@
   // ---------- 냥허브 대기열 — 슬림 카드 ----------
   // 큰 칸 네모·▲▼ 버튼을 없애고, 앞쪽 ⋮⋮ 손잡이를 끌어 옮긴다(터치·마우스 모두 Pointer Events).
   //   칸 상태는 한 줄짜리 미니 막대로 줄이고, 카드를 누르면 «다음에 할 칸»이 자동으로 열린다.
-  var QFILTERS = [["open", "할 곳"], ["new", "신규"], ["work", "진행중"], ["done", "완료"], ["off", "꺼짐"]];
-  // [시트, 대기열 탭] — 두 곳이 같은 선택을 보여 준다
-  var QFILTER_IDS = { "new": ["qFilterNew", "hubFilterNew"], open: ["qFilterOpen", "hubFilterOpen"],
-                      work: ["qFilterWork", "hubFilterWork"], done: ["qFilterDone", "hubFilterDone"],
-                      off: ["qFilterOff", "hubFilterOff"] };
+  var QFILTERS = [["open", "할 곳", "qFilterOpen"], ["new", "신규", "qFilterNew"], ["work", "진행중", "qFilterWork"],
+                  ["done", "완료", "qFilterDone"], ["off", "꺼짐", "qFilterOff"]];
   var QEMPTY = { open: "할 곳이 없어요 · 모두 끝났거나 꺼져 있어요.", "new": "새로 담은 공급사가 없어요.", work: "지금 작업 중인 공급사가 없어요.",
                  done: "아직 끝난 공급사가 없어요.", off: "꺼 둔 공급사가 없어요." };
   var QSEG_MAX = 14;                 // 미니 막대에 그리는 칸 수(넘으면 +N)
@@ -7971,20 +8044,30 @@
     $("nextActs").hidden = $("nextFill").hidden && $("nextRetry").hidden;
   }
 
-  // 대기열 탭 앞부분 — 시트와 같은 필터·정렬·카드. 끌기와 펼친 상세는 시트에만 둔다
+  // 미리보기 3곳 — 도는 곳 → 멈춘 칸이 있는 곳 → 세트가 실제로 잡는 순서(queueNext: 다시 가공 → 시작점 → 그 아래)
+  function queueAhead() {
+    var open = queueOrdered().filter(queueUnfinished), next = queueNext(), out = [];
+    open.filter(queueLive).concat(open.filter(function (it) {
+      return (it.cells || []).some(function (c) { return cellLook(c) === "stop"; });
+    }), next.pick || [], next.rest).forEach(function (it) { if (out.indexOf(it) < 0) out.push(it); });
+    return out.slice(0, 3);
+  }
+
+  // 대기열 탭 — 할 곳 3곳만. 필터·끌기·펼친 상세는 시트에만 둔다
   function renderQueueHome() {
     renderNextCard();
-    var list = $("hubQList"), msg = $("hubQMsg"), note = queueHomeNote();
+    var list = $("hubQList"), msg = $("hubQMsg"), note = queueHomeNote(), c = queueCounts();
+    var shown = !note && queue.items.length > 0, retry = !!note && note === queue.error;
     list.innerHTML = "";
-    $("hubQFilters").hidden = !!note || !queue.items.length;
-    var rows = note ? [] : queueSorted(queueFiltered());
-    if (!note && !queue.items.length) note = "대기열이 비었어요. 아래에서 공급사를 담아 보세요.";
-    else if (!note && queue.error) note = queue.error;
-    else if (!note && !rows.length) note = QEMPTY[queue.filter];
+    $("hubQSum").hidden = !shown;
+    $("hubQSum").textContent = "할 곳 " + fmt(c.open) + " · 진행중 " + fmt(c.work) + " · 완료 " + fmt(c.done);
+    if (shown) queueAhead().forEach(function (it) { list.appendChild(queueCard(it, true)); });
+    if (!note && !shown) note = "대기열이 비었어요. 아래에서 공급사를 담아 보세요.";
+    else if (shown) note = queue.error || (c.open ? "" : QEMPTY.open);
     msg.hidden = !note;
     msg.textContent = note;
-    rows.forEach(function (it) { list.appendChild(queueCard(it, true)); });
-    $("srcQueueBtn").textContent = "전체 보기" + (rows.length ? " (" + fmt(rows.length) + ")" : "");
+    $("srcQueueBtn").hidden = !shown && !retry;
+    $("srcQueueBtn").textContent = retry ? "다시 불러오기" : (c.open > 3 ? fmt(c.open) + "곳 " : "") + "전체 보기";
   }
 
   function renderQueue() {
@@ -8775,15 +8858,22 @@
   function loadGiftSettings() {
     var id = bizId();
     if (!id) return Promise.resolve();
-    return api("api/gift/settings?biz_id=" + encodeURIComponent(id)).then(function (data) {
-      gifts.gset = data && data.ok && data["global"] ? data.settings : null;
+    return readSaved("gift", "api/gift/settings?biz_id=" + encodeURIComponent(id), function (data) {
+      if (id !== bizId()) return;
+      if (data && data.ok || !gifts.gset) gifts.gset = data && data.ok && data["global"] ? data.settings : null;     // 못 읽었으면 마지막 값 그대로
       if (data && typeof data.default_max === "number") { gifts.defMax = data.default_max; gifts.defKnown = true; }
-      if (gifts.gset && !gifts.gdraft) gifts.gdraft = { active: !!gifts.gset.active, ratio: gifts.gset.ratio_pct, max: gifts.gset.max_price };
+      giftSync();
       renderGiftCard();
       paintSums();
       renderQueue();
       if (gifts.item) renderCurGift();
     });
+  }
+  function giftSync() {
+    var g = gifts.gset, d = gifts.gdraft;
+    if (!g) return;
+    gifts.gdraft = { active: d && mine("gift", "gsOn") ? d.active : !!g.active, ratio: d && mine("gift", "gsRatio") ? d.ratio : g.ratio_pct,
+                     max: d && mine("gift", "gsMax") ? d.max : g.max_price };
   }
   function giftCap(price, ratio, max) {
     return Math.min(max, Math.max(gifts.defKnown ? gifts.defMax : 0, Math.floor(price * ratio / 100)));
@@ -8793,15 +8883,17 @@
   function paintFilter(f) {
     flt.data = f;
     $("grpFilter").hidden = !f;
-    if (!f || unsaved("filter")) return;
-    $("fltMin").value = f.price_min ? String(f.price_min) : "";
-    $("fltMax").value = f.price_max ? String(f.price_max) : "";
-    $("fltDef").setAttribute("aria-checked", f.defaults_on ? "true" : "false");
+    if (!f) return;
+    if (!mine("filter", "fltMin") && !mine("filter", "fltMax")) {       // 한쪽만 틀려도 둘 다 안 보내므로 둘을 같이 지킨다
+      $("fltMin").value = f.price_min ? String(f.price_min) : "";
+      $("fltMax").value = f.price_max ? String(f.price_max) : "";
+    }
+    if (!mine("filter", "fltDef")) $("fltDef").setAttribute("aria-checked", f.defaults_on ? "true" : "false");
     $("fltBanned").textContent = "내 제외어 " + fmt(f.banned_count || 0) + "개";
   }
   function loadFilter() {
     if (!(me && me.connected)) return;
-    api("api/sourcing/filter").then(function (data) { paintFilter(data && data.ok ? data.filter : null); paintSums(); });
+    readSaved("filter", "api/sourcing/filter", function (data) { paintFilter(data && data.ok ? data.filter : flt.data); paintSums(); });
   }
   function readFilter(touched) {
     var bad = {}, body = {}, f = flt.data, low = wholeFrom("fltMin", 0, 1e8), high = wholeFrom("fltMax", 0, 1e8);
@@ -8811,12 +8903,12 @@
     low = low || 0;
     high = high || 0;
     if (!anyKey(bad) && high && low > high) bad[touched.fltMin ? "fltMin" : "fltMax"] = "최저가가 최고가보다 커요";
-    if (!anyKey(bad)) {                          // 한쪽만 틀려도 가격은 둘 다 안 보낸다
+    if (!anyKey(bad) && (touched.fltMin || touched.fltMax)) {      // 한쪽만 틀려도 가격은 둘 다 안 보낸다
       if (low !== f.price_min) body.price_min = low;
       if (high !== f.price_max) body.price_max = high;
     }
     var def = $("fltDef").getAttribute("aria-checked") === "true";
-    if (def !== f.defaults_on) body.defaults_on = def;
+    if (touched.fltDef && def !== f.defaults_on) body.defaults_on = def;
     return { bad: bad, body: anyKey(body) ? body : null };
   }
   function doneFilter(data) {
@@ -8830,8 +8922,8 @@
     $("gsOn").setAttribute("aria-checked", d.active ? "true" : "false");
     $("gsOnSub").textContent = !bizId() ? "냥허브 사업자가 정해지면 켤 수 있어요"
       : d.active ? "상품마다 AI 가 어울리는 것 하나를 골라요 · 묶음배송 안 되는 공급사는 빠져요" : "꺼짐 — 사은품 없이 가공해요";
-    if (document.activeElement !== $("gsRatio")) $("gsRatio").value = String(d.ratio);
-    if (document.activeElement !== $("gsMax")) $("gsMax").value = String(d.max);
+    if (document.activeElement !== $("gsRatio") && !mine("gift", "gsRatio")) $("gsRatio").value = String(d.ratio);
+    if (document.activeElement !== $("gsMax") && !mine("gift", "gsMax")) $("gsMax").value = String(d.max);
     var add = gifts.defKnown ? "추가금액(" + fmt(gifts.defMax) + "원)" : "추가금액(확인 전)";
     $("gsRule").textContent = "판매가의 " + d.ratio + "% 또는 " + add + " 중 큰 값 · 최대 " + fmt(d.max) + "원";
     $("gsEx").textContent = (gifts.defKnown ? "" : "추가금액 확인 전 · ") + [[10000, "1만원"], [100000, "10만원"], [500000, "50만원"]]
@@ -8849,20 +8941,24 @@
     autosave("gift", this.id, true);
   }
   function readGift(touched) {
-    var bad = {}, d = gifts.gdraft, g = gifts.gset, id = bizId();
+    var bad = {}, d = gifts.gdraft, g = gifts.gset, id = bizId(), body = {};
     if (!d || !g || !id) return { bad: bad, body: null };
     [["gsRatio", 30, "0~30 사이로 넣어 주세요", "ratio", "ratio_pct"], ["gsMax", 100000, "0~100,000원으로 넣어 주세요", "max", "max_price"]].forEach(function (f) {
       if (!touched[f[0]]) return;
       var v = wholeFrom(f[0], 0, f[1]), wrong = v === null || v !== v;
       if (wrong) bad[f[0]] = f[2];
       d[f[3]] = wrong ? g[f[4]] : v;             // 틀린 칸은 저장된 값으로 친다
+      if (d[f[3]] !== g[f[4]]) body[f[4]] = v;
     });
-    var same = d.active === !!g.active && d.ratio === g.ratio_pct && d.max === g.max_price;
-    return { bad: bad, body: same ? null : { biz_id: id, active: d.active, ratio_pct: d.ratio, max_price: d.max, min_price: g.min_price || 0 } };
+    if (touched.gsOn && d.active !== !!g.active) body.active = d.active;
+    if (!anyKey(body)) return { bad: bad, body: null };
+    body.biz_id = id;
+    return { bad: bad, body: body };
   }
   function doneGift(data, body) {
     if (body.biz_id !== bizId()) return;         // 그 사이 사업자를 바꿨다
     gifts.gset = data.settings;
+    giftSync();
     renderGiftCard();
   }
   function dropGiftSettings() {
@@ -9026,7 +9122,7 @@
       item_no: clean(item.item_no, 20), manual: true } }).then(function (data) { giftPickDone(item, data, "사은품을 뺐어요"); });
   }
 
-  // preview = 대기열 탭 앞부분 — 끌기·상세 없이, 누르면 시트에서 그 카드를 연다
+  // preview = 대기열 탭의 3곳 — 끌기·상세 없이, 누르면 시트에서 그 카드를 연다
   function queueCard(it, preview) {
     it = it || {};
     var row = el("div", "qrow " + queueTone(it) + (isStartItem(it) ? " is-start" : ""));
@@ -9077,8 +9173,15 @@
     if (picto) body.appendChild(picto);
     body.setAttribute("aria-label", queueName(it) + " 상세 열기");
     body.addEventListener("click", function () {
-      if (preview) { queue.panel = ""; openSrc("queue"); }
+      if (preview) {
+        queue.panel = "";
+        queue.filter = "open";
+        var at = queueSorted(queueFiltered()).indexOf(it);
+        queue.shown = Math.max(queue.shown, at + 1);
+        openSrc("queue");
+      }
       openCardPanel(it);
+      if (preview) $("queueList").querySelectorAll(".qrow")[at].scrollIntoView({ block: "start" });      // 뒤쪽 카드여도 펼친 상세가 보이게
     });
     head.appendChild(body);
 
@@ -9359,13 +9462,11 @@
     counts = counts || queueCounts();
     for (var i = 0; i < QFILTERS.length; i++) {
       var key = QFILTERS[i][0];
-      for (var n = 0; n < QFILTER_IDS[key].length; n++) {
-        var node = $(QFILTER_IDS[key][n]);
-        node.setAttribute("aria-pressed", queue.filter === key ? "true" : "false");
-        var num = node.querySelector ? node.querySelector("b") : null;
-        if (num) num.textContent = fmt(counts[key] || 0);
-        else node.textContent = QFILTERS[i][1] + " " + fmt(counts[key] || 0);
-      }
+      var node = $(QFILTERS[i][2]);
+      node.setAttribute("aria-pressed", queue.filter === key ? "true" : "false");
+      var num = node.querySelector ? node.querySelector("b") : null;
+      if (num) num.textContent = fmt(counts[key] || 0);
+      else node.textContent = QFILTERS[i][1] + " " + fmt(counts[key] || 0);
     }
   }
 
@@ -10279,7 +10380,7 @@
   $("guideSkip").addEventListener("click", function () { loadNext(next.data.step); });
   $("liveCard").addEventListener("click", openLive);
   $("liveClose").addEventListener("click", closeLive);
-  $("liveStop").addEventListener("click", function () { $("stopErr").hidden = true; $("stopSheet").classList.add("open"); });
+  $("liveStop").addEventListener("click", askStop);
   $("stopGo").addEventListener("click", stopRun);
   $("stopNo").addEventListener("click", closeStop);
   $("stopScrim").addEventListener("click", closeStop);
@@ -10346,7 +10447,11 @@
   });
   $("srcSearchBtn").addEventListener("click", function () { openSrc("domea"); });
   $("srcBestBtn").addEventListener("click", function () { openSrc("best"); });
-  $("srcQueueBtn").addEventListener("click", function () { openSrc("queue"); });
+  $("srcQueueBtn").addEventListener("click", function () {
+    if (queue.error && !queue.loaded) { loadQueue(); return; }
+    queue.filter = "open";                       // 버튼에 적힌 «할 곳» 수와 같은 목록으로 연다
+    openSrc("queue");
+  });
   $("nextChange").addEventListener("click", function () { openSrc("queue"); });
   $("nextFill").addEventListener("click", function () { var go = this.getAttribute("data-go"); if (go === "set") showTab(go); else openSrc(go); });
   $("nextRetry").addEventListener("click", loadQueue);
@@ -10434,15 +10539,7 @@
   $("gpClose").addEventListener("click", closeGiftPick);
   $("gpScrim").addEventListener("click", closeGiftPick);
   // 대기열 필터(다중 토글)·정렬
-  (function () {
-    for (var i = 0; i < QFILTERS.length; i++) {
-      (function (key) {
-        QFILTER_IDS[key].forEach(function (id) {
-          $(id).addEventListener("click", function () { setQueueFilter(key); });
-        });
-      })(QFILTERS[i][0]);
-    }
-  })();
+  QFILTERS.forEach(function (f) { $(f[2]).addEventListener("click", function () { setQueueFilter(f[0]); }); });
   $("qSortQueue").addEventListener("click", function () { setQueueSort("queue"); });
   $("qSortAge").addEventListener("click", function () { setQueueSort("age"); });
   // 전송전 가공내역 — 고르기·지우기(2단계 확인은 카드 안에서)
@@ -10450,12 +10547,16 @@
   $("curDel").addEventListener("click", askCurDelete);
   // 공간 확보
   $("cleanOn").addEventListener("click", toggleCleanup);
-  $("cleanConfirm").addEventListener("click", confirmCleanup);
+  $("cleanAgree").addEventListener("click", askCleanup);
+  $("cleanAskYes").addEventListener("click", agreeCleanup);
+  $("cleanAskNo").addEventListener("click", closeCleanAsk);
+  $("cleanAskScrim").addEventListener("click", closeCleanAsk);
+  $("cleanAskFix").addEventListener("click", fixCleanLimit);
   $("cleanNow").addEventListener("click", cleanNow);
-  $("cleanBars").addEventListener("click", openCleanSheet);
+  $("cleanSet").addEventListener("click", openCleanSheet);
   $("cMode").addEventListener("change", paintCleanMode);
   CLEAN_MARKETS.forEach(function (m) {
-    $("cOn_" + m).addEventListener("click", function () { space.draft[m] = !space.draft[m]; paintCleanMarket(m); });
+    $("cOn_" + m).addEventListener("click", function () { space.touched[m] = true; space.draft[m] = !space.draft[m]; paintCleanMarket(m); });
   });
   $("cleanSave").addEventListener("click", saveCleanSheet);
   $("cleanClose").addEventListener("click", closeCleanSheet);
@@ -10509,6 +10610,8 @@
     queueKick(QUEUE_OLD_MS);
     livePoll();                   // 라이브 카드도(숨어 있는 동안은 묻지 않았다)
     if (curation.loaded) syncCuration(true);
+    if ($("paneSet").hidden) loadCset();
+    else loadSettings();
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); wake(); } });
   window.addEventListener("pageshow", chargeBack);
@@ -10528,7 +10631,6 @@
       flow.on = flowFromLocal();
       flowAdopt({ ok: true, settings: boot.settings });
       csetAdopt(boot.settings);
-      migrateBannerLocal();
     }
     $("buildId").textContent = "빌드 " + (boot.build || "—");
   }
@@ -10545,6 +10647,7 @@
   });
   livePoll();
   loadLoop();
+  loadCset();
   loadCleanup();
   loadUpdate();
   setTimeout(function () { if (!trust.on) noServer(); }, TRUST_WAIT_MS);       // 거절 대신 답이 없을 때도 오래 기다리게 하지 않는다

@@ -465,6 +465,11 @@ def sourcing_queue_finish():
                              [(x_user, run_id, no, now()) for no in done_nos])
         done = _set_count(res.get("done_items")) or 0
         conn.execute("UPDATE schedule_runs SET done_items=? WHERE x_user=? AND run_id=?", (done, x_user, run_id))
+        # 세트 도중에 자동 전송을 켰으면 그 전에 기록한 상품은 대기에 안 올라가 있다 — 이번 세트 것만 지금 올린다
+        auto_send_queue(conn, x_user, conn.execute(
+            "SELECT c.* FROM curation_logs c JOIN schedule_runs r ON r.x_user=c.x_user AND r.run_id=?"
+            " WHERE c.x_user=? AND c.updated_at>=r.started_at AND c.item_no IN (%s)" % (",".join("?" * len(done_nos)) or "''"),
+            [run_id, x_user] + done_nos).fetchall())
         conn.commit()
         return {"status": _text(res.get("status"), 12), "already": bool(res.get("already")),
                 **{k: _set_count(res.get(k)) or 0 for k in ("done_items", "sent", "excluded", "failed")}}

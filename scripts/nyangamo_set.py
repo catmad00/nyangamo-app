@@ -18,7 +18,7 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
                     {"1":"keep","2":"remove|사유","3":"notice"} 을 넣으면 다음 시트나 «끝»을 낸다. 빼는 것은 저장 명령이 스스로 한다
     flow-start --item-no N              Flow 생성을 건 시각을 남긴다(한 상품만 다시 걸 때 · 한 번에 올린 세트는 flow-watch 가 적는다)
     flow-watch --dir 폴더 [--max 280]   Flow 도구가 그림을 내려받는 폴더를 보며 도착할 때마다 · 안 바뀌어도 30초마다(다 온 뒤에도) 작업 화면에 알리고
-                    상품마다 도착 시각을 적는다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
+                    상품마다 도착 시각을 적는다. 올 그림이 남은 동안 공간 확보(켜고 확인한 때만)도 한 조각씩 한다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
     image-done --item-no N --file F [--from crop]   받은 Flow 그림(또는 상세 컷 크롭)을 폴더에 넣고 보고한다
     flow-fail --item-no N | --all --reason quota|policy|timeout|login|error|no_tool --note "Flow 가 띄운 문구"
                     Flow 가 막힌 기록 — 이것이 있어야 자체 AI 가 돈다. --all 은 계정이 막힌 때(quota·login)·도구 주소를 못 받은 때(no_tool)만
@@ -31,7 +31,7 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
     watch [--max 240]   선택: 앞에서 기다리며 sync 를 되풀이한다(300초 안에 끝남)
 
 종료코드: 0 정상 · 2 사용법 · 3 연결 실패(같은 명령 다시) · 10 건너뜀(목표·휴식·이미 도는 중) · 11 받을 블록 없음
-          · 12 세트권 모자람 · 13 공간 확보 먼저 · 14 기다렸다 같은 명령 다시 · 15 중단·블록 잃음 · 16 Flow 부터 · image 는 감싼 명령의 종료코드
+          · 12 세트권 모자람 · 14 기다렸다 같은 명령 다시 · 15 중단·블록 잃음 · 16 Flow 부터 · image 는 감싼 명령의 종료코드
 """
 from __future__ import annotations
 
@@ -68,6 +68,10 @@ LAYOUT = {
     "detail_meta": "detail_meta.json",  # 공급사 상세 맨 위 홍보 판정(detail_top.py — 그 칸만 쓴다)
     "detail": "detail/{no}.html",       # 공급사 원본 상세 사본
     "detail_sheet": "detail/sheet_{no}.jpg",
+    "clean": "clean.json",              # 공간 확보 조각들의 기록(speedgo_cleanup.py --progress)
+    "clean_plan": "clean_plan.json",
+    "clean_stop": "CLEAN_STOP",         # 저장이 시작됐다 — 이 세트에서는 더 지우지 않는다
+    "count": "count.json",
     "prompt": "prompts/{no}.txt",       # 자체 AI 대표이미지 프롬프트(image-prompt 가 만든다)
 }
 ROOT = os.environ.get("NYANGAMO_WORK") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work")
@@ -90,7 +94,9 @@ OWN_GAP = float(os.environ.get("NYANGAMO_OWN_GAP", 15))   # 자체 AI 장 사이
 OWN_COOL_WAIT, OWN_COOL_TRIES = 60, 2                     # 쿨타임 문구로 실패하면 기다렸다 다시(횟수) — 셸 300초 안
 OWN_COOL_RE = re.compile(r"cool\s*-?down|쿨\s*타임|rate.?limit|too many requests|\b429\b|잠시 후", re.I)
 EXIT_OK, EXIT_USAGE, EXIT_NETWORK = 0, 2, 3
-EXIT_SKIP, EXIT_NO_BLOCK, EXIT_NO_SETS, EXIT_CLEAN, EXIT_AGAIN, EXIT_STOP, EXIT_FLOW = 10, 11, 12, 13, 14, 15, 16
+EXIT_SKIP, EXIT_NO_BLOCK, EXIT_NO_SETS, EXIT_AGAIN, EXIT_STOP, EXIT_FLOW = 10, 11, 12, 14, 15, 16
+CLEAN_MAX, CLEAN_MIN, CLEAN_IMAGE = 200, 20, 40     # 삭제 한 조각의 초 — 셸 300초 안 · 이보다 짧으면 안 함 · 자체 AI 이미지 한 장 동안
+TURN_WAIT = 100                         # 저장이 삭제 조각을 기다리는 최대 초(조각은 멈춤 파일을 보고 요청 하나 안에 끝난다)
 KINDS = (("image", "이미지 생성"), ("name", "상품명"), ("banner", "배너"), ("pick", "사은품 고르기"), ("parse", "네이버 태그 파싱"))
 FLOW_FAIL = {"quota": "한도 소진", "policy": "정책 차단", "timeout": "시간 초과", "login": "로그인 풀림", "error": "생성 오류", "no_tool": "도구 주소 없음"}
 FLOW_FAIL_ALL = ("quota", "login", "no_tool")      # 계정 전체가 막힌 것 · no_tool = 관리자 «냥AI 자동화판» 주소를 못 받음
@@ -455,10 +461,13 @@ def quiet_sync() -> None:
 _saving = False                         # 이 프로세스가 세트 상품을 저장했다(끝 시각을 남긴다)
 
 
-def synced(main) -> int:
-    """세트 관련 스크립트의 실행부 — 시작과 끝에 sync, 끝나면 stderr 에 Flow 한 줄."""
+def synced(main, speedgo: str = "") -> int:
+    """세트 관련 스크립트의 실행부 — 시작과 끝에 sync, 끝나면 stderr 에 Flow 한 줄.
+    speedgo = 스피드고를 쓰는 명령("add" 담기 · "save" 저장·전송 준비) — 공간 확보 삭제와 절대 겹치지 않게 차례를 잡는다."""
     try:
         _guard()
+        if speedgo:
+            speedgo_turn(close=speedgo == "save")
     except Halt as exc:
         print(exc, file=sys.stderr)
         return exc.code
@@ -672,7 +681,9 @@ def start(args, app=app_call, clock=time.time, sleep=time.sleep) -> Work:
     if work.stopped():
         raise Halt(EXIT_STOP, work.stopped())
     if not work.load().get("paid"):
-        _clean_gate(work, args)
+        if args.skip_clean and work.load().get("clean_on"):
+            work.app("POST", "api/live", {"stage": "clean", "state": "skip"})
+            work.update(clean_on=False)
         _pay(work, _take_block(work, began, sleep))
     for kind in ("image", "banner"):
         os.makedirs(os.path.dirname(work.path(kind, "0")), exist_ok=True)
@@ -821,22 +832,146 @@ def _open_locked(args, app, clock) -> Work:
         res = app("POST", "api/schedule/run", {"run_id": state["run_id"], "phase": "start"})
         if not res.get("ok"):
             raise Halt(EXIT_NETWORK, f"시작 보고 실패({res.get('error')}) — 같은 명령을 다시 실행하세요.")
-        work.update(reported=True, clean_on=bool((sched.get("cleanup") or {}).get("on")))
+        clean = sched.get("cleanup") or {}
+        work.update(reported=True, clean_on=bool(clean.get("on") and clean.get("confirmed") is True))
+        if clean.get("on") and not clean.get("confirmed"):
+            print("공간 확보: 켜기 확인이 필요해요 — 앱 «공간 확보» 카드의 [켜기 확인]을 눌러 달라고 전한다(확인 전에는 지우지 않는다).")
         if res.get("stop"):
             work.stop(USER_STOP)
     return work
 
 
-def _clean_gate(work: Work, args) -> None:
-    """공간 확보가 켜져 있으면 블록·결제보다 먼저(지침 §7.1) — 지우기는 이 명령이 대신하지 않는다."""
-    if not work.load().get("clean_on"):
+# ---- 공간 확보(이미지를 기다리는 동안 나눠서) --------------------------------------
+_turn = None                            # 이 프로세스가 잡은 스피드고 차례(끝날 때까지 쥔다)
+
+
+def take_turn(wait: float = 0) -> bool:
+    """스피드고 차례 — 담기·저장·전송 준비·삭제 가운데 한 번에 하나만. 운영체제 잠금이라 잡은 명령이 죽으면 저절로 풀린다."""
+    global _turn
+    if _turn:
+        return True
+    os.makedirs(ROOT, exist_ok=True)
+    fh, until = open(os.path.join(ROOT, "speedgo.lock"), "a+b"), time.monotonic() + wait
+    while True:
+        try:
+            _os_lock(fh)
+            _turn = fh
+            return True
+        except OSError:
+            if time.monotonic() >= until:
+                fh.close()
+                return False
+            time.sleep(0.2)
+
+
+def give_turn() -> None:
+    global _turn
+    if _turn:
+        _os_unlock(_turn)
+        _turn.close()
+        _turn = None
+
+
+def speedgo_turn(work: Work | None = None, close: bool = True) -> None:
+    """담기·저장·전송 준비를 시작하기 전 — 도는 삭제 조각이 끝나기를 기다렸다 차례를 잡는다. close = 이 세트에서는 더 지우지 않는다."""
+    work = work or current()
+    if work and (not work.load().get("run_id") or work.load().get("closed")):
+        work = None
+    if work and close:
+        with open(work.path("clean_stop"), "w", encoding="utf-8"):
+            pass
+    if not take_turn(TURN_WAIT):
+        raise Halt(EXIT_AGAIN, "스피드고에서 다른 작업(삭제·담기·저장)이 아직 도는 중입니다 — 잠시 뒤 같은 명령을 다시 실행하세요.")
+    if work and close and work.load().get("clean_on"):
+        print(_clean_over(work, "저장을 시작해 멈춤 · 남은 것은 다음 세트에"), file=sys.stderr)
+
+
+@contextlib.contextmanager
+def cleaning(work: Work, seconds: float):
+    """이미지를 기다리는 동안만 공간 확보(꺼져 있으면 하루 한 번 등록 수 세기)를 한 조각 — 셸이 뒤 프로세스를 정리하므로
+    앞에서 도는 명령 안에서 시작하고 함께 끝낸다. 곁일이라 실패해도 이미지 작업은 그대로 간다."""
+    proc = None
+    try:
+        proc = _clean_start(work, min(seconds, CLEAN_MAX))
+    except (OSError, Halt) as exc:
+        print(f"공간 확보를 시작하지 못함({str(exc)[:80]}) — 이미지 작업은 계속합니다.")
+    try:
+        yield
+    finally:
+        if proc:
+            _clean_end(work, proc)
+
+
+def _clean_start(work: Work, seconds: float):
+    from speedgo_mybox_delete import login_id
+    state = work.load()
+    erase = state.get("clean_on")
+    if seconds < CLEAN_MIN or not (erase or not state.get("counted")) or not state.get("paid") or state.get("closed") \
+            or work.stopped() or os.path.exists(work.path("clean_stop")):
+        return None
+    if not login_id():                                       # 저장된 세션만으로는 누구 계정인지 모른다 — 지우지 않는다
+        if erase:
+            print('공간 확보: 명령 앞에 DOMEGGOOK_ID="$DOMEGGOOK_ID" DOMEGGOOK_PW="$DOMEGGOOK_PW" 를 붙여야 기다리는 동안 지웁니다.')
+        return None
+    if not take_turn():                                      # 다른 조각이나 담기가 도는 중
+        return None
+    give_turn()
+    live, conf = work.app("GET", "api/live"), work.app("GET", "api/cleanup")
+    if not (live.get("ok") and conf.get("ok")) or (live.get("sending") or {}).get("n"):      # 설정을 못 읽었거나 마켓 전송 중
+        return None
+    script = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "speedgo_cleanup.py")]
+    stops = ["--stop-file", work.path("stop"), "--stop-file", work.path("clean_stop"), "--time-budget", str(int(seconds))]
+    if erase:
+        if not (conf.get("on") is True and conf.get("confirmed") is True and isinstance(conf.get("plan"), dict)):
+            work.app("POST", "api/live", {"stage": "clean", "state": "skip"})
+            work.update(clean_on=False)
+            return None
+        write_json(work.path("clean_plan"), conf["plan"])
+        cmd = script + ["run", "--plan", work.path("clean_plan"), "--apply", "--progress", work.path("clean"), *stops]
+    else:
+        today = datetime.fromtimestamp(work.clock(), KST).date()
+        work.update(counted=True)
+        if not conf.get("plan") or datetime.fromtimestamp(conf.get("registered_at") or 0, KST).date() == today:
+            return None
+        cmd = script + ["count", "--progress", work.path("count"), *stops]
+    return _spawn(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+_spawn = subprocess.Popen
+
+
+def _clean_end(work: Work, proc) -> None:
+    try:
+        code = proc.wait(timeout=TURN_WAIT)
+    except subprocess.TimeoutExpired:                         # 기록은 파일에 남는다 — 다음 명령이 잇는다
         return
-    if args.skip_clean:
-        work.app("POST", "api/live", {"stage": "clean", "state": "skip"})
-    elif (work.app("GET", "api/live").get("run") or {}).get("clean") in (None, "", "run"):      # 아직 소식이 없거나 지우는 중
-        raise Halt(EXIT_CLEAN, "공간 확보부터 하세요(지침 §7.1 의 1~5: 계획 받기 → speedgo_cleanup.py run → api/cleanup/report). "
-                               f"끝나면 `{ME} start` 를 다시 · 건너뛸 때는 `{ME} start --skip-clean`")
-    work.update(clean_on=False)
+    if not work.load().get("clean_on"):
+        out = (read_json(work.path("count")) or {}).get("out") or {}
+        if out.get("registered"):
+            work.app("POST", "api/cleanup/report", out)
+        return
+    if code == 4:
+        print(_clean_over(work, "스피드고 로그인 실패"))
+    elif (read_json(work.path("clean")) or {}).get("complete") or work.stopped():
+        print(_clean_over(work))
+
+
+def _clean_over(work: Work, why: str = "") -> str:
+    """이 세트의 삭제를 닫고 앱에 결과를 올린다 → 사람에게 전할 한 줄."""
+    from speedgo_cleanup import STAGES, Progress
+    data = read_json(work.path("clean")) or {}
+    work.update(clean_on=False, counted=True)
+    if not data:
+        work.app("POST", "api/live", {"stage": "clean", "state": "fail" if why else "skip"})
+        return f"! 공간 확보를 하지 못했습니다({why or '시작 전에 끝남'}) — 사용자에게 알린다. 세트는 계속합니다."
+    prog = Progress(work.path("clean"))
+    out = data.get("out") if data.get("complete") else None
+    out = out or {"dry_run": False, "registered": {}, "result": prog.total(), "failed": prog.failed()}
+    sent = work.app("POST", "api/cleanup/report", out).get("ok")
+    counts = " · ".join(f"{label} {sum(out['result'][s].values())}" for s, label in zip(STAGES, ("판매중지", "전송실패", "오래된 상품")))
+    bad = [f"{f['market']} {f['reason']}" for f in out["failed"]]
+    return f"공간 확보: 지움 — {counts}" + (f" · {why}" if why else "") + ("" if sent else " · 앱에 결과를 올리지 못함") \
+        + (f"\n! 공간 확보 실패 {len(bad)}건 — 사용자에게 알린다: " + " · ".join(bad)[:300] if bad else "")
 
 
 def _end_empty(work: Work, code: int, message: str) -> None:
@@ -1045,17 +1180,18 @@ def flow_watch(work: Work, folder: str, limit: int, clock, sleep) -> None:
     state = work.update(first)
     since, need = state["flow_at"], len(flow_waiting(state)) + len(state.get("arrived") or {})
     until, beat, seen, moved = began + min(max(limit, FLOW_GAP), FLOW_WATCH_MAX), 0.0, -1, began
-    while True:
-        state, now = work.load(), clock()
-        new = flow_files(state)
-        if new or now - beat >= FLOW_BEAT:
-            got = len({no for no in state["nos"] if no in (state.get("arrived") or {})} | set(new))
-            seen, moved = got, now if got != seen else moved
-            sync(work, note=flow_note(int(now - since), need, got, now - moved), wait=5, n=got if got else None, total=need)
-            state, beat = work.update(watch_at=now), now
-        if state.get("closed") or work.stopped() or now + FLOW_GAP > until:      # 다 와도 세트 끝까지 30초 신호(저장 동안 «끊김» 오탐 방지)
-            break
-        sleep(FLOW_GAP)
+    with cleaning(work, until - began if flow_waiting(state) else 0):      # 올 그림이 남은 동안만 지운다
+        while True:
+            state, now = work.load(), clock()
+            new = flow_files(state)
+            if new or now - beat >= FLOW_BEAT:
+                got = len({no for no in state["nos"] if no in (state.get("arrived") or {})} | set(new))
+                seen, moved = got, now if got != seen else moved
+                sync(work, note=flow_note(int(now - since), need, got, now - moved), wait=5, n=got if got else None, total=need)
+                state, beat = work.update(watch_at=now), now
+            if state.get("closed") or work.stopped() or now + FLOW_GAP > until:      # 다 와도 세트 끝까지 30초 신호(저장 동안 «끊김» 오탐 방지)
+                break
+            sleep(FLOW_GAP)
     done = {no for no in state["nos"] if whole_image(work.path("image", no))}
     for no, path in (work.load().get("flow_file") or {}).items():          # 받았는데 image-done 전인 것 — 이 파일로 워터마크 제거
         if no not in done:
@@ -1103,6 +1239,8 @@ def status_text(work: Work, full: bool = False) -> str:
         lines.append("실패: " + " · ".join(fails))
     if not (full or ended):
         return "\n".join(lines)
+    if ended:
+        lines.append(send_next(work))
     if ended and work.app("GET", "api/update").get("available"):
         lines.append("새 판이 있어요 — 앱에서 [업데이트]를 눌러 주세요(사용자에게 그대로 전한다 · 대신 실행하지 않는다).")
     lines.insert(0, f"세트 {state.get('run_id')} · {state.get('supplier_name') or '공급사 모름'} · 상품 {len(nos)}개 · {work.dir}"
@@ -1117,6 +1255,16 @@ def status_text(work: Work, full: bool = False) -> str:
         lines.append("사은품 후보 " + {"done": "받음", "off": "안 씀", "fail": "못 받음 — 사은품 없이", "wait": "아직 — 다음 명령이 다시 조회"}[gift["status"]]
                      + (f" ({gift['why']})" if gift.get("why") else ""))
     return "\n".join(lines + [times_text(state)])
+
+
+def send_next(work: Work) -> str:
+    """세트가 끝난 지금의 자동 전송 설정 — 시작 때 값으로 짐작하지 않게 여기서 다시 읽는다. 못 읽으면 보내지 않는 쪽."""
+    res = work.app("GET", "api/settings")
+    on = (res.get("settings") or {}).get("auto_send") if res.get("ok") else None
+    if not isinstance(on, bool):
+        return "마켓 전송: 설정을 확인하지 못함 — 전송하지 않는다(앱에서 [선택 전송]을 눌러 달라고 전한다)."
+    return "마켓 전송: 자동 전송 켜짐 — 이어서 지침 §6.1 로 전송 대기 목록을 보낸다." if on \
+        else "마켓 전송: 자동 전송 꺼짐 — 여기서 멈춘다(사용자가 앱에서 [선택 전송])."
 
 
 def skip_lines(state: dict) -> list[str]:
@@ -1281,7 +1429,8 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
             print(f"Flow 부터 — {args.item_no} 는 Flow 실패 기록이 없어 자체 AI 를 돌리지 않았습니다. Flow 로 만들고, 정말 막혔으면 "
                   f"`{ME} flow-fail --item-no {args.item_no} --reason {'|'.join(FLOW_FAIL)}` 를 남긴 뒤 다시 실행하세요.")
             return EXIT_FLOW
-        code = run_image(work, args.item_no, args.out, wrapped, sleep)
+        with cleaning(work, CLEAN_IMAGE):
+            code = run_image(work, args.item_no, args.out, wrapped, sleep)
         print(summary(work))
         return code
     if args.cmd == "image-prompt":
@@ -1290,6 +1439,7 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
         return EXIT_OK
     if args.cmd == "detail-check":
         from detail_top import check                     # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+        speedgo_turn(work)
         reply = None
         if args.file:
             try:

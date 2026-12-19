@@ -190,4 +190,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(synced(main))
+    sys.exit(synced(main, speedgo="add"))

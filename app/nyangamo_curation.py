@@ -382,13 +382,18 @@ def curation_view(row):
     }
 
 
-def _before_guess(conn, x_user, item_no):
+def our_upload(value):
+    """스피드고로 올린(가공한) 그림 주소인가 — 공급사 원본은 /upload/item/ 아래라 «전» 사진으로 쓸 수 있다."""
+    return "/upload/speedgo" in _text(value, 900).lower().replace("%2f", "/")
+
+
+def _before_guess(conn, x_user, item_no, signals=True):
     """원본 상품명·썸네일을 이 사람 기록에서 찾는다 — 작업 화면 신호 → 검색·공급사 목록 캐시. 못 찾은 칸은 ""."""
     title = image = ""
     for r in conn.execute("SELECT before_title, title, thumb FROM live_signals WHERE x_user=? AND item_no=?"
-                          " ORDER BY id DESC LIMIT 30", (x_user, item_no)):
+                          " ORDER BY id DESC LIMIT 30", (x_user, item_no)) if signals else ():
         title = title or r["before_title"] or r["title"]
-        image = image or r["thumb"]
+        image = image or ("" if our_upload(r["thumb"]) else r["thumb"])
     if title and image:
         return title, image
     for r in conn.execute("SELECT payload FROM sourcing_cache WHERE x_user=? AND payload LIKE ? LIMIT 5",
@@ -404,6 +409,15 @@ def _before_pick(items, item_no):
         if isinstance(it, dict) and str(it.get("item_no") or "") == item_no:
             return _text(it.get("title"), 200).strip(), _live_image(it.get("thumb"))
     return "", ""
+
+
+def _before_supplier(conn, x_user, item_no):
+    """도매매에서 이 상품번호를 찾아 (원본명, 썸네일) — 못 찾으면 빈 값."""
+    message = second_call(conn, x_user, ("sourcing",), "domea_sourcing", {"q": item_no, "page": 1},
+                          deadline=time.time() + BEST100_BUDGET, read_timeout=BEST100_BUDGET)
+    res = message["res"] if message.get("ok") else {}
+    raw = res.get("items") if isinstance(res.get("items"), list) else res.get("results")
+    return _before_pick([sourcing_view(r) for r in raw or []], item_no)
 
 
 def _before_fill(conn, x_user, row, guess=None):
@@ -518,7 +532,8 @@ def curation_writer(conn):
 def curation_before():
     """전/후 시트가 원본이 빈 기록을 열 때 — 이 사람 신호·캐시, 그래도 없으면 도매매 검색(상품번호)으로
     원본명·썸네일을 찾아 기록에 채운다(한 번 채우면 다음부터 목록에 실려 온다).
-    스크립트는 {missing:true} 로 원본 사진이 빈 번호를 묻고, 기억해 둔 주소를 {item_no, before_image} 로 하나씩 채운다(빈칸만)."""
+    스크립트는 {missing:true} 로 원본 사진이 빈 번호를 묻고, 기억해 둔 주소를 {item_no, before_image} 로 하나씩 채운다(빈칸만).
+    {item_no, fix:true} = 잘못 들어간 «전» 사진 바로잡기 — 서버가 도매매에서 그 번호의 원본을 직접 찾았을 때만 바꾼다."""
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     x_user = user_key()
@@ -530,9 +545,17 @@ def curation_before():
             return jsonify(ok=True, item_nos=[r["item_no"] for r in conn.execute(
                 "SELECT DISTINCT item_no FROM curation_logs WHERE x_user=? AND archived=0 AND before_image=''", (x_user,))])
         item_no = _item_no(data.get("item_no"))
+        if item_no and data.get("fix") is True:
+            if not rate_ok(conn, x_user, "curation_before", 20, 60):
+                return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+            image = _before_guess(conn, x_user, item_no, signals=False)[1] or _before_supplier(conn, x_user, item_no)[1]
+            done = conn.execute("UPDATE curation_logs SET before_image=? WHERE x_user=? AND item_no=?",
+                                (image, x_user, item_no)).rowcount if image else 0
+            conn.commit()
+            return jsonify(ok=True, filled=done)
         if item_no:
             rows = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND item_no=? AND before_image=''", (x_user, item_no)).fetchall()
-            url = data.get("before_image")
+            url = "" if our_upload(data.get("before_image")) else data.get("before_image")
             image = (_remote_image(url, item_no, "before") or _live_image(url)) if rows else ""
             for r in rows:
                 _before_fill(conn, x_user, r, ("", image))
@@ -544,13 +567,8 @@ def curation_before():
         guess = _before_guess(conn, x_user, row["item_no"])
         if not ((row["before_title"] or guess[0]) and (row["before_image"] or guess[1])) \
                 and rate_ok(conn, x_user, "curation_before", 20, 60):
-            message = second_call(conn, x_user, ("sourcing",), "domea_sourcing", {"q": row["item_no"], "page": 1},
-                                  deadline=time.time() + BEST100_BUDGET, read_timeout=BEST100_BUDGET)
-            if message.get("ok"):
-                res = message["res"]
-                raw = res.get("items") if isinstance(res.get("items"), list) else res.get("results")
-                found = _before_pick([sourcing_view(r) for r in raw or []], row["item_no"])
-                guess = (guess[0] or found[0], guess[1] or found[1])
+            found = _before_supplier(conn, x_user, row["item_no"])
+            guess = (guess[0] or found[0], guess[1] or found[1])
         row = _before_fill(conn, x_user, row, guess)
         return jsonify(ok=True, before_title=row["before_title"], before_image=row["before_image"])
     finally:
@@ -568,6 +586,17 @@ def redo_in_set(conn, x_user, row):
     runs = conn.execute("SELECT nos FROM schedule_runs WHERE x_user=? AND ended_at=0 AND started_at>? AND nos<>''",
                         (x_user, max(int(row["sent_at"] or 0), int(row["send_act_at"] or 0)))).fetchall()
     return any(row["item_no"] in (_json(r["nos"]) or []) for r in runs)
+
+
+def auto_send_queue(conn, x_user, rows):
+    """자동 전송이 켜져 있으면 보낼 수 있는 기록을 전송 대기로 — 필수값이 빠졌거나 사은품을 확인할 상품은 남긴다. 올린 수."""
+    rows = [r for r in rows if not (r["sent"] or r["send_state"] or send_missing(r) or gift_needs_check(r))]
+    if not rows or not _settings_values(_settings_row(conn, x_user))["auto_send"]:
+        return 0
+    send_batch_open(conn, x_user)
+    conn.executemany("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?",
+                     [(now(), r["id"]) for r in rows])
+    return len(rows)
 
 
 @app.post("/api/curation/log")
@@ -623,8 +652,8 @@ def curation_log():
                 if data.get(key):
                     value = data.get(key)
                     break
-            if slot == "before" and had and had["before_image"] and str(value).lower().startswith("http"):
-                value = ""           # 원본은 바뀌지 않는다 — 스크립트가 매번 실어 와도 다시 받지 않는다(응답 시간)
+            if slot == "before" and (our_upload(value) or had and had["before_image"] and str(value).lower().startswith("http")):
+                value = ""           # 가공해 올린 그림은 원본이 아니고, 원본은 바뀌지 않는다 — 스크립트가 매번 실어 와도 다시 받지 않는다(응답 시간)
             images[slot] = _curation_image(value, item_no, slot)
             if slot == "before" and not images[slot]:
                 images[slot] = _live_image(value)        # 지금 못 받았어도 주소는 안다 — 화면이 열 때 프록시로 받는다
@@ -707,11 +736,7 @@ def curation_log():
         if row is not None and row["gift_item_no"] != saved["gift_item_no"]:
             gift_send_hold(conn, x_user, item_id)
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
-        if (not saved["sent"] and not saved["send_state"] and not send_missing(saved) and not gift_needs_check(saved)
-                and _settings_values(_settings_row(conn, x_user))["auto_send"]):
-            send_batch_open(conn, x_user)
-            conn.execute("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?",
-                         (ts, item_id))
+        if auto_send_queue(conn, x_user, [saved]):
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
         conn.commit()
         # 저장할 때마다 이 사람 기록을 7일·최신 200건으로 굴린다(참조 끊긴 이미지도 함께).

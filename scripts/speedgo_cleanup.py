@@ -64,11 +64,13 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nyangamo_set import read_json, take_turn, write_json  # noqa: E402
 from speedgo_mybox_delete import (  # noqa: E402
     DEFAULT_JS_LOGIN, DEFAULT_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO,
     EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE,
@@ -93,6 +95,7 @@ POST_CHUNK = 500
 
 # ---- 시간·동시성 ---------------------------------------------------------------
 TIME_BUDGET = 240.0     # 셸 300초 — 이만큼 쓰고 멈춘다(넘기면 셸이 죽여 결과를 못 낸다)
+STAGES = ("stopsell", "error", "old")
 RESERVE_COUNT = 20.0    # 마지막 등록 수(6마켓 병렬 GET)에 남겨 둘 초
 MIN_STEP = 4.0          # 이보다 적게 남으면 새 삭제(목록+POST)를 시작하지 않는다
 WORKERS = 3             # 마켓끼리 동시에 도는 수 (1 = 예전처럼 순차)
@@ -120,14 +123,17 @@ class TimeUp(Exception):
 class Deadline:
     """`--time-budget` 안에서만 일한다. budget <= 0 이면 제한 없음."""
 
-    def __init__(self, budget: float = TIME_BUDGET, started: float | None = None):
+    def __init__(self, budget: float = TIME_BUDGET, started: float | None = None, stop_files=()):
         self.budget = float(budget)
+        self.stop_files = tuple(stop_files)       # 하나라도 생기면 다음 요청 전에 멈춘다(세트 중단 · 저장 시작)
         self.started = time.monotonic() if started is None else started
 
     def elapsed(self) -> float:
         return time.monotonic() - self.started
 
     def remaining(self) -> float:
+        if any(os.path.exists(p) for p in self.stop_files):
+            return 0.0
         return math.inf if self.budget <= 0 else self.budget - self.elapsed()
 
     def exhausted(self, need: float = 0.0) -> bool:
@@ -140,6 +146,47 @@ class Deadline:
     def check(self, detail: str, need: float = MIN_STEP, partial: int = 0):
         if self.exhausted(need):
             raise TimeUp(detail, partial)
+
+
+# ---- 이어 하기 ------------------------------------------------------------------
+class Progress:
+    """한 세트의 삭제를 여러 조각으로 나눠 돌 때의 기록 — 끝난 마켓은 다시 안 돌고, 보낸 수를 합쳐 마켓당 최대를 지킨다.
+    삭제를 보내기 «전에» 파일에 적는다: 명령이 도중에 죽어도 다음 조각이 상한을 새로 세지 않는다."""
+
+    def __init__(self, path: str | None = None):
+        self.path, self.lock = path, threading.Lock()
+        data = (read_json(path) if path else None) or {}
+        self.sent, self.result, self.done = ({s: dict((data.get(k) or {}).get(s) or {}) for s in STAGES} for k in ("sent", "result", "done"))
+
+    def add(self, kind: str, stage: str, market: str, n: int) -> None:
+        with self.lock:
+            part = getattr(self, kind)[stage]
+            part[market] = part.get(market, 0) + n
+            self._save()
+
+    def end(self, stage: str, market: str, why: str = "") -> None:
+        with self.lock:
+            self.done[stage][market] = why
+            self._save()
+
+    def todo(self, stage: str, markets) -> list:
+        return [m for m in markets if m not in self.done[stage]]
+
+    def total(self) -> dict:
+        """지운 수 — 확인한 것과 보낸 것 중 큰 쪽(확인 전에 끊긴 조각도 빠뜨리지 않게). 실패한 마켓은 세지 않는다."""
+        return {s: {m: max(self.result[s].get(m, 0), self.sent[s].get(m, 0))
+                    for m in MARKETS if (m in self.result[s] or m in self.sent[s]) and not self.done[s].get(m)} for s in STAGES}
+
+    def failed(self) -> list:
+        return [{"market": m, "stage": s, "reason": why} for s in STAGES for m, why in self.done[s].items() if why]
+
+    def _save(self, **more) -> None:
+        if self.path:
+            write_json(self.path, dict(sent=self.sent, result=self.result, done=self.done, **more))
+
+    def close(self, out: dict) -> None:
+        with self.lock:
+            self._save(out=out, complete="stopped" not in out)
 
 
 # ---- plan --------------------------------------------------------------------
@@ -233,6 +280,7 @@ class Cleaner(Speedgo):
         super().__init__(*a, **kw)
         self.delay = delay
         self.deadline = deadline
+        self.note = lambda n: None                # 삭제를 보내기 직전에 그 수를 적는다(Progress)
 
     def pause(self):
         """사람처럼 쉼. 남은 시간보다 길게는 자지 않는다(마지막 잠은 짧아질 뿐이다)."""
@@ -269,6 +317,7 @@ class Cleaner(Speedgo):
         return n
 
     def post_delete(self, fields):
+        self.note(len(dict(fields)["item"].split(",")))
         r = self._post(self.speedgo + MARKET_ING_PATH, data=fields)
         if r.status_code != 200:
             raise SpeedgoError(EXIT_NETWORK, f"HTTP {r.status_code}")
@@ -386,22 +435,27 @@ def delete_old(sg: Cleaner, market: str, count: int, before: int | None = None,
         raise SpeedgoError(EXIT_PARTIAL, "itemGo 폼 없음")
     if before is None:
         before = sg.count(market)
+    posted = 0
     for form in forms:
         sg.pause()
+        if deadline is not None:
+            deadline.check(f"{market} 오래된 상품 삭제 중 시간 초과", MIN_STEP, posted)
         sg.post_delete(form)
+        posted += len(dict(form)["item"].split(","))
     after = sg.count(market)
     if before - after < len(to_delete):
         raise SpeedgoError(EXIT_PARTIAL, f"재조회 확인 실패(전 {before} · 후 {after} · 보냄 {len(to_delete)})")
     return len(to_delete)
 
 
-def _old_job(sg: Cleaner, plan: dict, market: str, apply: bool, deadline: Deadline | None) -> int:
-    """오래된 상품 한 마켓 — 수는 지우기 직전에 세고(앞 단계가 이미 줄였을 수 있다), 지운 수를 돌려준다."""
+def _old_job(sg: Cleaner, plan: dict, market: str, apply: bool, deadline: Deadline | None, already: int = 0) -> int:
+    """오래된 상품 한 마켓 — 수는 지우기 직전에 세고(앞 단계가 이미 줄였을 수 있다), 지운 수를 돌려준다.
+    already = 이 세트의 앞 조각이 이미 보낸 수 — 마켓당 최대는 세트 전체 합이다."""
     if deadline is not None:
         deadline.check(f"{market} 오래된 상품 — 시간 초과로 시작하지 못함", MIN_STEP)
     current = sg.count(market)
     no_order = sg.count(market, "2")
-    n = old_to_delete(plan, market, current, no_order)
+    n = min(old_to_delete(plan, market, current, no_order), plan["count" if plan["mode"] == "count" else "max"] - already)
     if not apply or n <= 0:
         return n
     return delete_old(sg, market, n, before=current, deadline=deadline)
@@ -476,12 +530,12 @@ def count_all(sg: Cleaner, failed: list, workers: int | None = None, deadline: D
 
 
 def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
-        workers: int | None = None, live=None) -> dict:
+        workers: int | None = None, live=None, prog: Progress | None = None) -> dict:
     """live = live_signal.Live — 작업 화면 «삭제» 단계 아래 세부 한 줄(지우는 단계마다 · 마지막 등록 수 확인)."""
     deadline = deadline if deadline is not None else Deadline()
     say = (lambda text, n, total: live.detail(text, n, total, stage="clean")) if live else (lambda *a: None)
     failed: list = []
-    result = {"stopsell": {}, "error": {}, "old": {}}
+    prog = prog or Progress()
     stopped: dict | None = None
 
     def collect(stage: str, got: dict) -> bool:
@@ -491,42 +545,54 @@ def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
             if isinstance(v, TimeUp):
                 cut = True
                 if v.partial:                     # 이미 보낸 삭제는 수로 남긴다(확인은 못 했다고 failed 에 적는다)
-                    result[stage][m] = v.partial
+                    prog.add("result", stage, m, v.partial)
                 failed.append({"market": m, "stage": stage, "reason": v.detail})
             elif isinstance(v, SpeedgoError):
-                failed.append({"market": m, "stage": stage, "reason": v.message})
+                prog.end(stage, m, v.message)     # 무반응·오류 마켓은 이 세트에서 다시 돌지 않는다
             else:
-                result[stage][m] = v
+                prog.add("result", stage, m, v)
+                prog.end(stage, m)
         return cut
+
+    def jobs(stage: str, markets, fn) -> dict:
+        def job(clone, m):
+            clone.note = lambda n: prog.add("sent", stage, m, n)
+            return fn(clone, m)
+        return {m: (lambda c, m=m: job(c, m)) for m in prog.todo(stage, markets)}
 
     def stop_now(stage: str) -> dict:
         return {"stage": stage, "elapsed": round(deadline.elapsed()),
                 "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — 이 단계부터 하지 못함"}
 
     for step, (stage, status, order_search) in enumerate((("stopsell", "STOPSELL", "2"), ("error", "ERROR", ""))):
+        todo = jobs(stage, MARKETS, lambda c, m: sweep(c, status, order_search, m, apply, deadline))
+        if not todo:
+            continue
         say(("판매중지 상품 정리", "전송실패 상품 정리")[step], step + 1, 4)
         if deadline.exhausted(deadline.reserve()):
             stopped = stop_now(stage)
             break
-        got = _fan_out(sg, {m: (lambda c, m=m: sweep(c, status, order_search, m, apply, deadline)) for m in MARKETS},
-                       workers)
+        got = _fan_out(sg, todo, workers)
         if collect(stage, got):
             stopped = {"stage": stage, "elapsed": round(deadline.elapsed()),
                        "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — {stage} 에서 멈춤"}
             break
-    on = [m for m in MARKETS if plan["markets"][m]["on"]]
+    on = jobs("old", [m for m in MARKETS if plan["markets"][m]["on"]],
+              lambda c, m: _old_job(c, plan, m, apply, deadline, prog.sent["old"].get(m, 0)))
     if on and stopped is None:
         say("오래된 상품 정리", 3, 4)
         if deadline.exhausted(deadline.reserve()):
             stopped = stop_now("old")
         else:
-            got = _fan_out(sg, {m: (lambda c, m=m: _old_job(c, plan, m, apply, deadline)) for m in on}, workers)
+            got = _fan_out(sg, on, workers)
             if collect("old", got):
                 stopped = {"stage": "old", "elapsed": round(deadline.elapsed()),
                            "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — old 에서 멈춤"}
+    if prog.path:                                 # 조각: 아직 남은 것은 실패가 아니고, 등록 수는 다 끝났을 때 한 번만 센다
+        failed = []
     say("마켓 등록 수 확인 중", 4, 4)
-    registered = count_all(sg, failed, workers, deadline)
-    out = {"dry_run": not apply, "registered": registered, "result": result, "failed": failed, "at": _now()}
+    registered = {} if stopped and prog.path else count_all(sg, failed, workers, deadline)
+    out = {"dry_run": not apply, "registered": registered, "result": prog.total(), "failed": prog.failed() + failed, "at": _now()}
     if stopped:
         out["stopped"] = stopped
     return out
@@ -550,6 +616,8 @@ def main(argv=None) -> int:
         p.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
         p.add_argument("--time-budget", type=float, default=TIME_BUDGET, metavar="SEC",
                        help=f"이 초를 넘기 전에 멈추고 지금까지 결과로 JSON 을 낸다(0=제한 없음 · 기본 {TIME_BUDGET:.0f})")
+        p.add_argument("--progress", metavar="FILE", help="조각으로 나눠 이어 도는 기록(nyangamo_set.py 가 이미지를 기다리는 동안 쓴다)")
+        p.add_argument("--stop-file", action="append", default=[], metavar="FILE", help="이 파일이 생기면 다음 요청 전에 멈춘다")
         p.add_argument("--workers", type=int, default=WORKERS, metavar="N",
                        help=f"마켓끼리 동시에 도는 수(1=순차 · 기본 {WORKERS})")
         p.add_argument("--speedgo-base", default=DEFAULT_SPEEDGO)
@@ -571,7 +639,7 @@ def main(argv=None) -> int:
     if args.workers < 1:
         print("--workers 는 1 이상입니다.", file=sys.stderr)
         return EXIT_USAGE
-    deadline = Deadline(args.time_budget)
+    deadline = Deadline(args.time_budget, stop_files=args.stop_file)
     plan = None
     if args.cmd == "run":
         try:
@@ -583,6 +651,11 @@ def main(argv=None) -> int:
             print("plan 이 JSON 객체가 아닙니다.", file=sys.stderr)
             return EXIT_USAGE
 
+    if (args.progress or args.cmd == "run" and args.apply) and not take_turn():
+        print("다른 스피드고 작업(담기·저장·삭제)이 도는 중이라 시작하지 않았습니다.", file=sys.stderr)
+        print(json.dumps({"ok": False, "code": EXIT_NETWORK, "error": "BUSY"}))
+        return EXIT_NETWORK
+    prog = Progress(args.progress)
     sg = Cleaner(speedgo_base=args.speedgo_base, login_base=args.login_base,
                  session_cache=None if args.no_session_cache else args.session_cache,
                  js_login_url=args.js_login_url, delay=(lo, hi), deadline=deadline)
@@ -596,7 +669,8 @@ def main(argv=None) -> int:
             if args.apply:                       # 실제로 지울 때만 작업 화면 «삭제» 단계를 연다(미리보기는 조용히)
                 live = Live()
                 live.signal("clean")
-            out = run(sg, plan, args.apply, deadline, args.workers, live)
+            out = run(sg, plan, args.apply, deadline, args.workers, None if args.progress else live, prog)
+        prog.close(out)
     except SpeedgoError as exc:
         print(exc.message, file=sys.stderr)
         print(json.dumps({"ok": False, "code": exc.code, "error": exc.message}, ensure_ascii=False))

@@ -159,6 +159,13 @@ def gift_settings_save():
         if not biz_id:
             return jsonify(ok=False, code="BAD_REQUEST", error="사업자를 먼저 골라 주세요."), 400
         body = {"biz_id": biz_id}
+        if not all(k in data for k in ("active", "ratio_pct", "max_price")):
+            # 화면은 만진 값만 보낸다 — 나머지는 캐시가 아니라 지금 서버 값으로 채운다
+            _gift_drop_cache(conn, x_user, biz_id)
+            saved = _gift_settings(conn, x_user, biz_id)
+            if saved is None or saved.get("ok") is False:
+                return second_fail(saved or {"feature_pending": True, "error": FEATURE_WAIT[GIFT_GLOBAL_FEATURE]})
+            data = dict(saved, **data)
         if not isinstance(data.get("active"), bool):
             return jsonify(ok=False, code="BAD_REQUEST", error="active 는 true/false 입니다."), 400
         body["active"] = data["active"]

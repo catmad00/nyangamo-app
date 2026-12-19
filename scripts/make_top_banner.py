@@ -80,6 +80,17 @@ def accent_colors(color: str) -> dict[str, str]:
     return {"accent": accent, "on": on, "ink": ink, "tint": tint, "line": mix(0.35)}
 
 
+_ORDER = re.compile(r"\s*(0?[1-9])(?:[.)](?!\d)\s*|\s+)(?=\S)")
+
+
+def plain_points(points) -> list[str]:
+    """앞에 붙여 온 순번을 뗀다 — 번호는 배너 배지가 그린다. «3 단 접이식» 같은 진짜 숫자는 두려고
+    01~09 이거나, 둘 이상이 빠짐없이 자기 차례(1, 2, 3…)일 때만 순번으로 본다."""
+    heads = [_ORDER.match(p) for p in points]
+    in_turn = len(heads) > 1 and all(m and int(m[1]) == i for i, m in enumerate(heads, 1))
+    return [p[m.end():] if m and (in_turn or m[1][0] == "0") else p for p, m in zip(points, heads)]
+
+
 def make_banner(title_lines, out_path, color, gift=None, gift_name="", gift_desc_lines=(), points=(),
                 badge_text="구매 시 실용 사은품 증정", note_text="본품과 함께 동봉 발송해 드립니다"):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -118,7 +129,7 @@ def make_banner(title_lines, out_path, color, gift=None, gift_name="", gift_desc
         draw.rounded_rectangle([(rx, 426), (rx + 360, 464)], radius=10, fill=c["tint"], outline=c["line"], width=1)
         draw.text((rx + 16, 434), note_text, font=f_med_18, fill=c["ink"])
     else:
-        for i, line in enumerate(points[:3]):
+        for i, line in enumerate(plain_points(points)[:3]):
             y, no = 208 + i * 60, f"0{i + 1}"
             draw.rounded_rectangle([(44, y), (92, y + 48)], radius=10, fill=c["accent"])
             draw.text((68 - draw.textlength(no, font=f_bold_20) / 2, y + 12), no, font=f_bold_20, fill=c["on"])
