@@ -313,7 +313,7 @@ def market_save(client: ApplyClient, data) -> dict:
     for key, vals in wanted.items():
         m, cfg_m = BY_KEY[key], cfg["markets"][key]
         current = {n: cfg["_values"].get(n, "") for n in m["fields"]}
-        if not cfg_m["switch"] and any(current.values()):
+        if sst.turned_off(cfg_m):
             results[key] = {"status": "off", "reason": "switch_off"}   # ⛔ 꺼둔 마켓은 다시 켜지 않는다
             continue
         bad = [n for n, v in vals.items() if not re.fullmatch(m["fields"][n], v)]
@@ -331,8 +331,7 @@ def market_save(client: ApplyClient, data) -> dict:
             continue
         log(f"· {m['label']} 상태체크(새 값)")
         raw = client.connect_check(m, new)
-        # JSON 이 아니거나 msg 가 없으면 상태체크 응답이 예상 밖 — «키가 틀렸다»로 단정하지 않는다.
-        check = sst.parse_connect(raw if isinstance(raw, dict) and "msg" in raw else None)
+        check = sst.parse_connect(raw)
         if not check["ok"]:
             st = "needs_ai" if check["reason"] == "check_error" else "failed"
             results[key] = {"status": st, "reason": check["reason"], "detail": check["detail"]}

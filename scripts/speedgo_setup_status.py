@@ -23,8 +23,9 @@
 4. GET  /order/order_list.php                «도매꾹 e-money» 잔액(숫자).
 
 마켓 상태 (설계 §4 다섯 가지)
-- off            스위치 꺼짐 — 실패와 구분한다(마켓 정지로 꺼 둔 것). 상태체크를 보내지 않는다.
-- not_connected  칸이 비었거나(missing_fields) 상태체크 실패(expired · connect_failed · check_error).
+- off            값이 있는데 스위치 꺼짐 — 실패와 구분한다(사용자가 꺼 둔 것). 상태체크를 보내지 않는다.
+- not_connected  스위치도 칸도 빈 처음 연결 전(not_set_up), 칸이 비었거나(missing_fields)
+                 상태체크 실패(expired · connect_failed · 잠깐 뒤 다시 볼 temporary·check_error).
 - needs_human    연결은 됐는데 마켓 셀러센터에서 사람이 할 일이 남음 — 출고지·반품지·정책 드롭다운이 빔
                  (no_shipping_place · no_return_place · no_policy).
 - waiting        연결·배송정책은 됐고 대표 템플릿만 없다(no_default_template) — 세팅 스크립트가 만들 차례.
@@ -51,7 +52,7 @@
 출력(JSON, stdout) — 모양
     {"ok":true, "domeme_api_key":{"filled":true,"shape_ok":true}, "emoney":14988, "auto_delete":"1",
      "markets":[{"market":"smartstore","label":"스마트스토어","switch":true,"status":"connected",
-                 "reason":null,"reason_text":"","accounts_filled":1,
+                 "reason":null,"reason_text":"","accounts_filled":1,"account_slots":[1],
                  "fields":{"apiSellerId":{"filled":true,"shape_ok":true},…},
                  "connect":{"checked":true,"ok":true},
                  "seller_id":"nc*********45",
@@ -155,9 +156,11 @@ CONNECT_FILE_KEY = {"smartstore": "ss", "coupang": "cp", "elevenst": "es", "gmkt
 
 REASON_TEXT = {
     "switch_off": "스위치가 꺼져 있어요(다시 켜지 않아요)",
+    "not_set_up": "아직 연결하지 않았어요",
     "missing_fields": "계정 칸이 비어 있어요",
     "expired": "마켓 API 키가 만료됐어요 — 마켓에서 새로 발급해야 해요",
     "connect_failed": "상태체크 연동실패",
+    "temporary": "마켓이 지금 응답하지 않아요(잠시 뒤 다시)",
     "check_error": "상태체크 응답을 읽지 못했어요",
     "not_checked": "상태체크를 하지 않았어요",
     "no_shipping_place": "마켓에 출고지가 없어요",
@@ -245,7 +248,7 @@ def parse_config(html: str) -> dict:
         out["markets"][m["key"]] = {
             "switch": is_checked(form, m["switch"]),
             "fields": fields,
-            "accounts_filled": sum(1 for s in m["slots"] if text_value(form, s)),
+            "account_slots": [n for n, s in enumerate(m["slots"], 1) if text_value(form, s)],
         }
     return out
 
@@ -317,11 +320,14 @@ def _strip_tags(s: str) -> str:
 
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-z_\-]{16,}")
+_TEMPORARY_RE = re.compile(r"timed? ?out|시간 ?초과|점검 ?(?:중|시간)|(?:시스템|서버|정기) ?점검|잠시 ?(?:후|뒤)|요청 ?한도"
+                           r"|too many requests|(?:service|temporarily) unavailable|maintenance|bad gateway|internal server error"
+                           r"|connection (?:refused|reset)|네트워크 ?오류|(?:HTTP|status|code)\W{0,3}(?:429|5\d\d)\b", re.I)
 
 
 def parse_connect(payload) -> dict:
     """상태체크 응답 → {ok, reason, detail}. detail 은 마켓 오류 문구 한 줄(긴 토큰은 가림)."""
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or "msg" not in payload:
         return {"ok": False, "reason": "check_error", "detail": ""}
     msg = _strip_tags(str(payload.get("msg") or ""))
     if "연결성공" in msg:
@@ -333,7 +339,8 @@ def parse_connect(payload) -> dict:
     elif isinstance(m2, str):
         raw = m2
     detail = _TOKEN_RE.sub("…", _strip_tags(raw))[:80]
-    reason = "expired" if "expired" in raw.lower() or "만료" in raw else "connect_failed"
+    reason = "expired" if "expired" in raw.lower() or "만료" in raw \
+        else "temporary" if _TEMPORARY_RE.search(msg + " " + raw) else "connect_failed"
     return {"ok": False, "reason": reason, "detail": detail}
 
 
@@ -349,10 +356,17 @@ def parse_ss_address(payload) -> int | None:
 
 
 # ---- 판정 -------------------------------------------------------------------
+def turned_off(cfg_m: dict) -> bool:
+    """사용자가 꺼 둔 마켓인가 — 값이 있는데 꺼져 있을 때만. 전부 비어 있으면 아직 세팅하지 않은 마켓이다."""
+    return not cfg_m["switch"] and (bool(cfg_m["account_slots"]) or any(f["filled"] for f in cfg_m["fields"].values()))
+
+
 def decide(m: dict, cfg_m: dict, connect: dict | None, templates: dict, dropdowns: dict) -> tuple[str, str | None, str]:
     key = m["key"]
-    if not cfg_m["switch"]:
+    if turned_off(cfg_m):
         return "off", "switch_off", REASON_TEXT["switch_off"]
+    if not cfg_m["switch"]:
+        return "not_connected", "not_set_up", REASON_TEXT["not_set_up"]
     missing = [n for n, f in cfg_m["fields"].items() if not f["filled"]]
     if missing:
         return "not_connected", "missing_fields", REASON_TEXT["missing_fields"] + f"({', '.join(missing)})"
@@ -401,7 +415,8 @@ def build_status(pages: dict) -> dict:
                                       {k: v for k, v in dropdowns.items() if v is not None})
         markets.append({
             "market": key, "label": m["label"], "switch": cfg_m["switch"], "status": status,
-            "reason": reason, "reason_text": text, "accounts_filled": cfg_m["accounts_filled"],
+            "reason": reason, "reason_text": text, "accounts_filled": len(cfg_m["account_slots"]),
+            "account_slots": cfg_m["account_slots"],
             "seller_id": mask_id(cfg["_values"].get(m["seller"], "")),
             "fields": cfg_m["fields"],
             "connect": {"checked": connect is not None,
