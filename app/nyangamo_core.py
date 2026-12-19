@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "3061def1dbfd"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "747accb6bb7b"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -48,7 +48,7 @@ CACHE_DROP_CODES = {"TOKEN_EXPIRED", "TOKEN_INVALID", "TOKEN_REVOKED", "AUTH_REQ
 SIGNOUT_CODES = {"TOKEN_EXPIRED", "TOKEN_INVALID", "TOKEN_REVOKED", "AUTH_REQUIRED"}
 
 BUY_MESSAGES = {
-    "INSUFFICIENT_POINTS": "포인트가 부족해요. 냥허브 › 내 정보 › 도구·결제 › 네이버에서 충전해 주세요.",
+    "INSUFFICIENT_POINTS": "포인트가 부족해요. 냥아모 화면 위 세트권·포인트 › [포인트 충전]에서 충전해 주세요.",
     "SOLD_OUT": "이 프롬프트는 판매가 끝났습니다.",
     "PROMPT_FREE": "무료 프롬프트입니다. 구매 없이 바로 실행할 수 있어요.",
     "PROMPT_NOT_FOUND": "프롬프트를 찾지 못했습니다. 목록을 새로고침해 주세요.",

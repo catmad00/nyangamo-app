@@ -508,6 +508,9 @@
     font-size:var(--fs-row); cursor:pointer}
   .buychip span{font-size:var(--fs-sub); color:var(--muted); font-weight:600}
   .buychip[aria-checked="true"]{border-color:var(--accent); background:var(--accent-soft)}
+  .paynote{margin-top:8px; line-height:1.6; word-break:keep-all}
+  .chargeagain{min-height:44px}
+  .paycode{padding:3px 6px; border-radius:7px; background:var(--card-2); color:var(--ink); -webkit-user-select:all; user-select:all}
   .wshort{margin:8px 0 0; font-size:var(--fs-sub); font-weight:700; color:var(--bad-ink); line-height:1.5}
   .wshort a{color:var(--accent-text)}
   .xchg{display:flex; align-items:center; justify-content:center; gap:12px; margin:8px 0 4px; font-size:22px; font-weight:800}
@@ -2010,14 +2013,17 @@
         <button class="buychip" id="buy10" type="button" role="radio" aria-checked="false"><b>10장</b><span class="wal pt"><svg class="wico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 16.2V7.8h2.6a2.3 2.3 0 0 1 0 4.6H10"/></svg><span id="buyCost10">—</span></span></button>
       </div>
       <button class="btn wact" id="buyBtn" type="button">세트권 구매</button>
-      <p class="wshort" id="buyShort" hidden><span id="buyShortText">포인트가 부족해요</span> · <a href="https://catmad.kr/pickle-login.php" target="_blank" rel="noopener">포인트 충전 ›</a></p>
+      <p class="wshort" id="buyShort" hidden><span id="buyShortText">포인트가 부족해요</span> · <a id="buyCharge" href="https://smartstore.naver.com/catmad/products/13832448327" target="_blank" rel="noopener">포인트 충전 ›</a></p>
       <p class="msg" id="buyMsg" hidden></p>
     </div>
     <div class="wblock" id="ptBlock">
       <div class="wbig"><span class="wal pt"><svg class="wico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 16.2V7.8h2.6a2.3 2.3 0 0 1 0 4.6H10"/></svg><b id="payPoints">—</b></span><span class="wprev" id="ptPrev" aria-live="polite" hidden></span></div>
       <p class="wlbl">보유 포인트 · 세트권·프롬프트 구매에 써요</p>
       <p class="wnote">냥AI·냥아모 공용 포인트</p>
-      <a class="btn ghost wact" id="payCharge" href="https://catmad.kr/pickle-login.php" target="_blank" rel="noopener">포인트 충전 ›</a>
+      <a class="btn ghost wact" id="payCharge" href="https://smartstore.naver.com/catmad/products/13832448327" target="_blank" rel="noopener">포인트 충전 ›</a>
+      <p class="wnote paynote"><span id="payCodeSay"></span><b class="paycode mono" id="payCode" hidden></b><span id="payCodeTo"></span></p>
+      <p class="wnote paynote" id="chargeSay" role="status" hidden></p>
+      <button class="lnkbtn chargeagain" id="chargeAgain" type="button" hidden>다시 확인</button>
     </div>
     <section class="sgroup" id="grpInvite">
       <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M18 8v6M15 11h6"/></svg>친구 초대</h4>
@@ -2532,7 +2538,7 @@
   };
   // 피클은 localStorage 를 기기 간에 동기화하고, 값이 바뀌면 다른 기기를 새로고침한다 — PC·폰을 같이 켜 두면
   // 열 때마다 쓰는 값이 서로를 새로고침해 화면이 깜박인다. 그래서 둘로 나눈다(쓰기는 모두 이 두 통로로만):
-  //   synced = 기기를 바꿔도 남아야 할 «선택»만(프롬프트·Flow·필터·구매 보류) · 사용자가 고를 때만 쓴다
+  //   synced = 기기를 바꿔도 남아야 할 «선택»만(프롬프트·Flow·필터·구매 보류·충전하러 나간 때) · 사용자가 고를 때만 쓴다
   //   device = 이 기기·이 화면의 임시값(연결 스냅샷·탭·작업 화면·닫은 오류·검색어 등) · sessionStorage
   // 둘 다 같은 값이면 쓰지 않고(같은 값 쓰기도 동기화를 부른다), 저장소가 막혀도 조용히 넘어간다.
   function webStore(name) {
@@ -2595,7 +2601,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "3061def1dbfd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "747accb6bb7b";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -2678,7 +2684,8 @@
     }
 
     // 복사 — 피클 화면에서는 예전처럼 execCommand 를 먼저, 일반 브라우저에서는 clipboard 를 먼저
-    function copy(text) {
+    // now = 곧바로 다른 화면으로 나가는 링크 — 포커스를 잃으면 clipboard 가 거절되니 클릭 안에서 끝나는 execCommand 를 먼저
+    function copy(text, now) {
       var body = String(text === null || text === undefined ? "" : text);
       var bridge = museBridge();
       if (bridge && typeof bridge.copyText === "function") {
@@ -2686,7 +2693,7 @@
           return Promise.resolve(bridge.copyText(body)).then(function () { return true; });
         } catch (e) { /* 다리가 실패하면 아래 기본 경로로 */ }
       }
-      if (mode === "web") {
+      if (mode === "web" && !now) {
         return clipboardCopy(body).catch(function () { return legacyCopy(body); });
       }
       return execCopy(body);
@@ -3152,6 +3159,7 @@
   function dropAccount() {
     sets.data = null;
     sets.loaded = false;
+    if (charge.at) { charge = {}; synced.set(CHARGE_KEY, null); }
     sets.buyId = "";
     if (synced.get(BUY_PENDING_KEY)) synced.set(BUY_PENDING_KEY, null);
     next.data = null;
@@ -3415,11 +3423,85 @@
       renderToday(deployedKnown() !== false);
       renderPay();
       renderInvite();
+      if (!charge.seen && charge.resume) chargeBack();
       if (sets.data && sets.buyId && !sets.resumed && !sets.buying) {   // 지난번 결제 확인 중 → 한 번만 조용히
         sets.resumed = true;
         sets.buying = true;
         callBuy(true);
       }
+    });
+  }
+  // [포인트 충전] — 링크는 그대로 열리고(막지 않는다), 누르는 순간 본인 결제코드를 복사한다
+  function payCode() { return (sets.data && sets.data.pay_code) || ""; }
+  function paintCharge() {
+    var code = payCode(), no = /\/(\d+)$/.exec((sets.data && sets.data.charge_url) || "");
+    if (no) ["payCharge", "buyCharge"].forEach(function (id) { $(id).setAttribute("href", "https://smartstore.naver.com/catmad/products/" + no[1]); });
+    $("payCode").hidden = !code;
+    $("payCode").textContent = code;
+    $("payCodeSay").textContent = !code ? "냥허브 › 내 정보에서 결제코드를 확인해 주세요"
+      : sets.copyFail ? "복사가 막혔어요. 길게 눌러 복사해 주세요: " : "누르면 결제코드 ";
+    $("payCodeTo").textContent = !code ? ""
+      : (sets.copyFail ? "" : "가 복사돼요") + " · 상품 페이지 «냥마드허브 결제 코드» 칸에 붙여넣기";
+    var late = !!charge.seen && !charge.wait;
+    $("chargeSay").hidden = !charge.seen;
+    $("chargeSay").textContent = late ? "아직 결제가 확인되지 않았어요 · 결제했다면 잠시 뒤 [다시 확인]" : "결제 확인 중…";
+    $("chargeAgain").hidden = !late;
+  }
+  function onCharge() {
+    var code = payCode();
+    charge = { at: Date.now(), pts: walletPoints(), n: 0, wait: true };
+    synced.set(CHARGE_KEY, JSON.stringify({ at: charge.at, pts: charge.pts }));
+    if (!code) return;
+    NyangPlatform.copy(code, true).then(function () {
+      sets.copyFail = false;
+      paintCharge();
+      toast("결제코드 " + code + " 복사됨 · 상품 페이지에 붙여넣어 주세요");
+    }, function () {
+      sets.copyFail = true;
+      paintCharge();
+      toast("결제코드를 복사하지 못했어요 · 아래 코드를 길게 눌러 복사해 주세요");
+    });
+  }
+  // 충전하러 나갔다 돌아오면 바로 한 번, 그 뒤 30초마다 5번까지 새 결제를 확인한다 — 숨어 있으면 쉰다
+  // 나간 시각과 그때 잔액을 남기는 까닭: 그새 미니앱이 다시 떠도 이어서 확인한다
+  var CHARGE_KEY = "nyangamo.charge", CHARGE_TTL_MS = 600000, CHARGE_EACH_MS = 30000, CHARGE_TRIES = 6;
+  var charge = {};                 // {at, pts(나가기 전 잔액), n(확인한 수), wait, seen(돌아왔다), busy, timer}
+  function loadCharge() {
+    var raw = null;
+    try { raw = JSON.parse(synced.get(CHARGE_KEY) || "null"); } catch (e) {}
+    if (raw && Date.now() - raw.at < CHARGE_TTL_MS) charge = { at: raw.at, pts: raw.pts, n: 0, wait: true, resume: true };
+  }
+  function chargeBack() {
+    if (!charge.wait || charge.busy || charge.timer || document.hidden) return;
+    if (!charge.seen && Date.now() - charge.at > CHARGE_TTL_MS) { charge.wait = false; return; }
+    charge.seen = true;
+    chargeCheck();
+  }
+  function chargeCheck() {
+    var run = charge;
+    run.busy = true;
+    run.n += 1;
+    paintCharge();
+    api("api/sets?refresh=1&charge=1").then(function (data) {
+      if (run !== charge) return;              // 그새 다시 나갔거나 계정이 바뀌었다
+      run.busy = false;
+      if (data && data.ok) {
+        sets.data = data;
+        var got = walletPoints();
+        if (run.pts === null) run.pts = got;   // 나갈 때 잔액을 몰랐다 — 지금부터 는 것만 안다
+        if (got !== null && got > run.pts) {
+          charge = {};
+          synced.set(CHARGE_KEY, null);
+          toast(pointsText(Math.round((got - run.pts) * 100) / 100) + "P 충전됐어요");
+          refreshMe();
+        }
+      }
+      if (run === charge) {
+        if (run.n >= CHARGE_TRIES) run.wait = false;
+        else run.timer = setTimeout(function () { run.timer = 0; if (run === charge) chargeBack(); }, CHARGE_EACH_MS);
+      }
+      $("sumPlan").textContent = setLineText();
+      renderPay();
     });
   }
   // 헤더 [표 N장 · 동전 NP] 버튼과 결제 시트
@@ -3448,6 +3530,7 @@
     $("payUse").textContent = "냥아모 전용 · " + (byItems() ? "가공한 상품 수만큼 사용 · 한 블록 최대 1장" : "작업 1세트에 1장");
     $("invNote").textContent = byItems() ? "친구가 상품 20개를 끝내면 지급" : "친구가 첫 세트를 마치면 지급";
     $("payPoints").textContent = ptsText;
+    paintCharge();
     $("payItems").textContent = fmt((d && d.set_items) || 20);
     BUY_COUNTS.forEach(function (n) {
       $("buy" + n).setAttribute("aria-checked", sets.pick === n ? "true" : "false");
@@ -3532,6 +3615,7 @@
       savePendingBuy();
       if (data && data.ok) {
         sets.data = data;
+        if (charge.at && charge.pts !== null) charge.pts -= Number(data.points_used) || 0;     // 쓴 만큼 빼야 는 것을 안다
         sets.pick = 0;                 // 산 뒤엔 미리보기를 지운다 — 또 사려면 다시 고른다
         closeBuy();
         buySay("");
@@ -6486,7 +6570,7 @@
         state.retryable = !!data.retryable;
         if (data.code === "INSUFFICIENT_POINTS") {
           // 충전 경로를 그대로 알려 준다
-          state.error = "포인트가 부족해요. 냥허브 › 내 정보 › 도구·결제 › 네이버에서 충전해 주세요.";
+          state.error = "포인트가 부족해요. 화면 위 세트권·포인트 › [포인트 충전]에서 충전해 주세요.";
         }
         if (data.code === "INSUFFICIENT_POINTS" || data.code === "SOLD_OUT" || data.code === "PROMPT_FREE") {
           state.request_id = "";
@@ -10113,6 +10197,7 @@
   document.addEventListener("click", askGuard, true);
   document.addEventListener("click", askSent);
   NyangPlatform.bind();
+  loadCharge();
   loadPendingBuy();                       // api/sets 응답(비동기)보다 먼저 — 결제 확인 중 구매를 이어 받는다
 
   // ---------- 이벤트 ----------
@@ -10124,6 +10209,8 @@
   $("doneToday").addEventListener("click", function () { leaveDone("today"); });
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeDone(); }, true);
   $("payScrim").addEventListener("click", closePay);
+  ["payCharge", "buyCharge"].forEach(function (id) { $(id).addEventListener("click", onCharge); });
+  $("chargeAgain").addEventListener("click", function () { charge.n = CHARGE_TRIES - 1; charge.wait = true; chargeCheck(); });
   $("payClose").addEventListener("click", closePay);
   BUY_COUNTS.forEach(function (n) { $("buy" + n).addEventListener("click", function () { pickBuy(n); }); });
   $("buyBtn").addEventListener("click", openBuy);
@@ -10423,7 +10510,9 @@
     livePoll();                   // 라이브 카드도(숨어 있는 동안은 묻지 않았다)
     if (curation.loaded) syncCuration(true);
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) wake(); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); wake(); } });
+  window.addEventListener("pageshow", chargeBack);
+  window.addEventListener("focus", chargeBack);       // PC 는 새 창이 떠도 이 화면이 숨지 않는다
   $("trustRetry").addEventListener("click", function () {
     var btn = this;
     btn.disabled = true;

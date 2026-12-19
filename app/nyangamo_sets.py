@@ -33,6 +33,8 @@ SETS_BUY_MAX = 100
 SETS_TTL = 20                      # 세트 잔액 짧은 캐시(초) — 시작·끝·초대 입력 뒤엔 바로 버린다
 SET_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{6,64}$")
 INVITE_CODE_RE = re.compile(r"^[A-Za-z0-9]{4,16}$")
+PAY_CODE_RE = re.compile(r"DP[34679ABCDEFGHJKMNPQRTUVWXY]{6}")       # 서버 generateMemberCode 와 같은 글자
+CHARGE_URL_RE = re.compile(r"https://smartstore\.naver\.com/catmad/products/[0-9]{1,20}")
 _sets_cache = {}                   # shortcut: 프로세스 메모리 캐시 — 여러 프로세스로 돌리면 DB 캐시로 바꾼다
 
 ERROR_STATUS.update({
@@ -44,7 +46,7 @@ ERROR_STATUS.update({
     "FINISH_REQUIRED": 503, "SET_CLOSED": 409,
 })
 SECOND_MESSAGES.update({
-    "INSUFFICIENT_POINTS": "포인트가 부족해요. 냥허브에서 포인트를 충전해 주세요.",
+    "INSUFFICIENT_POINTS": "포인트가 부족해요. 냥아모 화면 위 세트권·포인트 › [포인트 충전]에서 충전해 주세요.",
     "NO_SETS": "세트권이 없어요 · 포인트로 세트권을 사 주세요.",
     "PAYMENT_UNKNOWN": "결제 확인 중이에요. 잠시 뒤 [다시 확인]을 눌러 주세요.",
     "REFUND_PENDING": "환불을 처리하는 중입니다. 잠시 뒤 같은 세트 번호로 다시 시도해 주세요.",
@@ -74,6 +76,7 @@ def _set_count(value, cap=10 ** 9):
 
 def sets_view(res):
     """sets_status 응답 화이트리스트."""
+    only = lambda key, rule: res[key] if isinstance(res.get(key), str) and rule.fullmatch(res[key]) else ""
     inv = res.get("invite") if isinstance(res.get("invite"), dict) else {}
     return {
         "free_sets": _set_count(res.get("free_sets")) or 0,
@@ -81,6 +84,8 @@ def sets_view(res):
         "set_price": _set_count(res.get("set_price")),
         "set_items": _set_count(res.get("set_items")),
         "points": res.get("points") if isinstance(res.get("points"), (int, float)) else None,
+        "pay_code": only("pay_code", PAY_CODE_RE),                  # 빈 값 = 모른다(옛 서버)
+        "charge_url": only("charge_url", CHARGE_URL_RE),
         "invite": {
             "code": _text(inv.get("code"), 16) or None,
             "invite_sets": _set_count(inv.get("invite_sets")),
@@ -110,10 +115,12 @@ def sets_status():
         x_user, _ = _sets_writer(conn)
         if not x_user:
             return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
-        hit = _sets_cache.get(x_user)
-        if hit and hit[0] > now() and request.args.get("refresh") not in ("1", "true"):
+        hit, fresh = _sets_cache.get(x_user), request.args.get("refresh") in ("1", "true")
+        if hit and hit[0] > now() and not fresh:
             return jsonify(ok=True, cached=True, **hit[1])
-        message = second_call(conn, x_user, SETS_FEATURE, "sets_status", {})
+        charge = fresh and request.args.get("charge") == "1"      # 충전하고 돌아온 사람 — 서버가 새 결제를 확인하고 답한다(옛 서버는 무시)
+        message = second_call(conn, x_user, SETS_FEATURE, "sets_status", {"charge_check": True} if charge else {},
+                              read_timeout=GIFT_CAND_READ if charge else None)
         if not message.get("ok"):
             return second_fail(message)
         view = sets_view(message["res"])
@@ -194,11 +201,13 @@ def sets_buy():
         if not SET_ID_RE.match(buy_id):
             return jsonify(ok=False, code="BAD_INPUT", error="구매 번호(buy_id)는 영문·숫자·_.:- 6~64자입니다."), 400
         message = second_call(conn, x_user, BUY_FEATURE, "sets_buy", {"count": count, "buy_id": buy_id})
-        _sets_cache.pop(x_user, None)
+        had = _sets_cache.pop(x_user, (0, {}))[1]
         if not message.get("ok"):
             return second_fail(message)
         res = message["res"]
         view = sets_view(res)
+        for key in ("pay_code", "charge_url"):           # 구매 응답에 안 실려 와도 알던 값을 잃지 않는다
+            view[key] = view[key] or had.get(key) or ""
         _sets_cache[x_user] = (now() + SETS_TTL, view)
         return jsonify(ok=True, buy_id=_text(res.get("buy_id"), 64) or buy_id, count=_set_count(res.get("count")) or count,
                        points_used=res.get("points_used") if isinstance(res.get("points_used"), (int, float)) else None,
