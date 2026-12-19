@@ -7,7 +7,7 @@
     python3 scripts/nyangamo_update.py rollback    직전 정상본으로 되돌린다
         --closed    끝 보고가 없는 세트가 있을 때 — 사용자가 «끝난 세트»라고 확인해 준 뒤에만
 
-- 세트 시작·예약 작업은 업데이트하지 않는다 — 올리면 사용자가 앱에서 [신뢰하기]를 다시 누를 때까지 앱이 멈추기 때문이다.
+- 세트 시작·예약 작업은 업데이트하지 않는다 — 올리면 사용자가 앱에서 «이 미니앱 신뢰하기»를 다시 누를 때까지 앱이 멈추기 때문이다.
 - 올린 뒤 앱이 답하지 않으면 «신뢰 대기»다. 되돌리지도 다시 올리지도 않고 사용자가 누르기를 기다린다.
 - 스스로 되돌리는 때: 올리기가 실패했거나, 앱이 답은 하는데 판이 다르거나 오류일 때.
 - 끊긴 업데이트는 볼 때마다 앱이 실제로 답하는 판으로 다시 판정한다 — 앱이 옛 판이면 파일만 옛 판으로 맞추고 계속한다.
@@ -43,7 +43,7 @@ LAST = ("scripts/install_config.py", "scripts/nyangamo_update.py", "release.json
 ZIP_MAX, FILES_MAX, RAW_MAX = 20 << 20, 200, 60 << 20
 BUDGET, BACK_NEEDS = 50, 15          # 셸 기본 60초 안 · 되돌리기를 시작하는 데 필요한 초
 EXIT_OK, EXIT_USAGE, EXIT_SKIP, EXIT_REVERTED, EXIT_BROKEN, EXIT_TRUST, EXIT_NEW, EXIT_AGAIN = 0, 2, 3, 5, 6, 7, 10, 14
-TRUST = "냥아모를 열어 [신뢰하기]를 한 번 눌러 주세요"
+TRUST = "냥아모를 열고 앱 화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 눌러 주세요"
 
 
 class UpdateError(Exception):

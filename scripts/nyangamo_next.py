@@ -21,7 +21,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import install_config as cfg  # noqa: E402
 import live_signal  # noqa: E402
+import nyangamo_api_client as client  # noqa: E402
 from nyangamo_set import NEXT_GUIDE, app_call  # noqa: E402
+from nyangamo_update import TRUST  # noqa: E402
 
 ME = "python3 scripts/nyangamo_next.py"
 CLI = "python3 scripts/nyangamo_api_client.py"
@@ -67,12 +69,22 @@ def local_step(call) -> bool:
         return True
     if not call("GET", "api/load").get("ok"):
         show("앱 신뢰하기", ["사용자가 눌렀다고 할 때까지 기다린다. 대신 누르거나 피해 가지 않는다."],
-             "피클에서 냥아모를 열고 [신뢰하기]를 눌러 주세요. 눌러야 앱이 움직여요. 지금 하실 일: [신뢰하기] 누르고 «했어요»라고 알려 주세요.",
-             block="앱이 아직 대답하지 않아요(새로 올린 앱은 [신뢰하기]를 눌러야 켜져요)")
+             f"{TRUST}. 처음 한 번만 하면 앱이 켜져요. 눌렀는데도 그대로면 앱을 닫았다 다시 열어 주세요. 지금 하실 일: 신뢰하기를 누르고 «했어요»라고 알려 주세요.",
+             block="앱이 아직 대답하지 않아요(새로 올린 앱은 «이 미니앱 신뢰하기»를 눌러야 켜져요)")
         return True
-    if not (os.environ.get("NYANGAMO_AI_TOKEN") or os.environ.get("NYANGAMO_TOKEN_FILE") or os.path.isfile(cfg.state_path("app_token"))):
-        show("AI 작업용 연결", [f"`{CLI} auth-start` 로 코드와 주소를 받아 아래 말에 넣는다.", f"승인했다고 하면 `{CLI} auth-poll <기기 코드>` — 토큰은 설치 폴더에 저장된다. 채팅에 찍지 않는다."],
-             "제가 냥허브에서 일할 수 있게 연결할게요. <주소> 를 열어 코드 <코드> 를 넣고 승인해 주세요. 지금 하실 일: 승인하고 «했어요»라고 알려 주세요.")
+    return False
+
+
+def worker_step(call) -> bool:
+    """앱이 연결된 뒤 스크립트 쪽 준비 — 작업용 연결은 앱의 연결로 스스로 받는다. 사용자가 할 일이 남았을 때만 찍고 True."""
+    try:
+        client.auth_app(call)                          # 토큰이 있어도 앱과 다른 계정이면 새로 받는다
+    except client.NyangamoError as exc:
+        if exc.exit_code == client.EXIT_NETWORK:
+            print_next({"error": exc.message})
+        else:
+            show("AI 작업용 연결", [f"`{CLI} auth-start` 로 코드와 주소를 받아 아래 말에 넣는다.", f"승인했다고 하면 `{CLI} auth-poll <기기 코드>` — 토큰은 설치 폴더에 저장된다. 채팅에 찍지 않는다."],
+                 "코드가 하나 더 필요해요. 앞의 것은 앱 화면용이고, 이번 것은 제가 대신 일할 때 쓰는 거예요. <주소> 를 앱에 연결한 것과 같은 계정으로 열어 코드 <코드> 를 넣고 승인해 주세요. 지금 하실 일: 승인하고 «했어요»라고 알려 주세요.")
         return True
     if not os.path.isfile(NEXT_GUIDE):
         show("가공 지침 받기", [f"`{CLI} guides`"], "")
@@ -85,14 +97,23 @@ def guide(step: dict) -> tuple[list[str], str]:
     key, sub = step["step"], step.get("sub")
     ack = lambda name: f"`{ME} ack {name}`"
     if key == "connect":
-        return ["사용자가 앱에서 직접 승인한다(앱 화면용 연결 — AI 작업용과 따로다)."], \
-            "냥아모 첫 화면의 [로그인 코드 받기]를 누르고, 열리는 냥허브 화면에서 승인해 주세요. 계정이 없으면 거기서 구글로 바로 가입돼요. 지금 하실 일: 승인하고 «했어요»라고 알려 주세요."
+        return ["사용자가 앱에서 직접 승인한다. 승인은 이 한 번뿐이다.", "«했어요»라고 해도 믿지 말고 이 스크립트를 다시 실행한다 — 같은 단계가 또 나오면 아직 안 된 것이니 어디까지 했는지 물어 그 다음부터 안내한다."], \
+            "냥아모를 냥허브에 연결할게요. 1) 앱 첫 화면에서 [로그인 코드 받기]를 눌러요. 2) [catmad.kr에서 로그인 승인하기]로 열린 페이지에서 구글로 로그인해요(처음이면 바로 가입돼요). 3) 앱에 보이는 코드를 그 페이지에 넣고 승인해요. 4) 앱으로 돌아와 [승인 확인]을 눌러요. 지금 하실 일: 여기까지 하고 «했어요»라고 알려 주세요."
     if key == "invite":
         return [f"처음 보낸 설치 문장에 추천 코드가 있었으면 묻지 말고 바로 `{ME} invite <코드>`.", f"없었으면 아래 말로 한 번만 묻고, 코드를 주면 `{ME} invite <코드>`, 없다고 하면 `{ME} invite none`."], \
             "받은 추천 코드가 있으면 알려 주세요. 없으면 «없어요»라고 해 주세요."
     if key == "account":
-        return [f"{READY} «1. 도매매 계정» 대로 보안 카드로 받는다. 채팅에 비밀번호를 치게 하지 않는다.", "금고에 이미 둘 다 있으면 묻지 말고, 그 값을 환경변수로 넣은 셸에서 이 스크립트를 다시 실행한다."], \
-            "스피드고에 들어가려면 도매매 아이디와 비밀번호가 필요해요. 보안 카드에 넣으면 금고에만 저장되고 채팅에는 남지 않아요. 지금 하실 일: 방금 띄운 보안 카드 두 칸 채우기."
+        login_bad = "로그인" in (step.get("block") or "")
+        lines = ["금고 «이름 있는 비밀»에 `DOMEGGOOK_ID` 와 `DOMEGGOOK_PW` 가 있는지 따로따로 본다. " + ("로그인이 거절됐으니 둘 다 다시 받는다."
+                 if login_bad else "둘 다 있으면 묻지 말고, 그 값을 환경변수로 넣은 셸에서 이 스크립트를 다시 실행한다."),
+                 f"없는 것만 {READY} «1. 도매매 계정» 대로 보안 카드로 받는다 — 이미 있는 비밀번호는 다시 받지 않는다. 채팅에 비밀번호를 치게 하지 않는다."]
+        only_id = "비밀번호는 이미 금고에 있어요. 도매매 아이디는 로그인 칸에만 있고 제가 읽을 수 있는 자리에는 없어서 한 번만 더 필요해요. 지금 하실 일: 방금 띄운 보안 카드에 도매매 아이디 넣기."
+        if login_bad:
+            return lines[:1] + ["채팅에 비밀번호를 치게 하지 않는다."], "도매매 로그인이 되지 않았어요. 아이디와 비밀번호를 다시 받을게요. 보안 카드에 넣으면 금고에만 저장돼요. 지금 하실 일: 방금 띄운 보안 카드 채우기."
+        if os.environ.get("DOMEGGOOK_PW") and not os.environ.get("DOMEGGOOK_ID"):
+            return lines, only_id
+        return [*lines, f"비밀번호는 있고 아이디만 없으면 아래 말 대신: «{only_id}»"], \
+            "스피드고에 들어가려면 도매매 아이디와 비밀번호가 필요해요. 보안 카드에 넣으면 금고에만 저장되고 채팅에는 남지 않아요. 지금 하실 일: 방금 띄운 보안 카드 채우기."
     if key == "check":
         return [f"{READY} «2. 스피드고 점검» 대로(읽기만)."], "스피드고에 마켓이 어디까지 연결됐는지 읽어 볼게요. 2분쯤 걸려요. 지금 하실 일: 없어요. 끝나면 알려 드릴게요."
     if key == "market":
@@ -156,10 +177,16 @@ def print_next(step: dict, head: str = "") -> int:
     return EXIT_OK
 
 
-def run_next(call=app_call, env=os.environ) -> int:
+def run_next(call=app_call, env=os.environ, head: str = "") -> int:
+    if head:
+        print(f"사용자에게 먼저 알리기: «{head}»")
     if local_step(call):
         return EXIT_OK
     step = call("GET", "api/next")
+    if step.get("step") == "connect" and call("POST", "api/auth/poll", {}).get("status") == "approved":      # 승인은 했는데 [승인 확인]을 안 눌렀다
+        step = call("GET", "api/next")
+    if step.get("ok") and step.get("step") != "connect" and worker_step(call):
+        return EXIT_OK
     if step.get("step") == "account" and env.get("DOMEGGOOK_ID") and env.get("DOMEGGOOK_PW") and not step.get("block"):
         call("POST", "api/setup/stage", {"step": "status", "state": "running"})      # 금고에 계정이 있다 → 점검 단계로
         step = call("GET", "api/next")
@@ -174,8 +201,12 @@ def run_next(call=app_call, env=os.environ) -> int:
 
 
 def run_invite(code: str, call=app_call) -> int:
+    """앱만 냥허브에 연결돼 있으면 된다 — 작업용 연결·지침은 그다음 run_next 가 챙긴다."""
+    def passed(head: str = "") -> int:
+        res = call("POST", "api/next", {"ack": "invite"})
+        return run_next(call, head=head) if res.get("ok") else print_next(res, head)
     if code.lower() == "none":
-        return print_next(call("POST", "api/next", {"ack": "invite"}))
+        return passed()
     res = call("POST", "api/invite/redeem", {"code": code})
     if res.get("ok"):
         sets, wallet = res.get("invite_sets"), call("GET", "api/sets")
@@ -183,18 +214,20 @@ def run_invite(code: str, call=app_call) -> int:
         if sets:
             size = wallet.get("set_items")
             head += f" 첫 세트{f'(상품 {size}개)' if size else ''}를 끝내면 두 분 모두 {sets}장을 받아요."
-        return print_next(call("GET", "api/next"), head)
+        return run_next(call, head=head)
     if res.get("code") == "INVITE_ALREADY":
-        return print_next(call("POST", "api/next", {"ack": "invite"}), "추천 코드는 이미 들어가 있어요.")
+        return passed("추천 코드는 이미 들어가 있어요.")
     if res.get("code") == "INVITE_TOO_LATE":
-        return print_next(call("POST", "api/next", {"ack": "invite"}), "추천 코드는 첫 세트를 끝내기 전에만 넣을 수 있어서 넘어갈게요.")
+        return passed("추천 코드는 첫 세트를 끝내기 전에만 넣을 수 있어서 넘어갈게요.")
+    if res.get("code") == "NOT_CONNECTED":
+        return run_next(call)                                     # 앱 연결이 먼저 — 코드는 «추천 코드» 단계에서 다시 넣는다
     if res.get("code") not in ("INVITE_NOT_FOUND", "INVITE_SELF", "BAD_INPUT"):
         return print_next({"error": res.get("error")})            # 연결 실패 — 코드 탓으로 돌리지 않는다
     tries = int(cfg.read_json(local_path()).get("tries") or 0) + 1
     note(tries=tries)
     mine = res["code"] == "INVITE_SELF"
     if tries >= 2:
-        return print_next(call("POST", "api/next", {"ack": "invite"}), "이 코드도 맞지 않아서 추천 코드 없이 계속할게요. 첫 세트를 끝내기 전이면 앱의 세트권 화면에서 다시 넣을 수 있어요.")
+        return passed("이 코드도 맞지 않아서 추천 코드 없이 계속할게요. 첫 세트를 끝내기 전이면 앱의 세트권 화면에서 다시 넣을 수 있어요.")
     show("추천 코드", [f"다시 받으면 `{ME} invite <코드>`, 없다고 하면 `{ME} invite none`."],
          ("이건 내 추천 코드라 넣을 수 없어요. 친구에게 받은 코드를 알려 주세요." if mine else "그런 추천 코드를 찾지 못했어요. 영문·숫자 6자가 맞는지 한 번만 더 봐 주세요.") + " 없으면 «없어요»라고 해 주세요.", again=False)
     return EXIT_OK

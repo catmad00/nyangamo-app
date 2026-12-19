@@ -29,7 +29,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_FEATURE_OFF, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError  # noqa: E402
+from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_FEATURE_OFF, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError, follow_account  # noqa: E402
 from speedgo_mybox_delete import SpeedgoError, account_key, login_id  # noqa: E402
 from speedgo_setup_status import MARKETS, StatusReader, read_form, text_value  # noqa: E402
 
@@ -397,6 +397,8 @@ def main(argv=None, client=None, reader=StatusReader) -> int:
     ap.add_argument("--consent", action="store_true", help="사용자가 동의했다 — 실제로 냥허브에 보낸다")
     args = ap.parse_args(argv)
     try:
+        if client is None:
+            follow_account()
         # 주소는 환경변수를 따르지 않는다 — 시험 주소가 남아 있어도 키가 그리로 가지 않게
         return run(args, client or NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25), reader)
     except Stop as exc:

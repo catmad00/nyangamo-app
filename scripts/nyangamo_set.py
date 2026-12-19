@@ -731,6 +731,10 @@ def _get_guides() -> None:
     """새 세트를 열기 직전 — 배포 사본이면 가공 지침을 새로 받는다. 하나도 없으면 멈춘다."""
     if is_release():
         import nyangamo_api_client
+        try:
+            nyangamo_api_client.follow_account()
+        except nyangamo_api_client.NyangamoError as exc:
+            raise Halt(exc.exit_code, exc.message)
         code, text = nyangamo_api_client.sync_guides()
         print(text)
         if code:
@@ -768,7 +772,8 @@ def _open_work(args, app, clock) -> Work:
 def _open_locked(args, app, clock) -> Work:
     live, sched = app("GET", "api/live"), app("GET", "api/schedule")
     if not (live.get("ok") and sched.get("ok")):
-        raise Halt(EXIT_NETWORK, "미니앱에 연결하지 못했습니다 — 앱을 열어 [신뢰하기]가 보이면 사용자가 한 번 눌러야 합니다. 안 보이면 잠시 뒤 같은 명령을 다시 실행하세요.")
+        from nyangamo_update import TRUST
+        raise Halt(EXIT_NETWORK, f"미니앱에 연결하지 못했습니다 — 새로 설치했거나 업데이트한 뒤라면 사용자가 할 일: {TRUST}. 이미 눌렀으면 잠시 뒤 같은 명령을 다시 실행하세요.")
     run, prog = live.get("run") or {}, sched.get("progress") or {}
     work = None if args.new or args.run else current(app, clock)
     state = work.load() if work else {}

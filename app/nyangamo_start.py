@@ -2,6 +2,7 @@
 
   GET  api/next                  지금 할 일 하나 {step, n, total, title, what, button, action, skip, block, done[]}
   POST api/next {ack: 단계}      «확인했어요 · 없어요 · 나중에» — 데이터로 알 수 없는 것만 적는다(START_ACKS)
+  POST api/agent-token           스크립트용 토큰(저장하지 않음)
   GET/POST api/sourcing/filter   냥허브 상품 필터(가격대 · 기본 제외) — 앞으로 담는 공급사부터 적용
 
 세트를 끝낸 적이 있는 사람에게는 처음부터 «끝»이다. 화면 카드와 scripts/nyangamo_next.py 가 이 답 하나를 같이 읽는다.
@@ -50,10 +51,10 @@ def start_ack(conn, x_user, step):
         _start_save(conn, x_user, dict(state, ack=[*state.get("ack", []), step]))
 
 
-def _start_set_done(conn, x_user):
+def _start_set_done(conn, x_user, since=0):
     """상품을 하나라도 만든 세트가 끝난 적이 있나(done_items -1 = 수를 안 보낸 옛 보고)."""
-    return conn.execute("SELECT 1 FROM schedule_runs WHERE x_user=? AND ended_at>0 AND done_items<>0 LIMIT 1",
-                        (x_user,)).fetchone() is not None
+    return conn.execute("SELECT 1 FROM schedule_runs WHERE x_user=? AND ended_at>? AND done_items<>0 LIMIT 1",
+                        (x_user, since)).fetchone() is not None
 
 
 def _start_used(conn, x_user, user, connected_markets):
@@ -93,8 +94,8 @@ def start_next(conn, x_user):
     connected = user is not None and bool(user["app_token"])
     if state.get("done"):
         return {"step": "done", "n": 0, "total": 0, "title": "처음 세팅 끝", "what": "", "done": []}, None
-    acks, set_ok = state.get("ack", []), bool(state.get("set_ok"))
-    if not set_ok and _start_set_done(conn, x_user):
+    acks, set_ok, since = state.get("ack", []), bool(state.get("set_ok")), state.get("since", 0)
+    if not set_ok and _start_set_done(conn, x_user, since):
         state = dict(state, set_ok=True)
         _start_save(conn, x_user, state)
         set_ok = True
@@ -109,13 +110,16 @@ def start_next(conn, x_user):
             return None, message
     flt = filter_view(hub.get("filter")) if hub else None
     invite = hub.get("invite") if hub and isinstance(hub.get("invite"), dict) else {}
+    if since and invite.get("can_redeem") is False and not invite.get("redeemed"):     # 바꾼 계정도 첫 세트를 끝낸 계정이다
+        _start_save(conn, x_user, dict(state, done=True))
+        return {"step": "done", "n": 0, "total": 0, "title": "처음 세팅 끝", "what": "", "done": []}, None
     sets_left = _set_count(hub.get("sets_left")) if hub else None
     ship = [m for m in markets if m["status"] == "needs_human" and m["reason"] in START_SHIP_REASONS]
     waiting = any(m["status"] == "waiting" for m in markets)
     stage = setup["stage"] if isinstance(setup["stage"], dict) and setup["stage"].get("step") == "status" else {}
     login_bad = stage.get("exit_code") == 4
     rows = conn.execute("SELECT COUNT(*) AS n, SUM(sent=1 OR send_state IN ('sent','partial')) AS sent,"
-                        " SUM(send_state='failed') AS failed FROM curation_logs WHERE x_user=?", (x_user,)).fetchone()
+                        " SUM(send_state='failed') AS failed FROM curation_logs WHERE x_user=? AND created_at>=?", (x_user, since)).fetchone()
     sched = conn.execute("SELECT enabled FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
     # 단계 → 끝났나. 빠진 단계(옛 서버 · 추천 코드를 넣을 수 없는 사람)는 세지 않는다
     steps = [("connect", connected)]
@@ -152,7 +156,7 @@ def start_next(conn, x_user):
     elif key == "filter":
         what = filter_text(flt)
     elif key == "set":
-        last = conn.execute("SELECT done_items FROM schedule_runs WHERE x_user=? AND ended_at>0 ORDER BY ended_at DESC LIMIT 1", (x_user,)).fetchone()
+        last = conn.execute("SELECT done_items FROM schedule_runs WHERE x_user=? AND ended_at>? ORDER BY ended_at DESC LIMIT 1", (x_user, since)).fetchone()
         if schedule_progress(conn, x_user)["running"]:
             sub, what, button, action = "running", "AI 가 첫 세트를 만들고 있어요 · 20개면 40분쯤 걸려요", "작업 화면 보기", "live"
         elif sets_left == 0:
@@ -225,5 +229,25 @@ def sourcing_filter():
         if request.method == "POST":
             start_ack(conn, x_user, "filter")
         return jsonify(ok=True, filter=view)
+    finally:
+        conn.close()
+
+
+@app.post("/api/agent-token")
+def agent_token():
+    """스크립트용 토큰을 앱의 연결로 대신 받는다 — 부르는 곳은 nyangamo_api_client.py auth-app 하나(화면에서 쓰지 말 것). 저장·기록하지 않고 지나가기만 한다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+    conn = db()
+    try:
+        if not rate_ok(conn, x_user, "agent_token", 5, 600):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        message = second_call(conn, x_user, ["worker_token"], "worker_token", {})
+        if not message.get("ok"):
+            return second_fail(message)
+        res = jsonify(ok=True, token=message["res"].get("token"), device_name=_text(message["res"].get("device_name"), 64))
+        res.headers["Cache-Control"] = "no-store"
+        return res
     finally:
         conn.close()

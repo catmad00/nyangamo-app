@@ -7,7 +7,7 @@
 - 계약: `docs/nyangamo-api-contract.md` (1차) · `docs/pickle-api-spec.md` (2차 주문 연동)
 
 지키는 것
-1. 토큰은 환경변수 `NYANGAMO_AI_TOKEN`(금고 `vault` 주입)에서만 읽는다. 화면·로그·예외문에 남기지 않는다.
+1. 토큰은 `NYANGAMO_TOKEN_FILE` > 설치 폴더 `.nyangamo/app_token` > 환경변수 `NYANGAMO_AI_TOKEN` 순으로 하나만 쓴다(거절돼도 다음 것으로 넘어가지 않는다). 화면·로그·예외문에 남기지 않는다.
 2. 요청 본문은 UTF-8 바이트로 보낸다 — `json.dumps(..., ensure_ascii=False).encode("utf-8")`.
    (서버가 다른 인코딩이면 `ë´ë` 처럼 깨진 한글을 받는다 — 계약 §1-1)
 3. 401/403 (`TOKEN_EXPIRED` · `ENTITLEMENT_REQUIRED` · `PROMPT_NOT_OWNED` · `WEB_ONLY`)은 **자동 재시도하지 않고**
@@ -65,6 +65,7 @@
         --dome-no 12345678 --qty 1 \\
         --receiver-name 홍길동 --receiver-phone 010-0000-0000 --zip 06236 \\
         --addr1 "서울시 강남구 테헤란로 1" --addr2 "101동 1001호"
+    python3 scripts/nyangamo_api_client.py auth-app            # 앱 연결로 대신 받기(먼저 이것)
     python3 scripts/nyangamo_api_client.py auth-start          # device_name="피클 AI 예약"
     python3 scripts/nyangamo_api_client.py auth-poll <device_code> --token-out token.txt
 
@@ -108,7 +109,7 @@ TEST_BASE_OK = re.compile(r"http://(?:127\.0\.0\.1|localhost)(?::\d+)?/")
 
 DEFAULT_DEVICE_NAME = "피클 AI 예약"          # 2차: 예약 실행용 기기 이름(미니앱과 분리)
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
-LOGIN_HINT = "`auth-start` 로 기기 코드를 받아 승인한 뒤 토큰을 금고에 넣어 주세요."
+LOGIN_HINT = "`auth-app` 으로 앱의 연결을 이어받거나, 안 되면 `auth-start` 로 코드를 받아 승인해 주세요."
 
 FETCH_PER_DAY = 30          # prompt_fetch 하루 상한 (health.limits.fetch_per_day)
 BAN_BATCH_MAX = 20          # ban_check 한 요청 최대
@@ -218,7 +219,8 @@ CODE_EXIT = {
 }
 
 CODE_MESSAGE = {
-    "NO_TOKEN": "냥아모 연결 토큰이 없습니다 — NYANGAMO_AI_TOKEN 환경변수(금고 주입)를 확인해 주세요. " + LOGIN_HINT,
+    "NO_TOKEN": "냥아모 연결 토큰이 없습니다. " + LOGIN_HINT,
+    "OTHER_ACCOUNT": "앱과 작업용 연결의 냥허브 계정이 달라 멈췄습니다 — 앱과 같은 계정으로 " + LOGIN_HINT,
     "AUTH_REQUIRED": "냥아모 연결이 필요합니다. " + LOGIN_HINT,
     "TOKEN_EXPIRED": "냥아모 연결이 만료됐습니다. " + LOGIN_HINT,
     "ENTITLEMENT_REQUIRED": "냥아모 이용권이 없습니다 — https://catmad.kr/pickle-login.php 에서 이용권을 확인해 주세요.",
@@ -525,25 +527,22 @@ class NyangamoClient:
             return fallback
 
     def _resolve_token(self, token: str | None) -> str | None:
-        for candidate in (token, os.environ.get(TOKEN_ENV)):
-            if candidate and str(candidate).strip():
-                return str(candidate).strip()
-        if not self.real:
-            return None
-        explicit = os.environ.get(TOKEN_FILE_ENV)
+        """직접 지정(인자·NYANGAMO_TOKEN_FILE) > 설치 폴더 > 환경변수. 한 번 고르면 거절돼도 다음 것으로 넘어가지 않는다 — 다른 계정으로 일하게 된다."""
+        env = (os.environ.get(TOKEN_ENV) or "").strip() or None
+        if token and str(token).strip():
+            return str(token).strip()
+        if not self.real:                             # 시험 주소에는 저장된 토큰을 싣지 않는다
+            return env
         home, old = token_file(), self.cache_dir / "app_token"
-        for path in ([Path(explicit).expanduser()] if explicit else []) + [home, old]:
-            try:
-                if path.is_file():
-                    value = path.read_text(encoding="utf-8").strip()
-                    if value:
-                        if path == old:               # 홈 폴더는 지워질 수 있다 — 설치 폴더로 옮겨 쓴다
-                            _atomic_write(home, (value + "\n").encode("utf-8"), 0o600)
-                            old.unlink()
-                        return value
-            except OSError:
-                continue
-        return None
+        value = _read_token(home)
+        if value or env or os.environ.get(TOKEN_FILE_ENV):
+            return value or (None if os.environ.get(TOKEN_FILE_ENV) else env)
+        value = _read_token(old)
+        if value:                                     # 홈 폴더는 지워질 수 있다 — 설치 폴더로 옮겨 쓴다
+            with contextlib.suppress(OSError):
+                _atomic_write(home, (value + "\n").encode("utf-8"), 0o600)
+                old.unlink()
+        return value
 
     # -- 호출 --------------------------------------------------------------
     def _call(self, action: str, payload: dict | None = None, need_token: bool = True,
@@ -971,8 +970,60 @@ GUIDES_MAX = 100
 
 
 def token_file() -> Path:
-    """이 설치본의 스크립트용 토큰 — 설치 폴더라 업데이트·재시작 뒤에도 남는다(배포 묶음에는 없다)."""
-    return Path(install_config.state_path("app_token"))
+    """이 설치본의 스크립트용 토큰 — 설치 폴더라 업데이트·재시작 뒤에도 남는다(배포 묶음에는 없다). NYANGAMO_TOKEN_FILE 이 있으면 그 파일."""
+    explicit = os.environ.get(TOKEN_FILE_ENV)
+    return Path(explicit).expanduser() if explicit else Path(install_config.state_path("app_token"))
+
+
+def _read_token(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _account(data: dict) -> str:
+    user = data.get("user")
+    return str(user.get("id") or "") if isinstance(user, dict) else ""
+
+
+def auth_app(call=None, client: "NyangamoClient | None" = None) -> str:
+    """앱에 이미 된 연결로 스크립트용 토큰을 받아 저장한다 → 한 줄. 앱과 같은 계정의 동작하는 토큰이 있으면 그대로 둔다(새로 받으면 앞의 것이 끊긴다)."""
+    if call is None:
+        from nyangamo_set import app_call as call
+    mine = None                                      # None = 동작하는 토큰이 없다
+    try:
+        mine = _account((client or NyangamoClient()).whoami())
+    except NyangamoError as exc:
+        if exc.exit_code != EXIT_AUTH:
+            raise                                    # 토큰 탓인지 모른다 — 새로 받지 않는다
+    if mine is not None:
+        app = _account(call("GET", "api/me")) or _account(call("GET", "api/me?refresh=1"))
+        if not app:
+            raise NyangamoError("NETWORK_ERROR", "앱이 연결된 냥허브 계정을 확인하지 못했습니다 — 잠시 뒤 다시 실행해 주세요.")
+        if mine == app:
+            return "이미 연결됨"
+    res = call("POST", "api/agent-token", {})
+    token = res.get("token") if res.get("ok") else None
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{20,200}", token):
+        if mine is not None:
+            raise NyangamoError("OTHER_ACCOUNT", exit_code=EXIT_AUTH)
+        raise NyangamoError(str(res.get("code") or "BAD_RESPONSE"), "앱의 연결로 작업용 연결을 받지 못했습니다 — `auth-start` 로 해 주세요.")
+    _atomic_write(token_file(), (token + "\n").encode("utf-8"), 0o600)
+    return "연결됨" + (f" · 환경변수 {TOKEN_ENV} 는 이제 이 폴더에서 쓰지 않습니다" if os.environ.get(TOKEN_ENV) else "")
+
+
+def follow_account(call=None) -> None:
+    """계정에 쓰는 일(새 세트·키 옮기기) 앞 — 앱을 다른 냥허브 계정으로 바꿨으면 스크립트도 따라 바꾼다. 다른 계정인데 못 바꾸면 멈추고, 확인을 못 한 것이면 하던 대로 둔다."""
+    if not install_config.is_release():
+        return
+    try:
+        auth_app(call)
+    except NyangamoError as exc:
+        if exc.code == "OTHER_ACCOUNT":
+            raise
+    except SystemExit:                               # 앱 ID 를 아직 모르는 설치본 — 견줄 앱이 없다
+        pass
 
 
 def sync_guides(client: "NyangamoClient | None" = None) -> tuple[int, str]:
@@ -1521,7 +1572,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="nyangamo_api_client.py",
         description="냥아모(catmad.kr/pickle-api.php) 피클AI 실행 클라이언트",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="토큰: NYANGAMO_AI_TOKEN 환경변수(금고 주입). 401/403 은 재시도하지 않고 즉시 종료합니다.",
+        epilog="토큰: NYANGAMO_TOKEN_FILE > 설치 폴더 .nyangamo/app_token > NYANGAMO_AI_TOKEN. 401/403 은 재시도하지 않고 즉시 종료합니다.",
     )
     _add_common(parser)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1617,6 +1668,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--addr1", default=None)
     p.add_argument("--addr2", default=None)
     p.add_argument("--receiver-memo", default=None)
+    _add_common(p, suppress=True)
+
+    p = cmd("auth-app", "앱에 이미 된 연결로 스크립트용 토큰 받아 저장(코드 승인 없음)")
     _add_common(p, suppress=True)
 
     p = cmd("auth-start", '기기 코드 발급(device_name 기본 "피클 AI 예약")')
@@ -1897,6 +1951,10 @@ def _dispatch(args) -> int:
                                  market_order_no=args.market_order_no,
                                  dome_no=args.dome_no)
         _dump(data) if as_json else _summary(data, "gift_order")
+        return EXIT_OK
+
+    if cmd == "auth-app":
+        print(auth_app(client=client))
         return EXIT_OK
 
     if cmd == "auth-start":

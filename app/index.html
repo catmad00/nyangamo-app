@@ -210,6 +210,7 @@
   .guide .lnkbtn{min-height:44px; justify-self:center; font-size:14px}
   .guide .gblock{color:var(--warn-ink); font-weight:600}
   .guide .btn{width:100%; min-height:44px; justify-content:center; margin-top:4px}
+  body.untrusted .wrap > *:not(#trustCard),body.untrusted #toast{display:none}
   .connbanner{margin:14px 0 0; padding:14px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px}
   .connbanner .cbody{flex:1 1 180px; min-width:0}
   .connbanner b{display:block; font-size:var(--fs-row); font-weight:800}
@@ -467,8 +468,30 @@
   .field .unit.w{width:auto}
   .sublbl{margin:2px 0 6px; font-size:12px; font-weight:700; color:var(--ink-2)}
   .pgroup{margin:18px 0 0}
-  /* 맞춤설정 — 단락마다 묶음 카드(옅은 회색 시트 위 흰 카드) · 제목은 카드 밖 위 */
-  .setpanel{padding-bottom:8px}
+  /* 맞춤설정 — 카드 하나 안에서 묶음마다 한 줄, 누르면 펼침(안에 상자를 또 넣지 않는다) */
+  .setnote{margin:0 0 8px; padding:0 4px}
+  .setpanel{overflow:hidden}
+  .acc + .acc, .acc-h.acc-more, #setMore .acc{border-top:1px solid var(--line-2)}
+  .acc-h{display:flex; align-items:center; gap:10px; width:100%; min-height:60px; padding:10px 14px; border:0; background:none;
+    font:inherit; color:var(--ink); text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent}
+  .acc-h:active{background:var(--hover)}
+  .acc-h:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
+  .acc-t{flex:1; min-width:0}
+  .acc-t b{display:block; font-size:15px; font-weight:800; letter-spacing:-.02em}
+  .acc-sum{display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-sub); color:var(--muted)}
+  .acc.unsaved .acc-sum::before{content:"저장 안 된 값 있음 · "; color:var(--bad-ink); font-weight:700}
+  .acc-go{flex:none; width:18px; height:18px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .16s ease}
+  .acc-h[aria-expanded="true"] .acc-go{transform:rotate(180deg)}
+  .acc-b{padding:0 14px 12px}
+  /* 피클에 보낸 버튼 — 그 자리에 «보냈어요»(원래 글자는 숨긴다) */
+  .asked{font-size:0 !important; white-space:normal; pointer-events:none; border-color:var(--line) !important; background:var(--card-2) !important; color:var(--ink-2) !important}
+  .asked::after{content:attr(data-asked); font-size:13px; font-weight:700; line-height:1.4}
+  /* 바꾼 칸 제목 옆 — 저장됨(잠깐) · 못 했어요(남음) */
+  .fsay{margin-left:6px; font-size:11.5px; font-weight:700; color:var(--ok-ink)}
+  .fsay.bad,.fsay.fail,.fsay.no{color:var(--bad-ink)}
+  .fsay .lnkbtn{padding:14px 4px; margin:-14px 0; color:inherit}
+  .acc .field [aria-invalid="true"]{border-color:var(--bad)}
+  .outbtn{display:block; min-height:44px; margin:6px 0 -8px auto}
   /* 결제 시트 — 세트권·포인트 두 덩어리: 큰 숫자 → 이름 → 버튼 하나 */
   .wblock{margin:0 0 12px; padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--card)}
   .wbig{font-size:26px; font-weight:800; letter-spacing:-.02em; line-height:1.2}
@@ -498,13 +521,6 @@
   .sgroup{margin:18px 0 0}
   .sg-h{display:flex; align-items:center; gap:7px; margin:0 0 8px; font-size:15px; font-weight:800; color:var(--ink); letter-spacing:-.02em}
   .sg-ico{width:18px; height:18px; flex:none; fill:none; stroke:var(--accent); stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
-  .sg-badge{margin-left:2px; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent-text);
-    font-size:11px; font-weight:700; letter-spacing:0}
-  .cutline{position:relative; margin:26px 0 0; border-top:1px dashed var(--line); text-align:center}
-  .cutline span{position:relative; top:-9px; display:inline-flex; align-items:center; gap:5px; padding:0 9px;
-    background:var(--paper); font-size:11px; font-weight:700; color:var(--muted); line-height:18px}
-  .cutline svg{width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
-  .cutline + .sgroup{margin-top:4px}
   .sg-box{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:0 14px}
   .sg-box > .field:first-child{border-top:0}
   .pgroup h4{margin:0 0 6px; font-size:11.5px; color:var(--muted); letter-spacing:.05em; text-transform:uppercase; font-weight:800}
@@ -917,7 +933,6 @@
   #queueList,#hubQList{gap:6px; margin:10px 0 0}
   /* 대기열 탭 — 필터 칩은 위에 두고 목록만 카드 안에서 스크롤(페이지가 같이 끌려가지 않게) */
   .hubq{margin:0 0 12px; padding:12px 13px}
-  .gsact{margin-bottom:12px}
   #gsEx{word-break:keep-all}               /* «50만원 → 10,000원» 가운데서 줄이 끊기지 않게 */
   #hubQList > *{flex:none}                 /* 높이 상한 안에서 줄이 눌려 글자가 잘리지 않게 — 넘치면 스크롤 */
   .hubq #hubQList{max-height:62vh; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch}
@@ -1430,6 +1445,13 @@
 </head>
 <body>
 <div class="wrap">
+  <!-- 신뢰 전에는 서버가 켜지지 않는다 — 이 판에서 한 번도 답을 못 받았을 때만 다른 것 대신 이 카드 하나 -->
+  <section class="card guide" id="trustCard" aria-label="앱 켜기" hidden>
+    <div class="ghead"><b>앱 켜기</b></div>
+    <p>처음 한 번만 하면 돼요. 화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 눌러 주세요</p>
+    <button class="btn" id="trustRetry" type="button">다시 확인</button>
+    <p class="gstep">눌렀는데도 그대로면 앱을 닫았다 다시 열어 주세요</p>
+  </section>
   <header>
     <div class="bar">
       <span class="logo"><img src="nyangamo-logo.png" alt="냥아모"></span>
@@ -1699,7 +1721,7 @@
     </div>
   </section>
 
-    <p class="tabnote">사은품은 [연결 · 설정]에서 한 번에 켜고 꺼요.</p>
+    <p class="tabnote">사은품은 설정에서 한 번에 켜고 꺼요 · <button class="lnkbtn" id="giftSetGo" type="button">사은품 설정</button></p>
   </div>
 
   <div class="tabpane" id="paneSet" role="tabpanel" aria-labelledby="tabBtnSet" hidden>
@@ -1722,6 +1744,7 @@
       <a class="btn ghost small" id="hubOpen" href="https://catmad.kr/" target="_blank" rel="noopener">냥허브 열기</a>
       <a class="btn ghost small" id="orderHubOpen" href="https://catmad.kr/pages/tools/order-hub.php" target="_blank" rel="noopener">주문허브</a>
     </div>
+    <button class="lnkbtn outbtn" id="logoutBtn" type="button" hidden>연결 해제 · 다른 계정으로 바꾸기</button>
     <!-- 연결 전에만 — 같은 카드 안에서 코드 받기·승인(⛔ 코드·승인 칸은 여기 한 곳에만 — 위쪽 안내 배너는 이리로 보내는 입구) -->
     <div class="connbox" id="onboard" hidden>
       <p class="connlead">catmad.kr 계정이 없어도 승인 화면에서 구글로 바로 가입됩니다 · 첫 연결 때 세트권 선물</p>
@@ -1742,7 +1765,7 @@
           <a class="btn" id="verifyLink" href="https://catmad.kr/pickle-login.php" target="_blank" rel="noopener">catmad.kr에서 로그인 승인하기</a>
           <button class="btn ghost" id="pollBtn" type="button">승인 확인</button>
         </div>
-        <p class="note" id="codeNote">catmad.kr 화면에 위 코드를 입력하고 승인한 뒤, [승인 확인]을 눌러 주세요.</p>
+        <p class="note" id="codeNote">catmad.kr 화면에서 구글로 로그인하고 위 코드를 넣어 승인해 주세요. 돌아오면 저절로 연결돼요.</p>
         <p class="msg" id="authMsg" hidden></p>
       </div>
     </div>
@@ -1779,51 +1802,89 @@
     </div>
   </section>
 
-  <!-- 맞춤설정 — 예전 시트의 단락을 탭 안에 펼쳤다 -->
+  <!-- 맞춤설정 — 묶음마다 한 줄(제목 + 지금 값), 하나만 펼친다 · 바꾸면 바로 저장된다([저장] 버튼을 되살리지 말 것) -->
   <section class="sect" id="setSect">
     <div class="sect-h"><h2>맞춤설정</h2></div>
-    <div class="setpanel" id="setPanel">
-
-    <section class="sgroup" id="grpName">
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/></svg>상품명 가공</h4>
-      <div class="sg-box">
+    <p class="tabnote setnote">기본값 그대로 써도 돼요 · 바꾸면 바로 저장돼요</p>
+    <div class="setpanel card" id="setPanel">
+    <!-- 상품 필터(냥허브에 저장) · 사은품(서버 gift_global) — 옛 서버면 숨긴다 -->
+    <section class="acc" id="grpFilter" hidden>
+      <button class="acc-h" id="grpFilterBtn" type="button" aria-expanded="false" aria-controls="grpFilterBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>
+        <span class="acc-t"><b>상품 필터</b><span class="acc-sum" id="grpFilterSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpFilterBody" hidden>
+        <div class="field">
+          <span class="lbl2" id="fltMinLbl">최저가<b class="fsay" id="fltMinSay" role="status" hidden></b><span>비워 두면 제한 없음</span></span>
+          <input id="fltMin" aria-labelledby="fltMinLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
+          <span class="unit">원</span>
+        </div>
+        <div class="field">
+          <span class="lbl2" id="fltMaxLbl">최고가<b class="fsay" id="fltMaxSay" role="status" hidden></b><span>비워 두면 제한 없음</span></span>
+          <input id="fltMax" aria-labelledby="fltMaxLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
+          <span class="unit">원</span>
+        </div>
+        <div class="field">
+          <span class="lbl2">기본 제외<b class="fsay" id="fltDefSay" role="status" hidden></b><span>의료기기·건강식품처럼 허가가 필요한 상품을 빼요</span></span>
+          <button class="switch" id="fltDef" type="button" role="switch" aria-checked="true" aria-label="기본 제외"></button>
+        </div>
+        <p class="bnrnote">성인 상품은 늘 빠져요 · 앞으로 담는 공급사부터 적용돼요</p>
+        <p class="bnrnote"><span id="fltBanned"></span> · <a class="lnkbtn" href="https://catmad.kr/pages/supplier/supplier.php" target="_blank" rel="noopener">냥허브에서 보기</a></p>
+      </div>
+    </section>
+    <section class="acc" id="grpName">
+      <button class="acc-h" id="grpNameBtn" type="button" aria-expanded="false" aria-controls="grpNameBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/></svg>
+        <span class="acc-t"><b>상품명</b><span class="acc-sum" id="grpNameSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpNameBody" hidden>
         <div class="field wide">
-          <span class="lbl2" id="fPromptLbl">쓸 프롬프트<span>매일 먼저 쓸 프롬프트</span></span>
+          <span class="lbl2" id="fPromptLbl">쓸 프롬프트<b class="fsay" id="fPromptSay" role="status" hidden></b><span>매일 먼저 쓸 프롬프트</span></span>
           <select id="fPrompt" aria-labelledby="fPromptLbl"></select>
         </div>
         <div class="field">
-          <span class="lbl2" id="fSrcBytesLbl">원본상품명 byte 정리<span>AI 에 넣기 전 이 길이로 자름 · 20~100</span></span>
+          <span class="lbl2" id="fSrcBytesLbl">원본상품명 byte 정리<b class="fsay" id="fSrcBytesSay" role="status" hidden></b><span>AI 에 넣기 전 이 길이로 자름 · 20~100</span></span>
           <input id="fSrcBytes" aria-labelledby="fSrcBytesLbl" type="number" inputmode="numeric" min="20" max="100" step="1">
           <span class="unit w">byte</span>
         </div>
         <div class="field">
-          <span class="lbl2" id="fOutBytesLbl">생성상품명 byte 정리<span>만든 상품명 상한 · 20~100</span></span>
+          <span class="lbl2" id="fOutBytesLbl">생성상품명 byte 정리<b class="fsay" id="fOutBytesSay" role="status" hidden></b><span>만든 상품명 상한 · 20~100</span></span>
           <input id="fOutBytes" aria-labelledby="fOutBytesLbl" type="number" inputmode="numeric" min="20" max="100" step="1">
           <span class="unit w">byte</span>
         </div>
         <div class="field">
-          <span class="lbl2">금칙어 제거<span id="fBanSub">금칙어를 찾아 지워요</span></span>
+          <span class="lbl2">금칙어 제거<b class="fsay" id="fBanSay" role="status" hidden></b><span id="fBanSub">금칙어를 찾아 지워요</span></span>
           <button class="switch" id="fBan" type="button" role="switch" aria-checked="true" aria-label="금칙어 제거"></button>
         </div>
       </div>
     </section>
-
-    <section class="sgroup" id="grpImage">
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>이미지 가공</h4>
-      <div class="sg-box">
-        <div class="field">
-          <span class="lbl2">Google Flow 사용<span id="fFlowSub">Flow 우선</span></span>
-          <button class="switch" id="fFlow" type="button" role="switch" aria-checked="true" aria-label="Google Flow 사용"></button>
-        </div>
+    <section class="acc" id="grpPhoto">
+      <button class="acc-h" id="grpPhotoBtn" type="button" aria-expanded="false" aria-controls="grpPhotoBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="15.5" cy="10" r="3"/><path d="M3 17l5-4.5 4 3.5"/></svg>
+        <span class="acc-t"><b>추가 상품 사진</b><span class="acc-sum" id="grpPhotoSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpPhotoBody" hidden>
         <div class="field bnrfield">
-          <span class="lbl2">추가 상품 사진<span>모서리를 누르면 그리로 옮겨요 · 다음 가공부터</span></span>
+          <span class="lbl2">추가 상품 사진<b class="fsay" id="fGiftPhotoSay" role="status" hidden></b><span>모서리를 누르면 그리로 옮겨요 · 다음 가공부터</span></span>
           <div class="gpview"><div id="fGiftPhotoView" aria-hidden="true"></div>
             <div class="gpspots" id="fGiftPhotoSpots" role="group" aria-label="추가 상품 사진 자리"></div></div>
           <div class="gppick" id="fGiftPhotoSizes" role="group" aria-label="추가 상품 사진 크기"></div>
           <div class="gppick" id="fGiftPhotoThemes" role="group" aria-label="추가 상품 사진 테마"></div>
         </div>
+      </div>
+    </section>
+    <section class="acc" id="grpBanner">
+      <button class="acc-h" id="grpBannerBtn" type="button" aria-expanded="false" aria-controls="grpBannerBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        <span class="acc-t"><b>상단 배너</b><span class="acc-sum" id="grpBannerSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpBannerBody" hidden>
         <div class="field bnrfield">
-          <span class="lbl2">상단 배너 커스텀<span id="fBannerSub">AI 추천 · 기본체</span></span>
+          <span class="lbl2">테마 · 폰트<b class="fsay" id="fBannerStyleSay" role="status" hidden></b><span id="fBannerSub">AI 추천 · 기본체</span></span>
           <div class="bnrsel">
             <div><span id="fBannerStyleLbl">테마</span><select id="fBannerStyle" aria-labelledby="fBannerStyleLbl"></select></div>
             <div><span id="fBannerFontLbl">폰트</span><select id="fBannerFont" aria-labelledby="fBannerFontLbl"></select></div>
@@ -1843,7 +1904,7 @@
         </div>
         <!-- 강조 컬러 — 자동(AI 가 상품마다 팔레트에서) · 팔레트 8색 · 직접(색 선택기) · ↺ 자동으로 -->
         <div class="field bcfield">
-          <span class="lbl2" id="fBannerColorLbl">강조 컬러<span id="fBannerColorSub">자동 — AI 가 상품마다 골라요 · 글자색·보색은 자동</span></span>
+          <span class="lbl2" id="fBannerColorLbl">강조 컬러<b class="fsay" id="fBannerColorSay" role="status" hidden></b><span id="fBannerColorSub">자동 — AI 가 상품마다 골라요 · 글자색·보색은 자동</span></span>
           <button class="bcreset" id="fBannerColorReset" type="button" aria-label="강조 컬러 초기화(자동)" title="초기화(자동)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
           <div class="bcrow" role="group" aria-labelledby="fBannerColorLbl">
             <button class="bcchip" id="fBannerAuto" type="button" aria-pressed="true">자동(AI)</button>
@@ -1853,104 +1914,93 @@
           </div>
         </div>
         <div class="field">
-          <span class="lbl2">공급사 홍보 배너 빼기<span id="fTopStripSub">상세 맨 위 다른 상품·스토어 홍보를 빼요</span></span>
+          <span class="lbl2">공급사 홍보 배너 빼기<b class="fsay" id="fTopStripSay" role="status" hidden></b><span id="fTopStripSub">상세 맨 위 다른 상품·스토어 홍보를 빼요</span></span>
           <button class="switch" id="fTopStrip" type="button" role="switch" aria-checked="true" aria-label="공급사 홍보 배너 빼기"></button>
         </div>
       </div>
     </section>
-
-    <!-- 상품 필터(냥허브에 저장) — 옛 서버면 숨긴다 · 저장은 이 카드의 [필터 저장] -->
-    <section class="sgroup" id="grpFilter" hidden>
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>상품 필터</h4>
-      <div class="sg-box">
+    <section class="acc" id="grpGift" hidden>
+      <button class="acc-h" id="grpGiftBtn" type="button" aria-expanded="false" aria-controls="grpGiftBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="17" height="4" rx=".8"/><path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-3.5-5-1.2C7 8 9.5 8 12 8zm0 0c1.5-3 5-3.5 5-1.2C17 8 14.5 8 12 8z"/></svg>
+        <span class="acc-t"><b>사은품</b><span class="acc-sum" id="grpGiftSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpGiftBody" hidden>
         <div class="field">
-          <span class="lbl2" id="fltMinLbl">최저가<span>비워 두면 제한 없음</span></span>
-          <input id="fltMin" aria-labelledby="fltMinLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
-          <span class="unit">원</span>
-        </div>
-        <div class="field">
-          <span class="lbl2" id="fltMaxLbl">최고가<span>비워 두면 제한 없음</span></span>
-          <input id="fltMax" aria-labelledby="fltMaxLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
-          <span class="unit">원</span>
-        </div>
-        <div class="field">
-          <span class="lbl2">기본 제외<span>의료기기·건강식품처럼 허가가 필요한 상품을 빼요</span></span>
-          <button class="switch" id="fltDef" type="button" role="switch" aria-checked="true" aria-label="기본 제외"></button>
-        </div>
-        <p class="bnrnote">성인 상품은 늘 빠져요 · 앞으로 담는 공급사부터 적용돼요</p>
-        <p class="bnrnote"><span id="fltBanned"></span> · <a class="lnkbtn" href="https://catmad.kr/pages/supplier/supplier.php" target="_blank" rel="noopener">냥허브에서 보기</a></p>
-        <p class="msg" id="fltMsg" hidden></p>
-        <div class="actions gsact"><button class="btn ghost" id="fltSave" type="button">필터 저장</button></div>
-      </div>
-    </section>
-
-    <!-- 사은품 통합(서버 gift_global) — 옛 서버면 숨기고 대기열 공급사별 시트를 그대로 쓴다 · 저장은 이 카드의 [사은품 저장] -->
-    <section class="sgroup" id="grpGift" hidden>
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="17" height="4" rx=".8"/><path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-3.5-5-1.2C7 8 9.5 8 12 8zm0 0c1.5-3 5-3.5 5-1.2C17 8 14.5 8 12 8z"/></svg>사은품</h4>
-      <div class="sg-box">
-        <div class="field">
-          <span class="lbl2">사은품 자동<span id="gsOnSub">상품마다 AI 가 어울리는 것 하나를 골라요</span></span>
+          <span class="lbl2">사은품 자동<b class="fsay" id="gsOnSay" role="status" hidden></b><span id="gsOnSub">상품마다 AI 가 어울리는 것 하나를 골라요</span></span>
           <button class="switch" id="gsOn" type="button" role="switch" aria-checked="false" aria-label="사은품 자동"></button>
         </div>
         <div class="field">
-          <span class="lbl2" id="gsRatioLbl">판매가 비율<span>판매가의 이 비율 또는 추가금액 중 큰 값</span></span>
+          <span class="lbl2" id="gsRatioLbl">판매가 비율<b class="fsay" id="gsRatioSay" role="status" hidden></b><span>판매가의 이 비율 또는 추가금액 중 큰 값</span></span>
           <input id="gsRatio" aria-labelledby="gsRatioLbl" type="number" inputmode="numeric" min="0" max="30" step="1">
           <span class="unit">%</span>
         </div>
         <div class="field">
-          <span class="lbl2" id="gsMaxLbl">최대 금액<span>이보다 비싼 사은품은 붙이지 않아요</span></span>
+          <span class="lbl2" id="gsMaxLbl">최대 금액<b class="fsay" id="gsMaxSay" role="status" hidden></b><span>이보다 비싼 사은품은 붙이지 않아요</span></span>
           <input id="gsMax" aria-labelledby="gsMaxLbl" type="number" inputmode="numeric" min="0" max="100000" step="100">
           <span class="unit">원</span>
         </div>
         <p class="bnrnote" id="gsRule"></p>
         <p class="bnrnote mono" id="gsEx"></p>
         <p class="bnrnote" id="gsKeep" hidden></p>
-        <p class="msg" id="gsMsg" hidden></p>
-        <div class="actions gsact"><button class="btn ghost" id="gsSave" type="button">사은품 저장</button></div>
       </div>
     </section>
-
-    <section class="sgroup" id="grpSend">
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>마켓 전송</h4>
-      <div class="sg-box">
+    <section class="acc" id="grpSend">
+      <button class="acc-h" id="grpSendBtn" type="button" aria-expanded="false" aria-controls="grpSendBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+        <span class="acc-t"><b>마켓 전송</b><span class="acc-sum" id="grpSendSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpSendBody" hidden>
         <div class="field">
-          <span class="lbl2">가공 완료 후 마켓 자동 전송<span id="fAutoSendSub">꺼짐 — 검수 뒤 [선택 전송]으로 보내요</span></span>
+          <span class="lbl2">가공 완료 후 마켓 자동 전송<b class="fsay" id="fAutoSendSay" role="status" hidden></b><span id="fAutoSendSub">꺼짐 — 검수 뒤 [선택 전송]으로 보내요</span></span>
           <button class="switch" id="fAutoSend" type="button" role="switch" aria-checked="false" aria-label="가공 완료 후 마켓 자동 전송"></button>
         </div>
       </div>
     </section>
-
-    <div class="actions">
-      <button class="btn ghost" id="logoutBtn" type="button" hidden>연결 해제</button>
-      <button class="btn" id="saveBtn" type="button">저장</button>
-    </div>
-
-    <!-- 스피드고(최초 1회)는 늘 맨 아래 — 새 단락은 이 절취선·[저장] 위에 넣는다 -->
-    <div class="cutline" aria-hidden="true"><span><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>최초 1회 설정</span></div>
-    <section class="sgroup" id="grpSpeedgo">
-      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>스피드고<span class="sg-badge">최초 1회</span></h4>
-      <div class="sg-box">
+    <!-- 거의 안 만지는 묶음 -->
+    <button class="acc-h acc-more" id="setMoreBtn" type="button" aria-expanded="false" aria-controls="setMore"><span class="acc-t"><b>더 보기</b><span class="acc-sum">이미지 엔진 · 스피드고 연락처와 처음 세팅</span></span><svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div id="setMore" hidden>
+    <section class="acc" id="grpEngine">
+      <button class="acc-h" id="grpEngineBtn" type="button" aria-expanded="false" aria-controls="grpEngineBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 16v4M16.5 18h4"/></svg>
+        <span class="acc-t"><b>이미지 엔진</b><span class="acc-sum" id="grpEngineSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpEngineBody" hidden>
+        <div class="field">
+          <span class="lbl2">Google Flow 사용<b class="fsay" id="fFlowSay" role="status" hidden></b><span id="fFlowSub">Flow 우선</span></span>
+          <button class="switch" id="fFlow" type="button" role="switch" aria-checked="true" aria-label="Google Flow 사용"></button>
+        </div>
+      </div>
+    </section>
+    <section class="acc" id="grpSpeedgo">
+      <button class="acc-h" id="grpSpeedgoBtn" type="button" aria-expanded="false" aria-controls="grpSpeedgoBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+        <span class="acc-t"><b>스피드고 · 최초 1회</b><span class="acc-sum" id="grpSpeedgoSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpSpeedgoBody" hidden>
         <!-- 대표 템플릿 연락처 — 피클은 묻지 않고 api/setup/status 의 contact 를 쓴다(비면 [세팅 시작] 막힘) -->
         <div class="field wide">
-          <span class="lbl2" id="spShopLbl">상점명<span>스피드고 대표 템플릿 · 1~30자</span></span>
+          <span class="lbl2" id="spShopLbl">상점명<b class="fsay" id="spShopSay" role="status" hidden></b><span>스피드고 대표 템플릿 · 1~30자</span></span>
           <input id="spShop" aria-labelledby="spShopLbl" type="text" maxlength="30" autocomplete="organization" placeholder="예: 냥아모 스토어">
         </div>
         <div class="field wide">
-          <span class="lbl2" id="spPhoneLbl">A/S 전화번호<span>숫자·하이픈 9~13자 · 예: 010-1234-5678, 1588-1234</span></span>
+          <span class="lbl2" id="spPhoneLbl">A/S 전화번호<b class="fsay" id="spPhoneSay" role="status" hidden></b><span>숫자·하이픈 9~13자 · 예: 010-1234-5678, 1588-1234</span></span>
           <input id="spPhone" aria-labelledby="spPhoneLbl" type="text" inputmode="tel" maxlength="13" autocomplete="tel" placeholder="010-1234-5678">
         </div>
         <div class="field wide">
-          <span class="lbl2" id="spAsLbl">A/S 안내문<span>200자 이하</span></span>
+          <span class="lbl2" id="spAsLbl">A/S 안내문<b class="fsay" id="spAsSay" role="status" hidden></b><span>200자 이하</span></span>
           <textarea id="spAs" aria-labelledby="spAsLbl" maxlength="200" rows="2"></textarea>
         </div>
-        <p class="msg" id="spMsg" hidden></p>
-        <div class="actions"><button class="btn ghost small" id="spSave" type="button">연락처 저장</button></div>
         <button class="field navfield" id="setupOpen" type="button">
           <span class="lbl2">스피드고 처음 세팅<span>6마켓 연결 상태 · 판매가 배수</span></span>
           <span class="go" aria-hidden="true">›</span>
         </button>
       </div>
     </section>
+    </div>
     </div>
     <!-- /setPanel -->
     <p class="wnote" id="buildId">빌드 —</p>
@@ -1960,7 +2010,6 @@
   <footer id="footer">냥아모 · catmad.kr</footer>
 </div>
 
-<!-- 맞춤설정 시트 -->
 <!-- 세트권·포인트·친구 초대 — 헤더 [N세트 · NP] 가 연다 -->
 <div class="sheet" id="paySheet" role="dialog" aria-modal="true" aria-label="세트권 · 포인트">
   <div class="scrim" id="payScrim"></div>
@@ -2144,6 +2193,29 @@
     <p class="desc">이어서 돌 남은 세트도 시작하지 않아요. 매일 예약 설정은 그대로예요.</p>
     <p class="msg" id="stopErr" hidden></p>
     <div class="actions"><button class="btn ghost" id="stopNo" type="button">계속 작업</button><button class="btn" id="stopGo" type="button">중단하기</button></div>
+  </div>
+</div>
+
+<!-- 연결 해제 확인 -->
+<div class="sheet" id="outSheet" role="alertdialog" aria-modal="true" aria-labelledby="outTitle">
+  <div class="scrim" id="outScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="outTitle">냥허브 연결을 해제할까요?</h3>
+    <p class="desc">가공 기록과 설정은 남아요. 다시 연결할 때까지 새 작업과 마켓 전송은 멈춰요.</p>
+    <p class="msg" id="outErr" hidden></p>
+    <div class="actions"><button class="btn ghost" id="outNo" type="button">그대로 두기</button><button class="btn" id="outGo" type="button">연결 해제</button></div>
+  </div>
+</div>
+
+<!-- 마켓 자동 전송 켜기 확인 — 끌 때는 묻지 않는다 -->
+<div class="sheet" id="autoSendSheet" role="alertdialog" aria-modal="true" aria-labelledby="autoSendTitle">
+  <div class="scrim" id="autoSendScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="autoSendTitle">마켓 자동 전송을 켤까요?</h3>
+    <p class="desc">켜면 가공이 끝나는 대로 마켓에 바로 올라가 판매가 시작돼요.</p>
+    <div class="actions"><button class="btn ghost" id="autoSendNo" type="button">취소</button><button class="btn" id="autoSendYes" type="button">켜기</button></div>
   </div>
 </div>
 
@@ -2541,6 +2613,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
+  var PAGE_BUILD = "7e778f2beafd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -2577,7 +2650,7 @@
   // 사은품 — sup = 공급사별 {mergeable, fit_none}(저절로 빠지는 까닭) · gset = 전체 설정
   // item = 전후 비교에 연 가공 기록 · cands = [바꾸기] 후보
   var gifts = { sup: {}, supAt: 0, supLoading: false, defMax: 1000, defKnown: false,
-                gset: null, gdraft: null, gbusy: false, item: null, cands: [], busy: false };
+                gset: null, gdraft: null, item: null, cands: [], busy: false };
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -2760,11 +2833,6 @@
       prompt: synced.get(LS.prompt) || DEF.prompt
     };
   }
-  function saveSettings(next) {
-    settings = next;
-    synced.set(LS.prompt, next.prompt || "");
-    synced.set(LS.selected, next.prompt || "");
-  }
 
   // ---------- 유틸 ----------
   function fmt(n) {
@@ -2815,6 +2883,7 @@
         if (done) return;
         done = true;
         if (timer) { try { clearTimeout(timer); } catch (e) { timer = 0; } }
+        if (value.ok === true) sawServer();
         resolve(value);
       }
       function fail(code, error) {
@@ -2946,6 +3015,8 @@
 
   // 서버 응답 하나를 화면 상태로 반영한다. 최신화 요청이 겹치지 않게 한 곳에 모았다.
   function applyMe(data, force) {
+    if (data && data.code === "NO_USER") sawServer();
+    else if (!(data && data.ok)) noServer();
     if (data && data.ok) {
       me = data;                                  // 서버 응답이 늘 최종이다(스냅샷 표식도 같이 사라진다)
       saveMeSnapshot(data);                       // 다음에 열 때 바로 그릴 값
@@ -2954,6 +3025,7 @@
       // 사업자 기능이 켜졌는데 아직 목록이 없으면 한 번 받아 온다
       if (me.connected && featOn("businesses") && !biz.loaded) loadBiz(false);
       if (!force && data.needs_refresh) refreshMe();   // 못 받은 게 있으면 뒤에서 한 번 더
+      if (needConnect() && !auth.resumed && auth.phase === "idle") resumeAuth();
     } else if (!me) {
       me = fallbackMe(data && data.code !== "NO_USER" ? data.error : "");
       render();
@@ -2964,6 +3036,56 @@
       render();
     }
     return data;
+  }
+
+  // ---------- 앱 켜기(신뢰 전) ----------
+  var TRUST_WAIT_MS = 4000, TRUST_POLL_MS = 3000;
+  var trust = { seen: false, on: false, timer: 0, build: undefined };      // build = 이 기기에서 서버가 답한 적 있는 판
+  // 닫아도 남고 기기 사이에 동기화되지 않는 곳은 IndexedDB 뿐이다 — 막혔으면 동기화되는 저장소에(판마다 한 번만 쓴다)
+  function seenBuild(value, done) {
+    var key = "nyangamo.seen_build";
+    var fail = function () { if (value) synced.set(key, value); else done(synced.get(key)); };
+    try {
+      var open = indexedDB.open("nyangamo", 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore("kv"); };
+      open.onerror = open.onblocked = fail;
+      open.onsuccess = function () {
+        try {
+          var box = open.result.transaction("kv", value ? "readwrite" : "readonly").objectStore("kv");
+          var req = value ? box.put(value, key) : box.get(key);
+          req.onerror = fail;
+          if (!value) req.onsuccess = function () { done(req.result); };
+        } catch (e) { fail(); }
+      };
+    } catch (e) { fail(); }
+  }
+  function sawServer() {
+    if (trust.seen) return;
+    trust.seen = true;
+    seenBuild(PAGE_BUILD);
+    if (!trust.on) return;
+    trust.on = false;
+    paintTrust();
+    api("api/load").then(function (data) {           // 신뢰 전에 열린 화면은 초기 데이터 없이 시작했다
+      if (data && data.ok) { boot = data; adoptBoot(); }
+      wake();
+    });
+  }
+  function noServer() {
+    if (trust.seen || trust.build === PAGE_BUILD) return;
+    if (trust.build === undefined) {
+      trust.build = null;
+      seenBuild("", function (value) { trust.build = value || null; noServer(); });
+      return;
+    }
+    trust.on = true;
+    paintTrust();
+    if (trust.timer) clearTimeout(trust.timer);
+    trust.timer = setTimeout(function () { if (trust.on) loadMe(false); }, TRUST_POLL_MS);
+  }
+  function paintTrust() {
+    $("trustCard").hidden = !trust.on;
+    document.body.classList.toggle("untrusted", trust.on);
   }
 
   function loadMe(force) {
@@ -3011,8 +3133,8 @@
   var LOCK_IDS = ("loopOn loopGoal loopStart loopRest runLink topRun liveStop stopGo loopAsk cleanOn cleanConfirm cleanCountLink cleanNow"
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
-    + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend saveBtn"
-    + " spShop spPhone spAs spSave setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate fltSave guideAsk guideRun guideGo guideSkip"
+    + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend"
+    + " spShop spPhone spAs setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate guideAsk guideRun guideGo guideSkip"
     + " cMode cPct cMax cCount cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
   var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanConfirm", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
@@ -3044,10 +3166,34 @@
     if (ev.type !== "pointerdown") ev.preventDefault();      // mousedown 을 막아야 입력칸 포커스·드롭다운이 안 열린다
     if (ev.type === "click" || ev.type === "keydown") toast(off ? "냥허브를 연결하면 쓸 수 있어요" : "마켓 전송 중이에요 · 끝나면 할 수 있어요");
   }
+  // 연결이 끊기면 앞 계정의 지갑·사업자·대기열·설정을 남기지 않는다(다른 계정으로 이을 수 있다). 확인 중이던 결제도 다음 계정에서 다시 부르지 않는다
+  function dropAccount() {
+    sets.data = null;
+    sets.loaded = false;
+    sets.buyId = "";
+    if (synced.get(BUY_PENDING_KEY)) synced.set(BUY_PENDING_KEY, null);
+    next.data = null;
+    next.tried = false;
+    biz.list = [];
+    biz.loaded = false;
+    queue.items = [];
+    queue.total = 0;
+    queue.loaded = false;
+    gifts.sup = {};
+    gifts.supAt = 0;
+    dropGiftSettings();
+    paintFilter(null);
+    setup.data = null;
+    curation.loaded = false;
+    Object.keys(savers).forEach(function (k) {
+      if (savers[k].timer) clearTimeout(savers[k].timer);
+      savers[k] = saver(savers[k].read, savers[k].path, savers[k].done);      // 가는 중이던 답은 옛 묶음과 함께 버려진다
+    });
+  }
   function paintConnBanner() { $("connBanner").hidden = !needConnect() || !$("paneSet").hidden; }
   function paintConnect() {
     var on = needConnect();
-    if (on) { sets.data = null; sets.loaded = false; next.data = null; next.tried = false; }       // 연결이 끊기면 앞 사람 지갑을 남기지 않는다
+    if (on) dropAccount();
     document.body.classList.toggle("needconn", on);
     paintConnBanner();
     var sure = linkSure();
@@ -3060,6 +3206,69 @@
     renderCleanup();
     renderSetupStart();
     renderSendSheet();
+  }
+
+  // ---------- 피클에 말 보내기 — prompt: 링크 공통 ----------
+  // 앱은 보냈다는 것까지만 안다(받았는지는 모른다). 시작 신호가 오면 «진행 중», 기다려도 없으면 원래 버튼으로 돌아온다.
+  // href 는 건드리지 않는다 — 글은 CSS 가 버튼 자리에 대신 그린다(.asked)
+  var ASK_SENT = "피클에 보냈어요 · 채팅을 확인해 주세요", ASK_TICK_MS = 5000, ASK_KEY = "nyangamo.asks";
+  var ASK_QUICK = ["curSend", "sendPrompt", "curpRgName", "curpRgThumb", "curpRgBanner", "curpRgAll", "curpBnrGo"];     // 다른 상품으로 이어서 또 누르는 것 — 잠깐만
+  var ASK_SETUP = ["guideAsk", "setupRefresh", "setupStart", "setupApplyRate"];
+  var asks = {}, askTimer = 0;               // id → {at, step, stage, seen}
+  function askStage() { return (setup.data && setup.data.stage) || {}; }
+  function askSeen(id) {
+    if (id === "runLink" || id === "topRun" || id === "guideRun") return liveMode() === "run";
+    return ASK_SETUP.indexOf(id) >= 0 && askStage().state === "running" && askStage().at !== asks[id].stage;
+  }
+  function askLink(node) {
+    while (node && node.getAttribute && String(node.getAttribute("href") || "").indexOf("prompt:") !== 0) node = node.parentNode;
+    return node && node.getAttribute ? node : null;
+  }
+  // 누르기 전 — 방금 보낸 버튼이면 또 보내지 않는다
+  function askGuard(ev) {
+    var n = askLink(ev.target);
+    if (n && asks[n.id]) paintAsks();            // 뒤로 가 있던 화면은 시계가 늦는다 — 지났으면 먼저 푼다
+    ev.askReady = !!n && n.getAttribute("aria-disabled") !== "true";
+    if (!n || !asks[n.id]) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    toast(ASK_SENT);
+  }
+  // 그 버튼의 처리까지 끝난 뒤 — 처리가 멈춘 것(보낼 게 없음 등)은 보낸 게 아니다. 뮤즈·웹은 다리가 늘 대신 보낸다
+  function askSent(ev) {
+    var n = askLink(ev.target);
+    if (!n || !ev.askReady || (ev.defaultPrevented && NyangPlatform.is("pickle"))) return;
+    asks[n.id] = { at: Date.now(), step: next.data && next.data.step, stage: askStage().at };
+    toast(ASK_SENT);
+    paintAsks();
+  }
+  function paintAsks() {
+    var left = false, poll = false;
+    Object.keys(asks).forEach(function (id) {
+      var a = asks[id], n = $(id), on = askSeen(id), moved = id === "guideAsk" && next.data && next.data.step !== a.step;
+      if (on) a.seen = true;
+      if (moved || (!on && (a.seen || Date.now() - a.at >= (ASK_QUICK.indexOf(id) >= 0 ? ASK_TICK_MS : LIVE_ASK_WAIT)))) {
+        delete asks[id];
+        n.classList.remove("asked");
+        n.removeAttribute("aria-label");
+        return;
+      }
+      left = true;
+      if (ASK_SETUP.indexOf(id) >= 0) poll = true;
+      n.classList.add("asked");
+      n.setAttribute("data-asked", on ? "진행 중이에요" : ASK_SENT);
+      n.setAttribute("aria-label", n.getAttribute("data-asked"));
+    });
+    liveStore(ASK_KEY, left ? asks : null);
+    if (askTimer) clearTimeout(askTimer);
+    askTimer = left ? setTimeout(function () {
+      askTimer = 0;
+      if (!poll || document.hidden) return paintAsks();
+      api("api/setup/status").then(function (data) {
+        if (data && data.ok) { setup.data = data; if ($("setupSheet").classList.contains("open")) renderSetup(); }
+        paintAsks();
+      });
+    }, ASK_TICK_MS) : 0;
   }
   function paintLocks() { LOCK_IDS.forEach(function (id) { if (OWN_OFF.indexOf(id) < 0) setOff(id, false); }); }
   function codeLive() { return auth.phase === "code" && Date.now() < auth.expiresAt; }
@@ -3105,7 +3314,7 @@
       $("updateBar").hidden = !on;
       if (!on) return;
       $("updateGo").hidden = !!r.busy;
-      $("updateText").textContent = r.busy ? "작업 중이에요 · 작업이 끝나면 업데이트할 수 있어요" : "누르면 피클이 업데이트해요 · 끝나면 [신뢰하기]를 한 번 눌러 주세요 · 가공 기록은 그대로예요";
+      $("updateText").textContent = r.busy ? "작업 중이에요 · 작업이 끝나면 업데이트할 수 있어요" : "누르면 피클이 업데이트해요 · 끝나면 앱 화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 한 번 눌러 주세요 · 가공 기록은 그대로예요";
       if (r.busy) setTimeout(loadUpdate, UPDATE_POLL);
     });
   }
@@ -3468,7 +3677,7 @@
       var left = Math.max(0, Math.round((auth.expiresAt - Date.now()) / 1000));
       var mm = ("0" + Math.floor(left / 60)).slice(-2), ss = ("0" + (left % 60)).slice(-2);
       $("codeNote").textContent = left > 0
-        ? "catmad.kr 화면에 위 코드를 넣고 승인한 뒤 [승인 확인]을 눌러 주세요. 남은 시간 " + mm + ":" + ss
+        ? "catmad.kr 화면에서 구글로 로그인하고 위 코드를 넣어 승인해 주세요. 돌아오면 저절로 연결돼요. 남은 시간 " + mm + ":" + ss
         : "코드가 만료되었어요. [로그인 코드 받기]를 다시 눌러 주세요.";
       var msg = $("authMsg");
       msg.hidden = !auth.msg;
@@ -3953,8 +4162,9 @@
     var r = setupRates();
     var p = (d && d.prefs) || {};
     var why = !(d && d.ok) ? "상태를 불러온 뒤 시작할 수 있어요."
+      : unsaved("contact") ? "바꾼 연락처가 아직 저장되지 않았어요."
       : !d.reported ? "먼저 [상태 새로고침]으로 피클이 지금 상태를 읽어 오게 해 주세요."
-      : (d.contact && (d.contact.missing || []).length) ? "연락처를 먼저 넣어 주세요 — 맞춤설정 «스피드고»의 상점명·A/S 전화번호·A/S 안내문."
+      : (d.contact && (d.contact.missing || []).length) ? "연락처를 먼저 넣어 주세요 — 맞춤설정 «더 보기» → «스피드고»의 상점명·A/S 전화번호·A/S 안내문."
       : !d.prefs_saved ? "먼저 판매가 배수를 확인하고 [배수 저장]을 눌러 주세요."
       : (r.error || r.rate !== Number(p.rate) || r.add !== Number(p.add_price)
          || setupMarketsSig(r.markets) !== setupMarketsSig(p.markets)) ? "바꾼 배수를 먼저 [배수 저장] 해 주세요."
@@ -4058,36 +4268,36 @@
 
   // 대표 템플릿 연락처(맞춤설정 «스피드고» 단락) — setup prefs 의 contact 로 저장
   var SP_AS_DEFAULT = "상품 수령 후 7일 이내 문의 주시면 빠르게 도와드리겠습니다.";
-  function spSay(text, ok) {
-    var m = $("spMsg");
-    m.textContent = text || "";
-    m.className = "msg" + (text ? (ok ? " ok" : " bad") : "");
-    m.hidden = !text;
-  }
   function fillSetupContact(data) {
+    if (unsaved("contact")) return;
     var c = (data && data.ok && data.contact) || {};
     $("spShop").value = c.shop_name || "";
     $("spPhone").value = c.as_phone || "";
     $("spAs").value = c.as_content || SP_AS_DEFAULT;
   }
   function loadSetupContact() {
-    spSay("");
     return api("api/setup/status").then(function (data) {
       if (data && data.ok) { setup.data = data; loadNext(); }
       fillSetupContact(data);
+      paintSums();
     });
   }
-  function saveSetupContact() {
-    var body = { shop_name: $("spShop").value.trim(), as_phone: $("spPhone").value.trim(), as_content: $("spAs").value.trim() };
-    if (!body.shop_name || !body.as_phone || !body.as_content) { spSay("상점명·A/S 전화번호·A/S 안내문을 모두 넣어 주세요."); return; }
-    $("spSave").disabled = true;
-    api("api/setup/prefs", { method: "POST", body: { contact: body } }).then(function (data) {
-      $("spSave").disabled = false;
-      if (!(data && data.ok)) { spSay((data && data.error) || "저장하지 못했어요."); return; }
-      setup.data = data;
-      fillSetupContact(data);
-      spSay("연락처를 저장했어요.", true);
-    });
+  var SP_FIELDS = { spShop: "shop_name", spPhone: "as_phone", spAs: "as_content" };
+  // 서버 값을 알면 다른 칸도 함께 — 처음부터 적혀 있는 기본 안내문도 이때 저장된다
+  function readContact(touched) {
+    var bad = {}, body = {}, known = setup.data && setup.data.ok && setup.data.contact;
+    for (var id in SP_FIELDS) {
+      var v = $(id).value.trim(), key = SP_FIELDS[id];
+      if (!touched[id] && (!known || !v)) continue;
+      if (!v) bad[id] = "비워 둘 수 없어요";
+      else if (id === "spPhone" && !(v.length >= 9 && v.length <= 13 && /^\d{2,4}(-?\d{3,4}){1,2}$/.test(v))) bad[id] = "010-1234-5678 처럼 넣어 주세요";
+      else if (!known || known[key] !== v) body[key] = v;
+    }
+    return { bad: bad, body: anyKey(body) ? { contact: body } : null };
+  }
+  function doneContact(data) {
+    setup.data = data;
+    if ($("setupSheet").classList.contains("open")) renderSetup();
   }
 
   function saveRatePick() {
@@ -5237,7 +5447,7 @@
     $("cleanLast").textContent = d ? cleanLastText(d.last) : "";
     var preview = !!(d && d.last && d.last.dry_run);
     $("cleanBanner").hidden = !(on && (!d.confirmed || space.wait));
-    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클이 지우는 중이에요."
+    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클 채팅을 확인해 주세요."
       : preview ? "처음엔 미리보기만 해요 — 지울 대상: " + cleanTargets(d.last)
         : "처음엔 미리보기만 해요 — 다음 세트 전에 미리보기를 돌려요.";
     $("cleanConfirm").hidden = !preview || !!space.wait;
@@ -5716,7 +5926,7 @@
           sendState.done = true;
           loadSendStatus();
           curation.sel = {};
-          sendSay((Number(data.count) || items.length) + "건 전송 요청함 — 피클이 스피드고로 보내는 중이에요.", "ok");
+          sendSay((Number(data.count) || items.length) + "건 전송 요청함 — 피클 채팅을 확인해 주세요.", "ok");
           renderCuration();
           curSendPlan();
         } else if (data && data.code === "MISSING_FIELDS") {
@@ -5789,7 +5999,7 @@
           if (up[sid(x.id)]) { x.send_state = "queued"; delete curation.sel[sid(x.id)]; }
         });
         loadSendStatus();
-        toast(fmt(Number(data.count) || ready.length) + "건 전송 시작" + (left ? " · 필수값이 빠진 " + left + "건은 남겨 뒀어요" : ""));
+        toast(fmt(Number(data.count) || ready.length) + "건 전송을 피클에 보냈어요" + (left ? " · 필수값이 빠진 " + left + "건은 남겨 뒀어요" : ""));
       } else if (data && data.code === "MISSING_FIELDS") {
         var miss = {};
         (data.items || []).forEach(function (x) { miss[sid(x.id)] = x.missing || []; });
@@ -6324,14 +6534,7 @@
         toast(auth.msg);
         return;
       }
-      auth.phase = "code";
-      auth.userCode = data.user_code;
-      resetCopyBtn();
-      auth.interval = Math.max(2, Number(data.interval) || 3);
-      auth.expiresAt = Date.now() + (Number(data.expires_in) || 600) * 1000;
-      auth.msg = "";
-      renderOnboard(true);
-      startPolling();
+      authCode(data);
     });
   }
 
@@ -6339,6 +6542,7 @@
     stopPolling();
     pollTimer = setInterval(function () {
       if (auth.phase !== "code") return stopPolling();
+      if (document.hidden) return;             // 돌아오면 wake 가 바로 확인한다
       if (Date.now() > auth.expiresAt) {
         auth.msg = "코드가 만료되었어요. [로그인 코드 받기]를 다시 눌러 주세요.";
         auth.msgKind = "warn";
@@ -6357,20 +6561,43 @@
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   }
 
+  // 승인하러 간 사이 앱이 닫혔다 다시 열려도 받아 둔 코드로 이어 간다(새 코드를 또 받지 않게)
+  function resumeAuth() {
+    auth.resumed = true;
+    api("api/auth/poll", { method: "POST", body: {} }).then(function (data) {
+      if (auth.phase !== "idle" || !data.ok) return;
+      if (data.status === "approved") return authApproved();
+      if (data.status !== "pending" || !data.user_code) return;
+      auth.done = false;
+      authCode(data);
+    });
+  }
+  function authCode(data) {
+    auth.phase = "code";
+    auth.userCode = data.user_code;
+    resetCopyBtn();
+    auth.interval = Math.max(2, Number(data.interval) || 3);
+    auth.expiresAt = Date.now() + (Number(data.expires_in) || 600) * 1000;
+    auth.msg = "";
+    renderOnboard(true);
+    startPolling();
+  }
+  function authApproved() {
+    auth.done = true;
+    auth.phase = "idle";
+    auth.userCode = "";
+    stopPolling();
+    return loadMe(true).then(function () {
+      renderOnboard(true);
+      if (linkSure()) openDone();
+      else toast("연결되었습니다");        // 승인은 됐지만 상태를 못 읽었다 — 모르는 값으로 팝업을 채우지 않는다
+    });
+  }
+
   function pollOnce(silent) {
     api("api/auth/poll", { method: "POST", body: {} }).then(function (data) {
       if (auth.done) return;                 // 자동 확인과 [승인 확인]이 겹쳐도 승인은 한 번만 처리한다
-      if (data.ok && data.status === "approved") {
-        auth.done = true;
-        auth.phase = "idle";
-        auth.userCode = "";
-        stopPolling();
-        return loadMe(true).then(function () {
-          renderOnboard(true);
-          if (linkSure()) openDone();
-          else toast("연결되었습니다");        // 승인은 됐지만 상태를 못 읽었다 — 모르는 값으로 팝업을 채우지 않는다
-        });
-      }
+      if (data.ok && data.status === "approved") return authApproved();
       if (data.ok && data.status === "pending") {
         if (!silent) toast("아직 승인 전입니다");
         return;
@@ -6384,11 +6611,14 @@
         return renderOnboard(true);
       }
       if (!data.ok && data.code === "NO_PENDING") {
-        auth.phase = "idle";
-        auth.msg = data.error || "";
-        auth.msgKind = "warn";
         stopPolling();
-        return renderOnboard(true);
+        return loadMe(true).then(function () {        // 피클이 먼저 승인을 확인했을 수 있다
+          if (linkSure()) return authApproved();
+          auth.phase = "idle";
+          auth.msg = data.error || "";
+          auth.msgKind = "warn";
+          renderOnboard(true);
+        });
       }
       auth.msg = data.error || "승인 확인이 잠시 안 됩니다. 다시 눌러 주세요.";
       auth.msgKind = "warn";
@@ -6479,10 +6709,10 @@
   // Google Flow 사용 — 썸네일 생성 엔진 한 가지 값.
   //  켜짐(기본): Flow 로 먼저 만들고, 생성 오류·차단이면 자체 AI(피클·뮤즈)가 대신 만든다.
   //  꺼짐: 처음부터 자체 AI 로 만든다.
-  // 기기(localStorage)에 바로 남기고 서버(api/settings)에도 같이 보낸다 — 다음 실행·자동 루프는
+  // 서버(api/settings)에 저장되면 기기(localStorage)에도 남긴다 — 다음 실행·자동 루프는
   // 서버 값(api/load · api/schedule 의 settings.use_flow)을 읽는다. 뮤즈도 같은 이름을 쓴다.
   var FLOW_DEFAULT = true;
-  var flow = { on: FLOW_DEFAULT, busy: false };
+  var flow = { on: FLOW_DEFAULT, saved: FLOW_DEFAULT };         // saved = 서버에 있는 값
 
   function flowFromLocal() {
     var v = synced.get(LS.useFlow);
@@ -6494,7 +6724,7 @@
   function flowAdopt(data) {
     var s = (data && data.settings) || null;
     if (!s || typeof s.use_flow !== "boolean" || !s.updated_at) return false;
-    flow.on = s.use_flow;
+    flow.on = flow.saved = s.use_flow;
     synced.set(LS.useFlow, s.use_flow ? "1" : "0");
     return true;
   }
@@ -6507,27 +6737,8 @@
     var sub = $("fFlowSub");
     if (sub) sub.textContent = flowLabel();
   }
-  function flowSave(on) {
-    if (flow.busy) return;
-    flow.busy = true;
-    api("api/settings", { method: "POST", body: { use_flow: !!on } }).then(function (data) {
-      flow.busy = false;
-      if (data && data.ok) { flowAdopt(data); paintFlow(); return; }
-      // 연결 전·보기 전용 화면에서는 서버에 못 보낸다 — 기기 값으로 계속 쓴다.
-      if (data && data.code === "NO_USER") return;
-      toast("Google Flow 설정은 기기에만 저장했어요 (서버 연결 없음)");
-    });
-  }
-  function setFlow(on) {
-    flow.on = !!on;
-    synced.set(LS.useFlow, flow.on ? "1" : "0");
-    paintFlow();
-    toast(flow.on ? "Google Flow · 켬 (Flow 먼저)" : "Google Flow · 끔 (피클·뮤즈로 바로)");
-    flowSave(flow.on);
-  }
-
   // 맞춤설정 값(상품명 byte·금칙어·상단 배너) — 서버 app_settings 한곳. api/load 의 settings 로 시작하고
-  // 시트 [저장] 때 바뀐 것만 api/settings 로 보낸다(가공하는 피클이 같은 값을 읽는다 · 기기에는 두지 않는다).
+  // 바꿀 때마다 바뀐 것만 api/settings 로 보낸다(가공하는 피클이 같은 값을 읽는다 · 기기에는 두지 않는다).
   var CSET_DEFAULT = { name_src_bytes: 50, name_out_bytes: 60, ban_filter: true, banner_style: "ai_auto",
     banner_font: "Pretendard", banner_color: "auto", auto_send: false, strip_supplier_top_banner: true,
     gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic" };
@@ -6682,7 +6893,7 @@
         dot.style.setProperty("--dot", p[1]);
         dot.style.setProperty("--dot-ink", inkOn(p[1]));
         b.appendChild(dot);
-        b.addEventListener("click", function () { cdraft.banner_color = p[1]; paintBanner(); });
+        b.addEventListener("click", function () { setCset("fBannerColor", "banner_color", p[1], paintBanner); });
         pal.appendChild(b);
         bannerShow.dots.push([b, dot, p[1]]);
       });
@@ -6750,7 +6961,7 @@
           if (icon) { var pic = el("span"); pic.innerHTML = icon(key); b.appendChild(pic); }
           b.appendChild(el("span", null, name));
         }
-        b.addEventListener("click", function () { cdraft[field] = key; paintGiftPhoto(); });
+        b.addEventListener("click", function () { setCset("fGiftPhoto", field, key, paintGiftPhoto); });
         box.appendChild(b);
         return [key, b];
       });
@@ -6779,13 +6990,15 @@
     $("fTopStripSub").textContent = cdraft.strip_supplier_top_banner ? "상세 맨 위 다른 상품·스토어 홍보를 빼요"
       : "꺼짐 — 공급사 상세를 그대로 둬요";
   }
+  // 마켓에 나가는 값이라 고른 값이 아니라 «저장된 값»을 보인다
   function paintAutoSend() {
-    $("fAutoSend").setAttribute("aria-checked", cdraft.auto_send ? "true" : "false");
-    $("fAutoSendSub").textContent = cdraft.auto_send ? "켬 — 가공 끝나는 대로 보내요 · «같은 타겟» 사은품은 확인하게 남겨요"
+    $("fAutoSend").setAttribute("aria-checked", cset.auto_send ? "true" : "false");
+    $("fAutoSendSub").textContent = cset.auto_send ? "켬 — 가공 끝나는 대로 보내요 · «같은 타겟» 사은품은 확인하게 남겨요"
       : "꺼짐 — 검수 뒤 [선택 전송]으로 보내요";
   }
 
   function initSheetValues() {
+    if (unsaved("cset")) return;                  // 못 저장한 값을 지우지 않는다
     for (var k in CSET_DEFAULT) cdraft[k] = cset[k];
     $("fSrcBytes").value = String(cdraft.name_src_bytes);
     $("fOutBytes").value = String(cdraft.name_out_bytes);
@@ -6799,19 +7012,99 @@
     paintBanner();
   }
 
-  function bytesFrom(value) {
-    var n = Number(value);
-    return String(value).trim() !== "" && n === Math.round(n) && n >= 20 && n <= 100 ? n : null;
+  // ---------- 자동 저장 ----------
+  // 저장 창구마다 하나 — 스위치·선택은 바로, 글자·숫자는 입력이 멈추거나 칸을 벗어날 때. 저장 중에 또 바꾸면 끝난 뒤 마지막 값으로 한 번 더.
+  // 못 저장한 값은 칸에 그대로 두고(touched) 그 칸에 알린다. read(touched) → {body: 바뀐 값만 또는 null, bad: {칸: 까닭}}
+  function saver(read, path, done) { return { read: read, path: path, done: done, touched: {}, timer: 0, busy: false, again: false }; }
+  var savers = {
+    cset: saver(readCset, "api/settings", doneCset),
+    filter: saver(readFilter, "api/sourcing/filter", doneFilter),
+    gift: saver(readGift, "api/gift/settings/save", doneGift),
+    contact: saver(readContact, "api/setup/prefs", doneContact)
+  };
+  function anyKey(o) { for (var k in o) return true; return false; }
+  function unsaved(key) { return savers[key].busy || anyKey(savers[key].touched); }
+  function autosave(key, id, typing) {
+    var s = savers[key];
+    if (id) { s.touched[id] = true; fieldSay(id, ""); }
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = typing ? setTimeout(function () { s.timer = 0; if (savers[key] === s) autosave(key); }, LOOP_SAVE_DELAY) || 0 : 0;
+    if (typing) return;
+    if (s.busy) { s.again = true; return; }
+    var got = s.read(s.touched), sent = [];
+    Object.keys(s.touched).forEach(function (t) {
+      if (got.bad[t]) return fieldSay(t, got.bad[t], "bad");
+      sent.push(t);
+      delete s.touched[t];
+    });
+    if (!got.body) return;
+    s.busy = true;
+    api(s.path, { method: "POST", body: got.body }).then(function (data) {
+      if (savers[key] !== s) return;
+      s.busy = false;
+      var ok = !!(data && data.ok), why = data && data.code === "BAD_REQUEST" && clean(data.error, 80);
+      sent.forEach(function (t) {
+        if (s.touched[t]) return;                // 그 사이 또 바꾼 칸 — 다음 저장이 말한다
+        if (!ok && t === "fAutoSend" && got.body.auto_send) {      // 켜기는 남겨 두지 않는다 — 나중에 다른 값과 함께 몰래 켜지지 않게
+          cdraft.auto_send = false;
+          return fieldSay(t, "켜지 못했어요 · 다시 눌러 주세요", "no");
+        }
+        if (!ok) s.touched[t] = true;
+        if (ok) fieldSay(t, "저장됨", "ok");
+        else fieldSay(t, why || "저장 못 했어요 ·", why ? "bad" : "fail", key);
+      });
+      if (ok) s.done(data, got.body);
+      paintSums();
+      if (s.again) { s.again = false; autosave(key); }
+    });
   }
-  // 시트 칸 → 서버로 보낼 바뀐 값(틀린 칸이 있으면 { error })
-  function sheetSettingsBody() {
-    var src = bytesFrom($("fSrcBytes").value), out = bytesFrom($("fOutBytes").value);
-    if (src === null || out === null) return { error: "상품명 byte 는 20~100 사이 정수예요." };
-    cdraft.name_src_bytes = src;
-    cdraft.name_out_bytes = out;
-    var body = {}, any = false;
-    for (var k in CSET_DEFAULT) if (cdraft[k] !== cset[k]) { body[k] = cdraft[k]; any = true; }
-    return any ? body : null;
+  function fieldSay(id, text, kind, key) {
+    var n = $(id + "Say"), box = $(id);           // 버튼 묶음(추가 상품 사진)은 칸이 따로 없다
+    n.hidden = !text;
+    n.className = "fsay" + (kind ? " " + kind : "");
+    n.textContent = text;
+    if (box && kind === "bad") box.setAttribute("aria-invalid", "true");
+    else if (box) box.removeAttribute("aria-invalid");
+    if (kind === "fail") {
+      var again = el("button", "lnkbtn", "다시");
+      again.type = "button";
+      again.addEventListener("click", function () { autosave(key); });
+      n.appendChild(again);
+    }
+    if (kind === "ok") setTimeout(function () { if (n.className === "fsay ok") n.hidden = true; }, 2000);
+    var acc = n.closest && n.closest(".acc");                  // 접어 두어도 못 저장한 값이 있다는 걸 알 수 있게
+    if (acc) acc.classList.toggle("unsaved", !!acc.querySelector(".fsay.bad, .fsay.fail"));
+  }
+  // 빈 칸 = null · 정수가 아니거나 범위 밖 = NaN
+  function wholeFrom(id, low, high) {
+    var n = $(id), raw = String(n.value).trim();
+    if (!raw && !(n.validity && n.validity.badInput)) return null;
+    var v = Number(raw || NaN);
+    return v === Math.round(v) && v >= low && v <= high ? v : NaN;
+  }
+  function setCset(id, field, value, paint, typing) {
+    cdraft[field] = value;
+    paint();
+    paintSums();
+    autosave("cset", id, typing);
+  }
+  function readCset(touched) {
+    var bad = {}, body = {};
+    [["fSrcBytes", "name_src_bytes"], ["fOutBytes", "name_out_bytes"]].forEach(function (f) {
+      if (!touched[f[0]]) return;
+      var v = wholeFrom(f[0], 20, 100);
+      if (v) cdraft[f[1]] = v;
+      else bad[f[0]] = "20~100 사이로 넣어 주세요";
+    });
+    for (var k in CSET_DEFAULT) if (cdraft[k] !== cset[k]) body[k] = cdraft[k];
+    if (flow.on !== flow.saved) body.use_flow = flow.on;
+    return { bad: bad, body: anyKey(body) ? body : null };
+  }
+  function doneCset(data, body) {
+    csetAdopt(body);
+    csetAdopt(data.settings);
+    paintAutoSend();
+    if ("use_flow" in body) { flow.saved = body.use_flow; synced.set(LS.useFlow, flow.saved ? "1" : "0"); }
   }
 
   // 옛 기기 저장(배너 모드·문구·색) → 서버로 한 번 옮기고 지운다. 서버에 이미 배너를 정해 두었으면 지우기만.
@@ -6832,7 +7125,47 @@
     });
   }
 
-  // ---------- 맞춤설정 시트 ----------
+  // ---------- 맞춤설정 묶음 — 한 줄(지금 값)로 접고 하나만 펼친다 ----------
+  var MORE_GROUPS = ["grpEngine", "grpSpeedgo"];
+  var GROUPS = ["grpFilter", "grpName", "grpPhoto", "grpBanner", "grpGift", "grpSend"].concat(MORE_GROUPS);
+  function showMore(on) {
+    $("setMore").hidden = !on;
+    $("setMoreBtn").setAttribute("aria-expanded", on ? "true" : "false");
+  }
+  function openGroup(id) {
+    GROUPS.forEach(function (g) {
+      $(g + "Body").hidden = g !== id;
+      $(g + "Btn").setAttribute("aria-expanded", g === id ? "true" : "false");
+    });
+    if (MORE_GROUPS.indexOf(id) >= 0) showMore(true);
+  }
+  function tapGroup(id) {
+    var btn = $(id + "Btn"), at = btn.getBoundingClientRect().top;
+    openGroup(btn.getAttribute("aria-expanded") === "true" ? "" : id);
+    window.scrollBy(0, btn.getBoundingClientRect().top - at);       // 위 묶음이 접혀도 누른 줄이 제자리에 있게
+  }
+  // 다른 화면에서 특정 설정으로 — 그 묶음을 펼쳐서 연다
+  function goGroup(id) {
+    showTab("set");
+    openGroup(id);
+    $(id).scrollIntoView({ block: "start" });
+  }
+  function onOff(on) { return on ? "켜짐" : "꺼짐"; }
+  function paintSums() {
+    if (!cdraft.banner_style) return;            // 설정 탭을 아직 안 열었다 — 열 때 그린다
+    var f = flt.data, low = f && f.price_min, high = f && f.price_max, g = gifts.gset, n = GIFT_PHOTO_NAMES;
+    var c = setup.data && setup.data.ok && setup.data.contact, won = function (v) { return fmt(v) + "원"; };
+    $("grpFilterSum").textContent = !f ? "" : (low && high ? won(low) + "~" + won(high) : low ? won(low) + "부터" : high ? won(high) + "까지" : "가격 제한 없음")
+      + " · 기본 제외 " + onOff(f.defaults_on);
+    $("grpNameSum").textContent = "최대 " + cdraft.name_out_bytes + "byte · 금칙어 제거 " + onOff(cdraft.ban_filter);
+    $("grpPhotoSum").textContent = [n.spots[cdraft.gift_photo_pos].slice(0, -1), n.sizes[cdraft.gift_photo_size], n.themes[cdraft.gift_photo_theme]].join(" · ");
+    $("grpBannerSum").textContent = labelOf(BANNERS, cdraft.banner_style) + " · 색 " + (cdraft.banner_color === "auto" ? "자동" : cdraft.banner_color)
+      + " · 공급사 홍보 빼기 " + onOff(cdraft.strip_supplier_top_banner);
+    $("grpGiftSum").textContent = !g ? "" : g.active ? "켜짐 · 판매가의 " + g.ratio_pct + "% · 최대 " + won(g.max_price) : "꺼짐";
+    $("grpSendSum").textContent = "자동 전송 " + onOff(cset.auto_send) + (cset.auto_send ? "" : " · 확인하고 보내요");
+    $("grpEngineSum").textContent = flow.on ? "Google Flow 먼저" : "피클·뮤즈로 바로";
+    $("grpSpeedgoSum").textContent = !c ? "연락처 · 처음 세팅" : (c.missing || []).length ? "연락처를 넣어 주세요" : "연락처 저장됨 · " + c.shop_name;
+  }
   // 하루 목표 — 세트 수 숫자 칸(1~25, 자동 작업 카드) · ⛔ 25줄 드롭다운으로 되돌리지 말 것(목록이 너무 길다)
   function goalSetsFrom(value) {
     var n = parseInt(value, 10);
@@ -6845,8 +7178,7 @@
     var sel = $("fPrompt");
     var prompts = marketPrompts().filter(accessible);
     var choice = promptChoice();
-    var keep = sel.getAttribute("data-touched") === "1" ? (sel.value || "") : null;
-    var curId = keep !== null ? keep : ((choice.item && !choice.item.placeholder) ? choice.item.id : "");
+    var curId = (choice.item && !choice.item.placeholder) ? choice.item.id : "";
     var sig = prompts.map(function (p) { return p.id + "|" + (p.title || ""); }).join("~");
     if (sel.getAttribute("data-sig") !== sig || !sel.options || !sel.options.length) {
       sel.innerHTML = "";
@@ -6887,50 +7219,40 @@
   // 연결 · 설정 탭에 들어올 때 — 맞춤설정 값을 서버·기기 값으로 다시 채운다
   function enterSettings() {
     biz.notice = "";
-    $("fPrompt").removeAttribute("data-touched");
     fillPromptSelect();
-
-    $("logoutBtn").hidden = !(me && me.connected);
     initSheetValues();
+    paintSums();
     loadSetupContact();
     loadFilter();
+    if (!gifts.gset) loadGiftSettings();
   }
 
-  function saveSheet() {
-    var cbody = sheetSettingsBody();
-    if (cbody && cbody.error) { toast(cbody.error); return; }
-    var picked = $("fPrompt").value || "";
-    saveSettings({
-      sets: settings.sets,
-      goal: settings.goal,
-      rest: settings.rest,
-      prompt: picked
-    });
-    var flowOn = $("fFlow").getAttribute("aria-checked") === "true";
-    synced.set(LS.useFlow, flowOn ? "1" : "0");
-    if (flowOn !== flow.on) { flow.on = flowOn; flowSave(flowOn); }
-    if (cbody) {
-      csetAdopt(cbody);
-      api("api/settings", { method: "POST", body: cbody }).then(function (data) {
-        if (data && data.ok) { csetAdopt(data.settings); return; }
-        if (data && data.code === "NO_USER") return;
-        toast((data && data.error) || "맞춤설정을 서버에 저장하지 못했어요");
-      });
-    }
-    if (!picked) {
-      // 저장값을 비우면 다시 기본 프롬프트로 자동 선택된다
-      synced.set(LS.selected, null);
-      synced.set(LS.prompt, null);
-    }
+  // 쓸 프롬프트 — 서버가 아니라 이 앱의 저장소에 남는다(비우면 다시 기본 프롬프트로 자동 선택)
+  function savePrompt() {
+    var id = $("fPrompt").value || null;
+    synced.set(LS.selected, id);
+    synced.set(LS.prompt, id);
+    settings.prompt = id || DEF.prompt;
     render();
-    toast("저장했습니다");
+    fillPromptSelect();
+    fieldSay("fPrompt", "저장됨", "ok");
   }
 
+  function closeAutoSend() { $("autoSendSheet").classList.remove("open"); }
+  function closeOut() { $("outSheet").classList.remove("open"); }
   function logout() {
+    $("outGo").disabled = true;
     api("api/auth/logout", { method: "POST", body: {} }).then(function (data) {
-      toast(data.ok ? "연결을 해제했습니다" : (data.error || "해제하지 못했어요"));
-      if (data.ok) saveMeSnapshot(null);        // 최근 상태 스냅샷도 같이 지운다
-      loadMe(true);
+      $("outGo").disabled = false;
+      giftSay("outErr", data.ok ? "" : clean(data.error) || "해제하지 못했어요. 다시 눌러 주세요.", "bad");
+      if (!data.ok) return;
+      closeOut();
+      saveMeSnapshot(null);                      // 최근 상태 스냅샷도 같이 지운다
+      loadMe(true).then(function () {            // 첫 화면의 «냥허브 연결하고 시작하기»로 바로 이어진다
+        showTab("today");
+        window.scrollTo(0, 0);
+        toast("연결을 해제했어요");
+      });
     });
   }
 
@@ -8407,6 +8729,7 @@
       if (data && typeof data.default_max === "number") { gifts.defMax = data.default_max; gifts.defKnown = true; }
       if (gifts.gset && !gifts.gdraft) gifts.gdraft = { active: !!gifts.gset.active, ratio: gifts.gset.ratio_pct, max: gifts.gset.max_price };
       renderGiftCard();
+      paintSums();
       renderQueue();
       if (gifts.item) renderCurGift();
     });
@@ -8414,34 +8737,40 @@
   function giftCap(price, ratio, max) {
     return Math.min(max, Math.max(gifts.defKnown ? gifts.defMax : 0, Math.floor(price * ratio / 100)));
   }
-  // ---------- 상품 필터(설정) — 값은 냥허브에 저장된다 ----------
+  // ---------- 상품 필터(설정) — 바꾸면 바로 저장 · 값은 냥허브에 저장된다 ----------
+  var flt = { data: null };
   function paintFilter(f) {
+    flt.data = f;
     $("grpFilter").hidden = !f;
-    if (!f) return;
+    if (!f || unsaved("filter")) return;
     $("fltMin").value = f.price_min ? String(f.price_min) : "";
     $("fltMax").value = f.price_max ? String(f.price_max) : "";
     $("fltDef").setAttribute("aria-checked", f.defaults_on ? "true" : "false");
     $("fltBanned").textContent = "내 제외어 " + fmt(f.banned_count || 0) + "개";
   }
   function loadFilter() {
-    giftSay("fltMsg", "");
-    if (!(me && me.connected)) return paintFilter(null);
-    api("api/sourcing/filter").then(function (data) { paintFilter(data && data.ok ? data.filter : null); });
+    if (!(me && me.connected)) return;
+    api("api/sourcing/filter").then(function (data) { paintFilter(data && data.ok ? data.filter : null); paintSums(); });
   }
-  function saveFilter() {
-    var low = Number($("fltMin").value), high = Number($("fltMax").value);
-    if ([low, high].some(function (v) { return v !== Math.round(v) || v < 0 || v > 1e8; })) return giftSay("fltMsg", "가격은 0원부터 1억 원까지 숫자로 넣어 주세요.", "bad");
-    if (high && low > high) return giftSay("fltMsg", "최저가가 최고가보다 커요.", "bad");
-    $("fltSave").disabled = true;
-    giftSay("fltMsg", "저장 중…");
-    api("api/sourcing/filter", { method: "POST", body: { price_min: low, price_max: high, defaults_on: $("fltDef").getAttribute("aria-checked") === "true" } })
-      .then(function (data) {
-        $("fltSave").disabled = false;
-        if (!(data && data.ok)) return giftSay("fltMsg", clean(data && data.error) || "저장하지 못했습니다.", "bad");
-        paintFilter(data.filter);
-        giftSay("fltMsg", "저장했어요 — 앞으로 담는 공급사부터 적용돼요", "ok");
-        loadNext();
-      });
+  function readFilter(touched) {
+    var bad = {}, body = {}, f = flt.data, low = wholeFrom("fltMin", 0, 1e8), high = wholeFrom("fltMax", 0, 1e8);
+    if (!f) return { bad: bad, body: null };
+    if (low !== low) bad.fltMin = "0원~1억 원 숫자로 넣어 주세요";
+    if (high !== high) bad.fltMax = "0원~1억 원 숫자로 넣어 주세요";
+    low = low || 0;
+    high = high || 0;
+    if (!anyKey(bad) && high && low > high) bad[touched.fltMin ? "fltMin" : "fltMax"] = "최저가가 최고가보다 커요";
+    if (!anyKey(bad)) {                          // 한쪽만 틀려도 가격은 둘 다 안 보낸다
+      if (low !== f.price_min) body.price_min = low;
+      if (high !== f.price_max) body.price_max = high;
+    }
+    var def = $("fltDef").getAttribute("aria-checked") === "true";
+    if (def !== f.defaults_on) body.defaults_on = def;
+    return { bad: bad, body: anyKey(body) ? body : null };
+  }
+  function doneFilter(data) {
+    paintFilter(data.filter);
+    loadNext();
   }
   function renderGiftCard() {
     var d = gifts.gdraft;
@@ -8459,35 +8788,35 @@
     var kept = (gifts.gset && gifts.gset.active_items) || 0;       // 설정은 새로 고르는 상품에만 — 이미 붙은 것은 그대로
     $("gsKeep").hidden = !kept;
     $("gsKeep").textContent = kept ? "이미 올린 상품 " + fmt(kept) + "개의 사은품은 그대로 나가요 · 빼려면 전후 비교의 [사은품 빼기]" : "";
-    $("gsSave").disabled = gifts.gbusy || !bizId();
   }
   function giftDraftInput() {
-    var r = Number($("gsRatio").value), m = Number($("gsMax").value);
-    if (r === Math.round(r) && r >= 0 && r <= 30) gifts.gdraft.ratio = r;
-    if (m === Math.round(m) && m >= 0 && m <= 100000) gifts.gdraft.max = m;
+    var r = wholeFrom("gsRatio", 0, 30), m = wholeFrom("gsMax", 0, 100000), d = gifts.gdraft;
+    if (!d) return;
+    if (r !== null && r === r) d.ratio = r;
+    if (m !== null && m === m) d.max = m;
+    renderGiftCard();
+    autosave("gift", this.id, true);
+  }
+  function readGift(touched) {
+    var bad = {}, d = gifts.gdraft, g = gifts.gset, id = bizId();
+    if (!d || !g || !id) return { bad: bad, body: null };
+    [["gsRatio", 30, "0~30 사이로 넣어 주세요", "ratio", "ratio_pct"], ["gsMax", 100000, "0~100,000원으로 넣어 주세요", "max", "max_price"]].forEach(function (f) {
+      if (!touched[f[0]]) return;
+      var v = wholeFrom(f[0], 0, f[1]), wrong = v === null || v !== v;
+      if (wrong) bad[f[0]] = f[2];
+      d[f[3]] = wrong ? g[f[4]] : v;             // 틀린 칸은 저장된 값으로 친다
+    });
+    var same = d.active === !!g.active && d.ratio === g.ratio_pct && d.max === g.max_price;
+    return { bad: bad, body: same ? null : { biz_id: id, active: d.active, ratio_pct: d.ratio, max_price: d.max, min_price: g.min_price || 0 } };
+  }
+  function doneGift(data, body) {
+    if (body.biz_id !== bizId()) return;         // 그 사이 사업자를 바꿨다
+    gifts.gset = data.settings;
     renderGiftCard();
   }
-  function saveGiftSettings() {
-    var d = gifts.gdraft, id = bizId();
-    if (!d || !id || gifts.gbusy) return;
-    var r = Number($("gsRatio").value), m = Number($("gsMax").value);
-    if (r !== Math.round(r) || r < 0 || r > 30 || m !== Math.round(m) || m < 0 || m > 100000) {
-      return giftSay("gsMsg", "비율은 0~30%, 최대 금액은 0~100,000원으로 넣어 주세요.", "bad");
-    }
-    gifts.gbusy = true;
-    giftSay("gsMsg", "저장 중…");
-    renderGiftCard();
-    api("api/gift/settings/save", { method: "POST", body: { biz_id: id, active: d.active, ratio_pct: r, max_price: m,
-      min_price: (gifts.gset && gifts.gset.min_price) || 0 } }).then(function (data) {
-      gifts.gbusy = false;
-      if (data && data.ok) {
-        gifts.gset = data.settings;
-        giftSay("gsMsg", "저장했어요 — 다음 가공부터 적용돼요", "ok");
-      } else {
-        giftSay("gsMsg", clean(data && data.error) || "저장하지 못했습니다.", "bad");
-      }
-      renderGiftCard();
-    });
+  function dropGiftSettings() {
+    gifts.gset = gifts.gdraft = null;
+    $("grpGift").hidden = true;
   }
   // 이 공급사에 사은품을 붙이나 — 켜기/끄기는 전체 설정 하나 · 묶음배송 불가·«후보 없음(자동)»은 저절로 빠진다
   function giftOnFor(supplierId) {
@@ -9814,6 +10143,8 @@
   }
 
   bindLock();                             // 플랫폼 링크 처리보다 먼저 — 잠긴 prompt: 링크가 다리로 새지 않게
+  document.addEventListener("click", askGuard, true);
+  document.addEventListener("click", askSent);
   NyangPlatform.bind();
   loadPendingBuy();                       // api/sets 응답(비동기)보다 먼저 — 결제 확인 중 구매를 이어 받는다
 
@@ -9860,8 +10191,13 @@
   document.addEventListener("click", function () {
     if (top.open) setTopOpen(false);
   });
-  $("saveBtn").addEventListener("click", saveSheet);
-  $("logoutBtn").addEventListener("click", logout);
+  $("logoutBtn").addEventListener("click", function () { $("outErr").hidden = true; $("outSheet").classList.add("open"); });
+  $("outGo").addEventListener("click", logout);
+  $("outNo").addEventListener("click", closeOut);
+  $("outScrim").addEventListener("click", closeOut);
+  GROUPS.forEach(function (g) { $(g + "Btn").addEventListener("click", function () { tapGroup(g); }); });
+  $("setMoreBtn").addEventListener("click", function () { showMore(this.getAttribute("aria-expanded") !== "true"); });
+  $("giftSetGo").addEventListener("click", function () { goGroup("grpGift"); });
   $("startAuthBtn").addEventListener("click", startAuth);
   $("copyCodeBtn").addEventListener("click", onCopyCode);
   $("invCopy").addEventListener("click", function () { copyInvite("invCopyLabel", "복사", sets.data.invite.code); });
@@ -9879,12 +10215,12 @@
   // 쓸 프롬프트 드롭다운을 누를 때 목록을 새로 받는다(맞춤설정을 열 때마다는 안 부른다)
   $("fPrompt").addEventListener("pointerdown", function () { refreshPrompts(); });
   $("fPrompt").addEventListener("focus", function () { refreshPrompts(); });
-  $("fPrompt").addEventListener("change", function () { this.setAttribute("data-touched", "1"); });
+  $("fPrompt").addEventListener("change", savePrompt);
   $("marketClose").addEventListener("click", closeMarket);
   $("mkFree").addEventListener("click", function () { setMarketView(!marketView.free, marketView.unowned, marketView.price); });
   $("mkNew").addEventListener("click", function () { setMarketView(marketView.free, !marketView.unowned, marketView.price); });
   $("mkPrice").addEventListener("click", function () { setMarketView(marketView.free, marketView.unowned, (marketView.price + 1) % 3); });
-  $("setupOpen").addEventListener("click", openSetup);
+  $("setupOpen").addEventListener("click", function () { autosave("contact"); openSetup(); });
   $("guideGo").addEventListener("click", nextGo);
   $("guideSkip").addEventListener("click", function () { loadNext(next.data.step); });
   $("liveCard").addEventListener("click", openLive);
@@ -9896,44 +10232,51 @@
   $("setupClose").addEventListener("click", closeSetup);
   $("setupScrim").addEventListener("click", closeSetup);
   $("setupSave").addEventListener("click", saveSetupPrefs);
-  $("spSave").addEventListener("click", saveSetupContact);
+  [["contact", ["spShop", "spPhone", "spAs"]], ["filter", ["fltMin", "fltMax"]], ["cset", ["fSrcBytes", "fOutBytes"]]].forEach(function (g) {
+    g[1].forEach(function (id) {
+      $(id).addEventListener("input", function () { autosave(g[0], id, true); });
+      $(id).addEventListener("change", function () { autosave(g[0], id); });
+    });
+  });
   $("setupRate").addEventListener("input", renderSetupPreview);
   $("setupAdd").addEventListener("input", renderSetupPreview);
   $("marketScrim").addEventListener("click", closeMarket);
 
+  function tapped(node) { return node.getAttribute("aria-checked") !== "true"; }
   $("fFlow").addEventListener("click", function () {
-    setFlow(this.getAttribute("aria-checked") !== "true");
+    flow.on = tapped(this);
+    paintFlow();
+    paintSums();
+    autosave("cset", "fFlow");
   });
-  $("fBan").addEventListener("click", function () {
-    cdraft.ban_filter = this.getAttribute("aria-checked") !== "true";
-    paintBan();
-  });
-  $("fTopStrip").addEventListener("click", function () {
-    cdraft.strip_supplier_top_banner = this.getAttribute("aria-checked") !== "true";
-    paintTopStrip();
-  });
+  $("fBan").addEventListener("click", function () { setCset("fBan", "ban_filter", tapped(this), paintBan); });
+  $("fTopStrip").addEventListener("click", function () { setCset("fTopStrip", "strip_supplier_top_banner", tapped(this), paintTopStrip); });
   $("fAutoSend").addEventListener("click", function () {
-    cdraft.auto_send = this.getAttribute("aria-checked") !== "true";
-    paintAutoSend();
+    if (tapped(this)) $("autoSendSheet").classList.add("open");
+    else setCset("fAutoSend", "auto_send", false, paintAutoSend);
   });
-  $("fBannerStyle").addEventListener("change", function () { cdraft.banner_style = this.value; paintBanner(); });
-  $("fBannerFont").addEventListener("change", function () { cdraft.banner_font = this.value; paintBanner(); });
-  $("fBannerColor").addEventListener("input", function () {
-    if (/^#[0-9a-fA-F]{6}$/.test(this.value)) { cdraft.banner_color = this.value.toUpperCase(); paintBanner(); }
+  $("autoSendYes").addEventListener("click", function () { closeAutoSend(); setCset("fAutoSend", "auto_send", true, paintAutoSend); });
+  $("autoSendNo").addEventListener("click", closeAutoSend);
+  $("autoSendScrim").addEventListener("click", closeAutoSend);
+  $("fBannerStyle").addEventListener("change", function () { setCset("fBannerStyle", "banner_style", this.value, paintBanner); });
+  $("fBannerFont").addEventListener("change", function () { setCset("fBannerStyle", "banner_font", this.value, paintBanner); });
+  $("fBannerColor").addEventListener("input", function () {       // 색 고르개는 끄는 동안 계속 온다
+    if (/^#[0-9a-fA-F]{6}$/.test(this.value)) setCset("fBannerColor", "banner_color", this.value.toUpperCase(), paintBanner, true);
   });
-  $("fBannerAuto").addEventListener("click", function () { cdraft.banner_color = "auto"; paintBanner(); });
-  $("fBannerColorReset").addEventListener("click", function () { cdraft.banner_color = "auto"; paintBanner(); });
-
-
-  // ---------- 2차 이벤트 ----------
+  $("fBannerColor").addEventListener("change", function () { autosave("cset", "fBannerColor"); });
+  ["fBannerAuto", "fBannerColorReset"].forEach(function (id) {
+    $(id).addEventListener("click", function () { setCset("fBannerColor", "banner_color", "auto", paintBanner); });
+  });
   $("bizSel").addEventListener("change", function () {
     synced.set(LS.bizId, this.value);
     biz.error = "";
     biz.notice = "";
     paintBizNote();
     syncCuration(true);
-    gifts.sup = {};                 // 사업자가 바뀌면 공급사 사은품도 그 사업자 것으로 다시 읽는다
+    gifts.sup = {};                 // 사업자가 바뀌면 공급사 사은품·사은품 설정도 그 사업자 것으로 다시 읽는다
     gifts.supAt = 0;
+    dropGiftSettings();
+    loadGiftSuppliers(true);
   });
   $("probeBizBtn").addEventListener("click", function () {
     toast("2차 기능을 확인하는 중…");
@@ -10028,10 +10371,17 @@
     stepPrice(src, "srcSortSel", "srcPrice", function () { if ($("srcSheetQ").value.trim()) doSearch(); });
   });
   $("bestPrice").addEventListener("click", function () { stepPrice(best, "bestSoSel", "bestPrice", loadBestAgain); });
-  $("gsSave").addEventListener("click", saveGiftSettings);
-  $("fltSave").addEventListener("click", saveFilter);
-  $("fltDef").addEventListener("click", function () { this.setAttribute("aria-checked", this.getAttribute("aria-checked") === "true" ? "false" : "true"); });
-  $("gsOn").addEventListener("click", function () { if (gifts.gdraft) { gifts.gdraft.active = !gifts.gdraft.active; renderGiftCard(); } });
+  $("fltDef").addEventListener("click", function () {
+    this.setAttribute("aria-checked", tapped(this) ? "true" : "false");
+    autosave("filter", "fltDef");
+  });
+  $("gsOn").addEventListener("click", function () {
+    if (!gifts.gdraft || !bizId()) return;
+    gifts.gdraft.active = !gifts.gdraft.active;
+    renderGiftCard();
+    autosave("gift", "gsOn");
+  });
+  ["gsRatio", "gsMax"].forEach(function (id) { $(id).addEventListener("change", function () { autosave("gift", id); }); });
   $("gsRatio").addEventListener("input", giftDraftInput);
   $("gsMax").addEventListener("input", giftDraftInput);
   $("qaYes").addEventListener("click", queueAskYes);
@@ -10105,31 +10455,42 @@
     renderQueue();
   });
 
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) {
-      loadMe(false);
-      loadNext();
-      loadLoop();                   // 오늘 끝낸 세트·도는 중도 다시
-      loadCleanup();
-      loadUpdate();
-      topKick();                    // 다시 열리면 알약도 지금 상태로 맞춘다
-      queueKick(QUEUE_OLD_MS);
-      livePoll();                   // 라이브 카드도(숨어 있는 동안은 묻지 않았다)
-      if (curation.loaded) syncCuration(true);
-    }
+  function wake() {
+    if (codeLive()) pollOnce(true);
+    loadMe(false);
+    loadNext();
+    loadLoop();                   // 오늘 끝낸 세트·도는 중도 다시
+    loadCleanup();
+    loadUpdate();
+    topKick();                    // 다시 열리면 알약도 지금 상태로 맞춘다
+    queueKick(QUEUE_OLD_MS);
+    livePoll();                   // 라이브 카드도(숨어 있는 동안은 묻지 않았다)
+    if (curation.loaded) syncCuration(true);
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) wake(); });
+  $("trustRetry").addEventListener("click", function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = "확인하는 중…";
+    loadMe(false).then(function () { btn.disabled = false; btn.textContent = "다시 확인"; });
   });
 
   // ---------- 시작 ----------
-  if (boot && boot.schedule) loopAdopt({ ok: true, schedule: boot.schedule });
-  // 서버에 저장된 «Google Flow 사용» 이 있으면 그것을 따름( 없으면 기기 값, 그것도 없으면 켜짐)
-  if (boot && boot.settings) {
-    flow.on = flowFromLocal();
-    flowAdopt({ ok: true, settings: boot.settings });
-    csetAdopt(boot.settings);
-    migrateBannerLocal();
+  function adoptBoot() {
+    if (boot.schedule) loopAdopt({ ok: true, schedule: boot.schedule });
+    // 서버에 저장된 «Google Flow 사용» 이 있으면 그것을 따름( 없으면 기기 값, 그것도 없으면 켜짐)
+    if (boot.settings) {
+      flow.on = flowFromLocal();
+      flowAdopt({ ok: true, settings: boot.settings });
+      csetAdopt(boot.settings);
+      migrateBannerLocal();
+    }
+    $("buildId").textContent = "빌드 " + (boot.build || "—");
   }
-  $("buildId").textContent = "빌드 " + (boot.build || "—");
+  adoptBoot();
+  asks = liveStore(ASK_KEY) || {};
   render();
+  paintAsks();
   // 옛 판이 동기화되는 저장소에 두던 기기 임시값 — 남아 있을 때만 한 번 지운다(없으면 아무것도 안 쓴다)
   [LS.me, LS.liveSeen, LS.liveAsk, LS.sourceQuery, TAB_KEY, INVITE_LATE_KEY].concat(synced.keys("nyangamo.queue_err_dismiss."))
     .forEach(function (k) { synced.set(k, null); });
@@ -10141,6 +10502,7 @@
   loadLoop();
   loadCleanup();
   loadUpdate();
+  setTimeout(function () { if (!trust.on) noServer(); }, TRUST_WAIT_MS);       // 거절 대신 답이 없을 때도 오래 기다리게 하지 않는다
 })();
 </script>
 </body>

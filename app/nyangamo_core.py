@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "3e0df7b7eb33"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "7e778f2beafd"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS speedgo_setup (
     updated_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (x_user, biz)
 );
--- 처음 쓰는 사람 안내(api/next) — 데이터로 알 수 없는 것만 {began, ack[], set_ok, done}
+-- 처음 쓰는 사람 안내(api/next) — 데이터로 알 수 없는 것만 {began, ack[], set_ok, done} · since = 계정을 바꾼 때(그 앞의 기록은 안 센다)
 CREATE TABLE IF NOT EXISTS start_guide (
     x_user     TEXT PRIMARY KEY,
     state_json TEXT NOT NULL DEFAULT '',
@@ -781,6 +781,28 @@ def drop_cache(conn, x_user, drop_ent=False):
     if drop_ent:
         conn.execute("DELETE FROM ent_cache WHERE x_user=?", (x_user,))
     conn.commit()
+
+
+def drop_account(conn, x_user):
+    """연결을 끊거나 새로 이을 때 — 앞 계정에서 받아 둔 목록이 다음 계정 화면에 섞이지 않게 모두 버린다."""
+    for table in ("biz_cache", "sourcing_cache", "gift_cache", "activity_cache"):
+        conn.execute("DELETE FROM %s WHERE x_user=?" % table, (x_user,))
+    _sets_cache.pop(x_user, None)
+    _thumb_prompt_cache.pop(x_user, None)
+    drop_cache(conn, x_user, drop_ent=True)
+
+
+def note_account(conn, x_user, user):
+    """냥허브 계정이 바뀌었으면 «처음 세팅» 단계와 스피드고 점검 결과를 처음부터 다시 센다(가공 기록·연락처·배수는 그대로)."""
+    key, account = "account:" + x_user, _text((user or {}).get("id"), 64)
+    prev = conn.execute("SELECT v FROM app_meta WHERE k=?", (key,)).fetchone()
+    if not account or (prev and prev["v"] == account):
+        return
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", (key, account, now()))
+    if prev:
+        conn.execute("INSERT OR REPLACE INTO start_guide(x_user, state_json, updated_at) VALUES(?,?,?)",
+                     (x_user, json.dumps({"began": now(), "since": now()}), now()))
+        conn.execute("UPDATE speedgo_setup SET state_json='' WHERE x_user=?", (x_user,))
 
 
 def read_ent(conn, x_user):
@@ -1433,6 +1455,7 @@ def save_whoami(conn, x_user, res):
          1 if points is not None else 0,
          now(), token_id, now(), x_user),
     )
+    note_account(conn, x_user, user)
     conn.commit()
 
 
@@ -1523,6 +1546,7 @@ def auth_poll():
                 return jsonify(ok=False, code="BAD_RESPONSE", status="pending", retryable=True,
                                error="승인은 됐지만 토큰을 받지 못했습니다. 다시 확인해 주세요."), 502
             ensure_user(conn, x_user)
+            drop_account(conn, x_user)
             token_id = _text(res.get("token_id"), 64) or None
             conn.execute(
                 "UPDATE user_state SET app_token=?, token_id=COALESCE(?, token_id),"
@@ -1533,7 +1557,6 @@ def auth_poll():
             if isinstance(res.get("user"), dict) or isinstance(res.get("device"), dict):
                 save_whoami(conn, x_user, res)
             conn.execute("DELETE FROM pending_auth WHERE x_user=?", (x_user,))
-            drop_cache(conn, x_user)
             conn.commit()
             return jsonify(ok=True, status="approved", connected=True,
                            entitlement=ent_view(read_ent(conn, x_user)))
@@ -1546,7 +1569,8 @@ def auth_poll():
                 "consumed": "이미 사용된 코드입니다. [로그인 코드 받기]를 다시 눌러 주세요.",
             }[status]
             return jsonify(ok=True, status=status, error=message)
-        return jsonify(ok=True, status="pending")
+        return jsonify(ok=True, status="pending", user_code=_text(pending["user_code"], 32),      # 다시 열린 화면이 같은 코드로 이어 간다
+                       expires_in=max(0, int(pending["expires_at"]) - now()), interval=int(pending["interval_s"] or 3))
     finally:
         conn.close()
 
@@ -1588,7 +1612,7 @@ def auth_logout():
             " points=NULL, points_known=0, whoami_at=0, auth_error=NULL, updated_at=? WHERE x_user=?",
             (now(), x_user))
         conn.execute("DELETE FROM pending_auth WHERE x_user=?", (x_user,))
-        drop_cache(conn, x_user, drop_ent=True)
+        drop_account(conn, x_user)
         conn.commit()
         return jsonify(ok=True, status="logged_out", revoked=revoked,
                        note=None if revoked else (note or "이 기기에서만 연결을 해제했습니다."))
