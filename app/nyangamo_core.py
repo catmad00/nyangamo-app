@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "0444b4bee3ec"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "bbb4cef8c525"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS user_state (
     points_known INTEGER NOT NULL DEFAULT 0,
     whoami_at    INTEGER NOT NULL DEFAULT 0,
     auth_error   TEXT,
+    send_from    INTEGER NOT NULL DEFAULT 0,      -- 전송 카드가 보여 줄 묶음의 시작(새 묶음·[닫기]가 옮긴다)
     created_at   INTEGER NOT NULL DEFAULT 0,
     updated_at   INTEGER NOT NULL DEFAULT 0
 );
@@ -184,6 +185,8 @@ CREATE TABLE IF NOT EXISTS curation_logs (
     sent_markets  TEXT NOT NULL DEFAULT '',       -- {마켓: bool} 마켓별 전송 결과
     send_markets  TEXT NOT NULL DEFAULT '',       -- 재전송할 마켓 목록(비면 켜 둔 마켓 전부)
     sent_at       INTEGER NOT NULL DEFAULT 0,     -- 마지막 전송 결과 시각(7일 정리 기준)
+    market_notes  TEXT NOT NULL DEFAULT '',       -- {마켓: 실패 사유}
+    send_act_at   INTEGER NOT NULL DEFAULT 0,     -- 마지막 전송 소식(시작·결과 ack) 시각
     archived      INTEGER NOT NULL DEFAULT 0,     -- 1 = 목록에서 감춤(지우지 않음)
     gift_item_no  TEXT NOT NULL DEFAULT '',       -- AI 가 고른 사은품(gift_pick) — 이름은 gift_summary · 켜짐은 gift_enabled
     gift_price    INTEGER,
@@ -668,10 +671,16 @@ def migrate(conn):
                       ("sent_markets", "TEXT NOT NULL DEFAULT ''"),
                       ("send_markets", "TEXT NOT NULL DEFAULT ''"),
                       ("sent_at", "INTEGER NOT NULL DEFAULT 0"),
+                      ("market_notes", "TEXT NOT NULL DEFAULT ''"),
+                      ("send_act_at", "INTEGER NOT NULL DEFAULT 0"),
                       ("archived", "INTEGER NOT NULL DEFAULT 0")):
         if name not in cols:
             conn.execute("ALTER TABLE curation_logs ADD COLUMN %s %s" % (name, ddl))
             added = True
+    user_cols = [row["name"] for row in conn.execute("PRAGMA table_info(user_state)").fetchall()]
+    if user_cols and "send_from" not in user_cols:
+        conn.execute("ALTER TABLE user_state ADD COLUMN send_from INTEGER NOT NULL DEFAULT 0")
+        added = True
     if added:
         conn.commit()
     sched_cols = [row["name"] for row in conn.execute("PRAGMA table_info(loop_schedule)").fetchall()]

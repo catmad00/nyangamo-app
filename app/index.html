@@ -115,6 +115,10 @@
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .tabdot{display:inline-block; width:7px; height:7px; margin-left:5px; border-radius:50%; background:var(--ok); vertical-align:1px}
   .tabdot.need{background:var(--warn)}
+  /* 마켓 전송 중 — 탭 점·«대기» 숫자. 깜빡임은 상태 칩과 같은 qpulse */
+  .tabdot.sending, .qf b.sending{background:var(--accent); animation:qpulse 1.8s ease-in-out infinite}
+  .qf b.sending{color:var(--accent-ink); border-radius:999px; padding:1px 6px}
+  @media (prefers-reduced-motion:reduce){ .tabdot.sending, .qf b.sending{animation:none} }
   .tabb[aria-selected="true"]{background:var(--card); color:var(--ink); box-shadow:var(--btn-shadow)}
   .tabpane > .sect:first-child, .tabpane > .sect-h:first-child{margin-top:16px}
   .tabnote{margin:8px 0 0; font-size:var(--fs-sub); color:var(--muted); line-height:1.5}
@@ -214,8 +218,8 @@
   .connbanner b{display:block; font-size:var(--fs-row); font-weight:800}
   .connbanner .cbody span{display:block; margin-top:2px; font-size:var(--fs-sub); color:var(--muted); line-height:1.5}
   .connbanner .btn{flex:1 0 auto}
-  #summary,#setSect{scroll-margin-top:120px}
-  .needconn .js-lock{opacity:.45 !important; pointer-events:auto !important; cursor:not-allowed}
+  #summary,#setSect,#curSendBox,#curationBox{scroll-margin-top:120px}
+  .needconn .js-lock, .sendhold .js-hold{opacity:.45 !important; pointer-events:auto !important; cursor:not-allowed}
 
   /* 공통 카드 */
   .card{background:var(--card); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow)}
@@ -228,6 +232,10 @@
   }
   .sect-h h2{margin:0; font-size:var(--fs-title); font-weight:700; letter-spacing:-.02em}
   .sect-h .lnkbtn{margin-left:auto; padding:6px 0; white-space:nowrap}
+  .sect-h .hublink{margin-left:0; padding:12px 4px; font-size:11px; text-decoration:none}
+  .hublinks{display:flex; gap:8px; margin-top:10px}
+  .hublinks[hidden]{display:none}
+  .hublinks .btn{flex:1 1 0; min-width:0}
   .sect-h .hint{font-size:var(--fs-sub); color:var(--muted); margin-left:auto; text-align:right; font-weight:500}
 
   /* 연결 요약 (포인트·세트권 상시) */
@@ -637,6 +645,7 @@
   .lc-thumb img, .lp-img img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block}
   .lc-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:6px}
   .lc-name{font-size:13.5px; font-weight:700; letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .lc-sub{font-size:11.5px; font-weight:600; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .lc-count{flex:none; display:flex; flex-direction:column; align-items:flex-end; line-height:1.25}
   .lc-count b{font-size:14px}
   .lc-count small{font-size:11px; color:var(--muted); font-weight:700}
@@ -900,7 +909,7 @@
     -webkit-tap-highlight-color:transparent}
   .qf b{font-family:"JetBrains Mono",monospace; font-size:10px; font-weight:800; color:var(--muted)}
   .qf[aria-pressed="true"]{background:var(--accent-soft); border-color:var(--accent); color:var(--accent-text)}
-  .qf[aria-pressed="true"] b{color:var(--accent-text)}
+  .qf[aria-pressed="true"] b:not(.sending){color:var(--accent-text)}
   .qf:active{transform:scale(.97)}
   .qsort{flex:none; white-space:nowrap; cursor:pointer; font-family:inherit; font-size:11.5px; font-weight:800;
     color:var(--muted); background:transparent; border:1.3px solid var(--line); border-radius:999px;
@@ -1274,7 +1283,8 @@
     border-radius:10px; background:var(--bad-soft)}
   .curconfirm p{margin:0 0 8px; font-size:11.5px; font-weight:700; color:var(--bad-ink); line-height:1.5}
   .curconfirmacts{display:flex; gap:6px}
-  .curcard{display:flex; align-items:center; gap:6px; padding:0 10px 0 8px}
+  .curcard{display:flex; flex-wrap:wrap; align-items:center; gap:0 6px; padding:0 10px 0 8px}
+  .curcard > .curmkts{flex:1 0 100%; margin:-6px 0 2px; padding-left:6px; column-gap:1px}
   .curcard.on{background:var(--accent-soft)}
   .curpick{
     flex:none; align-self:center; width:22px; height:22px; border-radius:7px; border:1.4px solid var(--line);
@@ -1290,10 +1300,14 @@
   }
   .curopen:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
   .curfilters{padding:8px 13px 0}
-  .curmkts{display:flex; flex-wrap:wrap; gap:4px; margin-top:4px}
+  .curmkts{display:flex; flex-wrap:wrap; align-items:center; gap:0 4px; margin-top:4px}
   .curmk{font-size:10px; font-weight:700; line-height:1.4; border-radius:999px; padding:1px 7px;
     border:1px solid var(--line); color:var(--muted); background:transparent}
   .curmk.on{background:var(--ok-soft); border-color:var(--ok-soft); color:var(--ok-ink)}
+  /* 보낸 마켓 — 보이는 건 알약, 누르는 칸은 높이 44px */
+  .curgo{display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; text-decoration:none}
+  .curgo .curmk{font-size:11px; padding:3px 9px; border-color:var(--ok-line)}
+  .curgo:focus-visible{outline:2px solid var(--accent); outline-offset:-2px; border-radius:10px}
   .curresend{flex:none; align-self:center; padding:6px 10px; font-size:var(--fs-sub)}
   .curshop{font-size:10px; font-weight:800; color:var(--accent-text); background:var(--accent-soft);
     border-radius:999px; padding:1px 6px; white-space:nowrap; max-width:60%;
@@ -1473,7 +1487,7 @@
       </button>
     </div>
     <nav class="tabbar" id="tabBar" role="tablist" aria-label="화면">
-      <button class="tabb" id="tabBtnToday" type="button" role="tab" data-tab="today" aria-controls="paneToday" aria-selected="true">오늘 작업</button>
+      <button class="tabb" id="tabBtnToday" type="button" role="tab" data-tab="today" aria-controls="paneToday" aria-selected="true">오늘 작업<span class="tabdot sending" id="todayDot" aria-hidden="true" hidden></span></button>
       <button class="tabb" id="tabBtnHub" type="button" role="tab" data-tab="hub" aria-controls="paneHub" aria-selected="false">대기열 · 사은품</button>
       <button class="tabb" id="tabBtnSet" type="button" role="tab" data-tab="set" aria-controls="paneSet" aria-selected="false">연결 · 설정<span class="tabdot" id="setDot" aria-hidden="true" hidden></span></button>
     </nav>
@@ -1504,6 +1518,12 @@
       <span class="lsteps mini" id="liveDots" aria-hidden="true"></span>
     </span>
     <span class="lc-count"><b class="mono" id="liveToday">0/100</b><small class="ltime" id="liveSets"><span class="lspin" aria-hidden="true"></span><span class="mono" id="liveCardClock"></span></small></span>
+  </button>
+
+  <!-- 마켓 전송 중 한 줄 — 가공 카드와 따로(둘 다 돌면 두 장). 아는 값만: 건수와 지난 시간 -->
+  <button class="card livecard" id="sendCard" type="button" title="전송 상세 보기" hidden>
+    <span class="lc-main"><span class="lc-name" id="sendName">마켓 전송 중</span><span class="lc-sub" id="sendCounts"></span></span>
+    <span class="lc-count"><b class="mono" id="sendDone">0/0</b><small class="ltime" id="sendTime"><span class="lspin" aria-hidden="true"></span><span class="mono" id="sendClock"></span></small></span>
   </button>
 
   <div id="deployBanner" class="deploy" hidden>
@@ -1656,7 +1676,7 @@
         <button class="curbtn del" id="curDel" type="button" disabled>선택 삭제</button>
         <span class="cursel" id="curSel">0건</span>
       </div>
-      <!-- [선택 전송] 진행 — 작업 화면 카드 모양(고리 · 상품 카드). 피클이 ack 로 바꾸는 send_state 를 15초마다 읽는다 -->
+      <!-- 전송 상세 — 진행 중 + 닫지 않은 최근 묶음을 서버(api/curation/send-status)에서 되살린다 -->
       <div class="cursendbox" id="curSendBox" hidden>
         <div class="lfoot" id="curSendFoot">
           <svg class="lring" viewBox="0 0 48 48" aria-hidden="true"><circle class="lr-bg" cx="24" cy="24" r="18"/><circle class="lr-end" cx="24" cy="24" r="18"/><circle class="lr-fg" id="curSendRing" cx="24" cy="24" r="18" stroke-dashoffset="113.1"/></svg>
@@ -1664,6 +1684,7 @@
           <button class="curbtn" id="curSendDone" type="button" hidden>닫기</button>
         </div>
         <p class="cursendsay" id="curSendSay" aria-live="polite"></p>
+        <p class="cursendsay" id="curSendHint" hidden>초록 마켓을 누르면 그 마켓 판매자센터가 새 창으로 열려요</p>
         <ul class="litems" id="curSendItems" aria-label="전송 상품"></ul>
       </div>
       <div class="curconfirm" id="curConfirm" hidden>
@@ -1690,6 +1711,7 @@
     <!-- 가공의 출처는 냥허브 공급사 대기열 하나 — 앞부분은 여기서 바로 보고, 순서 바꾸기·칸 상세는 [전체 보기] 시트에서만 -->
     <div class="sect-h">
       <h2>냥허브 공급사 대기열</h2>
+      <a class="lnkbtn hublink" id="queueHubOpen" href="https://catmad.kr/" target="_blank" rel="noopener" aria-label="냥허브 열기" hidden>냥허브 ›</a>
       <button class="lnkbtn" id="srcQueueBtn" type="button">전체 보기</button>
     </div>
     <div class="card hubq">
@@ -1733,6 +1755,10 @@
     </div>
     <div class="sline" id="sumPlanRow">
       <span class="setline" id="sumPlan">세트권 확인 중</span>
+    </div>
+    <div class="hublinks" id="hubLinks" hidden>
+      <a class="btn ghost small" id="hubOpen" href="https://catmad.kr/" target="_blank" rel="noopener">냥허브 열기</a>
+      <a class="btn ghost small" id="orderHubOpen" href="https://catmad.kr/pages/tools/order-hub.php" target="_blank" rel="noopener">주문허브</a>
     </div>
     <!-- 연결 전에만 — 같은 카드 안에서 코드 받기·승인(⛔ 코드·승인 칸은 여기 한 곳에만 — 위쪽 안내 배너는 이리로 보내는 입구) -->
     <div class="connbox" id="onboard" hidden>
@@ -3006,28 +3032,33 @@
     + " cMode cPct cMax cCount cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
   var OWN_OFF = ["runLink", "topRun", "loopAsk", "cleanConfirm", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "readyCheck", "curSend"];
+  // 마켓 전송 중에 잠깐 막는 것 — 피클이 같은 스피드고 로그인으로 하는 일들
+  var HOLD_IDS = ["runLink", "topRun", "cleanConfirm", "cleanNow", "cleanCountLink", "setupRefresh", "setupStart", "setupApplyRate", "readyCheck",
+                  "curpRgName", "curpRgThumb", "curpRgBanner", "curpRgAll", "curpBnrGo"];
   var LOCK_PASS_KEYS = ["Tab", "Escape", "Shift", "PageUp", "PageDown"];
   var locked = false;
   function setOff(id, off) {
-    if (off || needConnect()) $(id).setAttribute("aria-disabled", "true");
+    if (off || needConnect() || (sendOn() && HOLD_IDS.indexOf(id) >= 0)) $(id).setAttribute("aria-disabled", "true");
     else $(id).removeAttribute("aria-disabled");
   }
   function bindLock() {
     CLEAN_MARKETS.forEach(function (m) { LOCK_IDS.push("cLim_" + m, "cOn_" + m); });
     LOCK_IDS.forEach(function (id) { $(id).classList.add("js-lock"); });
+    HOLD_IDS.forEach(function (id) { $(id).classList.add("js-hold"); });
     ["pointerdown", "mousedown", "click", "keydown", "beforeinput", "input", "change"].forEach(function (type) {
       document.addEventListener(type, onLocked, true);
     });
   }
   function onLocked(ev) {
-    if (!needConnect()) return;
+    var off = needConnect();
+    if (!off && !sendOn()) return;
     var node = ev.target;
-    while (node && !(node.classList && node.classList.contains("js-lock"))) node = node.parentNode;
+    while (node && !(node.classList && node.classList.contains(off ? "js-lock" : "js-hold"))) node = node.parentNode;
     if (!node) return;
     if (ev.type === "keydown" && (ev.ctrlKey || ev.metaKey || ev.altKey || LOCK_PASS_KEYS.indexOf(ev.key) >= 0)) return;
     ev.stopImmediatePropagation();
     if (ev.type !== "pointerdown") ev.preventDefault();      // mousedown 을 막아야 입력칸 포커스·드롭다운이 안 열린다
-    if (ev.type === "click" || ev.type === "keydown") toast("냥허브를 연결하면 쓸 수 있어요");
+    if (ev.type === "click" || ev.type === "keydown") toast(off ? "냥허브를 연결하면 쓸 수 있어요" : "마켓 전송 중이에요 · 끝나면 할 수 있어요");
   }
   function paintConnBanner() { $("connBanner").hidden = !needConnect() || !$("paneSet").hidden; }
   function paintConnect() {
@@ -3039,13 +3070,14 @@
     $("setDot").hidden = !on && !sure;
     $("setDot").className = "tabdot" + (on ? " need" : "");
     $("tabBtnSet").setAttribute("aria-label", "연결 · 설정" + (on ? " · 냥허브 연결 필요" : sure ? " · 냥허브 연결됨" : ""));
-    LOCK_IDS.forEach(function (id) { if (OWN_OFF.indexOf(id) < 0) setOff(id, false); });
+    paintLocks();
     if (on === locked) return;
     locked = on;
     renderCleanup();
     renderSetupStart();
     renderSendSheet();
   }
+  function paintLocks() { LOCK_IDS.forEach(function (id) { if (OWN_OFF.indexOf(id) < 0) setOff(id, false); }); }
   function codeLive() { return auth.phase === "code" && Date.now() < auth.expiresAt; }
   // 헤더 버튼·배너 → 연결 카드로 가서 바로 코드 받기(살아 있는 코드·받는 중이면 그대로)
   function goConnect() {
@@ -3153,6 +3185,7 @@
 
     // 연결 전엔 상태 줄(포인트·세트권)을 감추고 같은 카드의 연결 단계만 보인다
     $("sumPlanRow").hidden = !connected;
+    $("hubLinks").hidden = $("queueHubOpen").hidden = !connected;
     points.hidden = !connected;
     $("sumPlan").textContent = setLineText();
     if (connected && !sets.loaded && !sets.busy) loadSets();
@@ -4303,6 +4336,9 @@
     $("liveClock").textContent = txt;
     $("liveCardClock").textContent = txt;
     $("liveSets").hidden = !txt;
+    var sendTxt = sendOn() ? clockText((sending.now - sending.since) * 1000 + Date.now() - sending.at) : "";
+    $("sendClock").textContent = sendTxt;
+    $("sendTime").hidden = !sendTxt;
     var wait = askWaiting();
     if (live.askWait !== null && wait !== live.askWait) {
       live.askWait = wait;
@@ -4312,7 +4348,7 @@
     }
     live.askWait = wait;
     var shown = !$("liveCard").hidden || $("liveSheet").classList.contains("open");
-    if (txt && shown && !document.hidden) live.tick = setTimeout(function () { live.tick = 0; liveTick(); }, 1000);
+    if (((txt && shown) || sendTxt) && !document.hidden) live.tick = setTimeout(function () { live.tick = 0; liveTick(); }, 1000);
   }
 
   function liveDescText(mode, run) {
@@ -4414,7 +4450,7 @@
   function livePlan() {
     if (live.timer) { clearTimeout(live.timer); live.timer = 0; }
     if (document.hidden) return;
-    var shown = !$("liveCard").hidden || $("liveSheet").classList.contains("open");
+    var shown = !$("liveCard").hidden || !$("sendCard").hidden || $("liveSheet").classList.contains("open");
     live.timer = setTimeout(function () { live.timer = 0; livePoll(); }, shown ? LIVE_POLL_ON : LIVE_POLL_OFF);
   }
 
@@ -4449,6 +4485,10 @@
         loop.resting = !!t.resting;
         loop.next_at = Number(t.next_at) || 0;
         renderToday(deployedKnown() !== false);
+      }
+      if (sendAdopt(live.data.sending, live.data.now)) {
+        loadSendStatus();
+        if (curation.loaded) syncCuration(true);
       }
       liveAuto();
       renderLive();
@@ -4592,6 +4632,7 @@
       : byItems() ? fmt(lack) + "개 부족" : fmt(Math.ceil(lack / SET_SIZE)) + "세트 부족";
     var notReady = !busy && readyBlocked();       // 시작 준비(스피드고 점검·연결) 전엔 [지금 시작]을 막는다
     if (notReady) runText = "시작 준비 먼저";
+    if (sendOn() && !busy) runText = "마켓 전송 중 · 끝나면 시작";
     var canRun = deployed && !!(me && me.connected) && !busy && left > 0 && !loop.capped && !noSets && !(plan && !plan.ok)
       && !notReady;
     var buy = noSets && !busy && left > 0 && !!(me && me.connected);      // 총량이 모자라면 시작 대신 구매로
@@ -4783,7 +4824,7 @@
     panel.hidden = !top.open;
     if (pill) {
       pill.setAttribute("aria-expanded", top.open ? "true" : "false");
-      pill.setAttribute("aria-label", "작업 현황 · " + CHIP_WORD[state]);
+      pill.setAttribute("aria-label", "작업 현황 · " + $("topStatText").textContent);
     }
     var dot = $("topPanelDot"), title = $("topPanelTitle"), sub = $("topPanelSub");
     if (dot) dot.className = "tpdot" + (state === "run" ? " run" : state === "start" ? " start" : "");
@@ -4806,17 +4847,19 @@
         box.appendChild(document.createTextNode(topStartLine()));
         box.appendChild(el("em", null, "지금 도는 작업은 없어요. 다음 시작점만 정해 둔 상태예요 · " + startWho() + "여기부터"));
         now.appendChild(box);
-      } else {
+      } else if (!sendOn()) {
         now.appendChild(el("p", "tpidle", top.loaded
           ? "실행 중인 작업이 없습니다." : "작업 현황을 확인하는 중입니다…"));
       }
     }
+    if (now && sendOn()) now.appendChild(el("p", "tpidle", "마켓으로 보내는 중이에요 · 끝난 상품 " + sendCount()));
     var today = $("topToday");
     if (today) today.textContent = todayLine();
     var acts = $("topActs");
     if (acts) {
       acts.innerHTML = "";
       if (!$("runBuy").hidden) acts.appendChild(topBtn("세트권 구매", function () { setTopOpen(false); openPay(); }, ""));
+      if (sendOn()) acts.appendChild(topBtn("전송 상세 보기", function () { setTopOpen(false); openSendDetail(); }, ""));
       if (state === "run" && live.data && live.data.run) {
         acts.appendChild(topBtn("작업 화면 보기", openLive, ""));
       }
@@ -4838,9 +4881,10 @@
       renderToday(deployedKnown() !== false);
       return;
     }
-    pill.setAttribute("data-state", state);
-    $("topStatText").textContent = state === "idle" && !top.loaded && !loop.loaded ? "확인 중" : CHIP_WORD[state];
-    $("topStatMore").textContent = chipMore(state);
+    var send = sendOn() && ["run", "ask", "lost"].indexOf(state) < 0;       // 전송만 도는 중
+    pill.setAttribute("data-state", send ? "run" : state);
+    $("topStatText").textContent = send ? "전송 중" : state === "idle" && !top.loaded && !loop.loaded ? "확인 중" : CHIP_WORD[state];
+    $("topStatMore").textContent = send ? " · " + sendCount() : chipMore(state);
     renderTopPanel();
   }
 
@@ -5322,9 +5366,14 @@
   var curation = { items: [], total: 0, hasMore: false, loading: false, error: "",
                    loaded: false, bizId: null, sel: {}, confirm: false, busy: false,
                    sentHidden: 0, sendTimer: 0, state: "wait", counts: {}, beforeAsked: {} };
-  // 마켓별 전송 뱃지 — 성공은 채움, 아직 안 간 마켓은 테두리(부분완료에서 [재전송] 대상)
-  var CUR_MARKETS = [["smartstore", "스스"], ["coupang", "쿠팡"], ["elevenst", "11번가"],
-                     ["gmkt", "G마켓"], ["iac", "옥션"], ["lotteon", "롯데ON"]];
+  // 마켓별 전송 뱃지 — 성공은 채움(누르면 판매자센터), 아직 안 간 마켓은 테두리(부분완료에서 [재전송] 대상)
+  // 상품관리 주소를 확인한 마켓만 그 화면으로, 나머지는 판매자센터 첫 화면으로 연다
+  var CUR_MARKETS = [["smartstore", "스스", "스마트스토어 상품관리", "sell.smartstore.naver.com/#/products/origin-list"],
+                     ["coupang", "쿠팡", "쿠팡 판매자센터", "wing.coupang.com/"],
+                     ["elevenst", "11번가", "11번가 판매자센터", "soffice.11st.co.kr/view/main"],
+                     ["gmkt", "G마켓", "G마켓 판매자센터(ESM PLUS)", "signin.esmplus.com/login"],
+                     ["iac", "옥션", "옥션 판매자센터(ESM PLUS)", "signin.esmplus.com/login"],
+                     ["lotteon", "롯데ON", "롯데ON 판매자센터", "store.lotteon.com/"]];
   var CUR_STATES = { wait: "Wait", failed: "Failed", partial: "Partial", done: "Done" };
   var CUR_SEND_POLL_MS = 15000;
 
@@ -5341,7 +5390,9 @@
   var SEND_PILL = { queued: { text: "전송 대기", cls: "saved" }, sending: { text: "전송 중", cls: "saved" },
                     sent: { text: "전송 완료", cls: "done" }, failed: { text: "전송 실패", cls: "fail" },
                     partial: { text: "부분완료", cls: "saved" } };
+  var SEND_QUIET = { text: "전송 소식 없음", cls: "fail" };
   function curStatus(item) {
+    if (item.send_state === "sending" && sending.at && !sendOn()) return SEND_QUIET;
     if (SEND_PILL[item.send_state]) return SEND_PILL[item.send_state];
     var s = clean(item.market_status, 60);
     if (/전송\s*완료/.test(s)) return { text: "전송 완료", cls: "done" };
@@ -5681,7 +5732,7 @@
             if (up[sid(x.id)]) x.send_state = "queued";
           });
           sendState.done = true;
-          curSendTrack(items.filter(function (x) { return up[sid(x.id)]; }));
+          loadSendStatus();
           curation.sel = {};
           sendSay((Number(data.count) || items.length) + "건 전송 요청함 — 피클이 스피드고로 보내는 중이에요.", "ok");
           renderCuration();
@@ -5703,6 +5754,8 @@
       $("curF" + CUR_STATES[k]).setAttribute("aria-pressed", k === curation.state ? "true" : "false");
       $("curCnt" + CUR_STATES[k]).textContent = fmt(Number(curation.counts[k]) || 0);
     });
+    $("curCntWait").classList.toggle("sending", sendOn());
+    $("curFWait").setAttribute("aria-label", ["대기 " + $("curCntWait").textContent + "건", sendWord()].filter(Boolean).join(" · "));
   }
 
   function curMarkRow(mk) {
@@ -5711,11 +5764,28 @@
     var mrow = el("span", "curmkts");
     CUR_MARKETS.forEach(function (m) {
       if (!(m[0] in mk)) return;
-      var b = el("span", "curmk" + (mk[m[0]] ? " on" : ""), m[1]);
-      b.setAttribute("title", m[1] + (mk[m[0]] ? " 전송됨" : " 미전송"));
-      mrow.appendChild(b);
+      var on = !!mk[m[0]], b = el("span", "curmk" + (on ? " on" : ""), m[1] + (on ? " ›" : "")), box = b;
+      if (on) {
+        box = el("a", "curgo");
+        box.setAttribute("href", "https://" + m[3]);
+        box.setAttribute("target", "_blank");
+        box.setAttribute("rel", "noopener");
+        box.setAttribute("aria-label", m[2] + " 열기");
+        box.appendChild(b);
+      }
+      box.setAttribute("title", on ? m[2] + " 열기" : m[1] + " 미전송");
+      mrow.appendChild(box);
     });
     return mrow;
+  }
+
+  // 안 간 마켓과 이유 — 마켓별 사유가 없는 옛 기록은 합쳐 둔 한 줄로
+  function curWhy(box, x, cls) {
+    if (x.send_state !== "failed" && x.send_state !== "partial") return;
+    var notes = x.market_notes || {}, lines = CUR_MARKETS.filter(function (m) { return notes[m[0]]; })
+      .map(function (m) { return m[1] + " — " + clean(notes[m[0]], 60); });
+    if (!lines.length && x.send_note) lines = [clean(x.send_note, 80)];
+    lines.forEach(function (t) { box.appendChild(el("span", cls, t)); });
   }
 
   // [선택 전송] — 확인 시트 없이 바로 전송 대기에 넣고, 이 버튼(HTML 고정 prompt 링크)이 그대로 피클을 부른다.
@@ -5742,7 +5812,7 @@
         curation.items.forEach(function (x) {
           if (up[sid(x.id)]) { x.send_state = "queued"; delete curation.sel[sid(x.id)]; }
         });
-        curSendTrack(ready.filter(function (x) { return up[sid(x.id)]; }));
+        loadSendStatus();
         toast(fmt(Number(data.count) || ready.length) + "건 전송 시작" + (left ? " · 필수값이 빠진 " + left + "건은 남겨 뒀어요" : ""));
       } else if (data && data.code === "MISSING_FIELDS") {
         var miss = {};
@@ -5757,74 +5827,102 @@
     });
   }
 
-  // 진행 카드가 따라가는 묶음 — 보낸 그때의 이름·사진을 들고 있다(끝난 상품은 «대기» 목록에서 빠지므로)
-  function curSendTrack(items) {
-    if (!items.length) return;
-    var b = curation.batch && curSendMoving() ? curation.batch : { list: [], byId: {}, at: Date.now(), now: 0 };
-    items.forEach(function (x) {
-      var k = sid(x.id), row = b.byId[k];
-      if (!row) {
-        row = b.byId[k] = { id: x.id, item_no: x.item_no, title: x.after_title || x.before_title, img: x.after_image || x.before_image };
-        b.list.push(row);
-      }
-      row.send_state = "queued";
-      row.send_note = "";
-      row.sent_markets = {};
-      row.updated_at = 0;
+  // ---------- 마켓 전송 현황 — 서버가 세어 준 값 하나(api/live · send-status 의 sending)를 카드·배지·칩·버튼 잠금이 같이 본다 ----------
+  var sending = { total: 0, n: 0, now: 0, since: 0, at: 0, sig: "" };
+  function sendOn() { return sending.n > 0 && !sending.stale; }
+  function sendWord() { return sendOn() ? "전송 중 " + fmt(sending.n) + "건" : sending.stale ? "전송 소식 없음" : ""; }
+  function sendCount() { return fmt(sending.sent + sending.failed) + "/" + fmt(sending.total); }
+
+  // 새 값 받기 — 바뀌었으면 true
+  function sendAdopt(s, now) {
+    if (!s) return false;
+    var sig = JSON.stringify(s), was = sendOn(), changed = sig !== sending.sig && !!(s.total || sending.total);
+    sending = s;
+    sending.sig = sig;
+    sending.now = Number(now) || 0;
+    sending.at = Date.now();
+    renderSending();
+    if (was !== sendOn()) {
+      document.body.classList.toggle("sendhold", sendOn());
+      paintLocks();
+      renderCleanup();
+      renderSetupStart();
+      renderReady();
+      renderToday(deployedKnown() !== false);
+    }
+    return changed;
+  }
+
+  function renderSending() {
+    var on = sendOn(), quiet = !!sending.stale;
+    $("sendCard").hidden = !on && !quiet;
+    $("sendName").textContent = on ? "마켓 전송 중" : sendWord();
+    $("sendCounts").textContent = quiet ? "피클 대화창을 확인해 주세요"
+      : [sending.queued && "대기 " + fmt(sending.queued), "전송 중 " + fmt(sending.n), "완료 " + fmt(sending.sent), sending.failed && "실패 " + fmt(sending.failed)]
+        .filter(Boolean).join(" · ");
+    $("sendDone").textContent = sendCount();
+    liveTick();
+    $("todayDot").hidden = !on;
+    $("tabBtnToday").setAttribute("aria-label", "오늘 작업" + (on ? " · " + sendWord() : ""));
+    paintCurFilters();
+  }
+
+  function openSendDetail() {
+    showTab("today");
+    $(curation.batch ? "curSendBox" : "curationBox").scrollIntoView({ block: "start" });
+  }
+
+  function closeSendDetail() {
+    api("api/curation/send-status/close", { method: "POST", body: {} }).then(function (data) {
+      if (!(data && data.ok)) { toast(clean(data && (data.hint || data.error)) || "닫지 못했어요. 다시 눌러 주세요."); return; }
+      loadSendStatus();
     });
-    curation.batch = b;
   }
 
   function curSendMoving() {
-    var b = curation.batch;
-    return !!b && b.list.some(function (x) { return x.send_state === "queued" || x.send_state === "sending" || !x.send_state; });
+    return !!curation.batch && curation.batch.list.some(function (x) { return x.send_state === "queued" || (x.send_state === "sending" && sendOn()); });
   }
 
-  // 보낸 번호들의 상태만 가볍게(api/curation/send-status · 200건씩)
+  // 전송 상세 — 진행 중 + 닫지 않은 최근 묶음을 서버에서 통째로 받는다(새로고침·재입장에도 남게)
   function loadSendStatus() {
-    var b = curation.batch;
-    if (!curSendMoving()) return;
-    var ids = b.list.map(function (x) { return x.id; });
-    for (var i = 0; i < ids.length; i += 200) {
-      api("api/curation/send-status?ids=" + ids.slice(i, i + 200).join(","), { timeout: API_TIMEOUT_MS }).then(function (data) {
-        if (!(data && data.ok) || curation.batch !== b) return;
-        b.now = Number(data.now) || b.now;
-        (data.items || []).forEach(function (s) {
-          var row = b.byId[sid(s.id)];
-          if (!row) return;
-          row.send_state = clean(s.send_state, 12);
-          row.send_note = clean(s.send_note, 80);
-          row.sent_markets = s.sent_markets || {};
-          row.updated_at = Number(s.updated_at) || 0;
-        });
-        renderCurSend();
-      }, function () {});
-    }
+    api("api/curation/send-status", { timeout: API_TIMEOUT_MS }).then(function (data) {
+      if (!(data && data.ok)) return;
+      var list = data.items || [];
+      curation.batch = list.length ? { list: list, now: Number(data.now) || 0 } : null;
+      sendAdopt(data.sending, data.now);
+      renderCurSend();
+      renderTop();
+      curSendPlan();
+    }, function () {});
   }
 
   function renderCurSend() {
     var b = curation.batch, box = $("curSendBox");
     box.hidden = !b;
     if (!b) return;
-    var n = { queued: 0, sending: 0, sent: 0, partial: 0, failed: 0 }, newest = 0;
+    var n = { queued: 0, sending: 0, sent: 0, partial: 0, failed: 0 }, newest = 0, went = false;
     b.list.forEach(function (x) {
-      n[x.send_state in n ? x.send_state : "queued"]++;
-      newest = Math.max(newest, x.updated_at || 0);
+      n[x.send_state]++;
+      newest = Math.max(newest, x.act_at || 0);
+      went = went || Object.keys(x.sent_markets || {}).some(function (m) { return x.sent_markets[m]; });
     });
-    var total = b.list.length, done = n.sent + n.partial + n.failed, moving = done < total;
-    $("curSendFoot").classList.toggle("fin", !moving);
-    var frac = total ? (moving ? done : n.sent + n.partial) / total : 0;
+    var total = b.list.length, done = n.sent + n.partial + n.failed, moving = curSendMoving(), stuck = n.sending > 0 && !sendOn();
+    $("curSendFoot").classList.toggle("fin", done === total);
+    var frac = (done === total ? n.sent + n.partial : done) / total;
     $("curSendRing").setAttribute("stroke-dashoffset", String(Math.round(113.1 * (1 - frac) * 10) / 10));
     $("curSendText").textContent = fmt(done) + "/" + fmt(total);
-    $("curSendSub").textContent = (moving ? ["전송 대기 " + fmt(n.queued), n.sending && "전송 중 " + fmt(n.sending)] : ["전송 끝"])
+    $("curSendSub").textContent = (done === total ? ["전송 끝"]
+      : [(n.queued || !stuck) && "전송 대기 " + fmt(n.queued), n.sending && (stuck ? "전송 소식 없음 " : "전송 중 ") + fmt(n.sending)])
       .concat(["완료 " + fmt(n.sent), n.partial && "부분완료 " + fmt(n.partial), n.failed && "실패 " + fmt(n.failed)])
       .filter(Boolean).join(" · ");
     // 몇 분째 소식이 없으면 사실만 덧붙인다(작업 화면과 같은 말) — 시작 전이면 피클 대화창을 보라고
-    var quiet = newest && b.now ? Math.floor((b.now - newest) / 60) : Math.floor((Date.now() - b.at) / 60000);
-    var say = !moving ? (n.failed || n.partial ? "전송을 끝냈어요 · 안 간 것은 «실패»·«부분완료» 칸에서 다시 보낼 수 있어요" : "전송을 끝냈어요")
+    var quiet = newest ? Math.floor((b.now - newest) / 60) : 0;
+    var say = stuck ? "한참 소식이 없어요 · 피클 대화창을 확인해 주세요"
+      : !moving ? (n.failed || n.partial ? "전송을 끝냈어요 · 안 간 것은 «실패»·«부분완료» 칸에서 다시 보낼 수 있어요" : "전송을 끝냈어요")
       : !n.sending && !done && quiet >= LIVE_QUIET_MIN ? "아직 시작 신호가 없어요 · 피클 대화창을 확인해 주세요"
       : "피클이 스피드고로 보내는 중" + (quiet >= LIVE_QUIET_MIN ? " · 마지막 소식 " + fmt(quiet) + "분 전" : "");
     if ($("curSendSay").textContent !== say) $("curSendSay").textContent = say;
+    $("curSendHint").hidden = !went;
     $("curSendDone").hidden = moving;
     var ul = $("curSendItems");
     ul.innerHTML = "";
@@ -5840,9 +5938,9 @@
       txt.appendChild(el("span", "li-name", clean(x.title, 120) || "상품 " + clean(x.item_no, 20)));
       var mrow = curMarkRow(x.sent_markets);
       if (mrow) txt.appendChild(mrow);
-      if (x.send_note && (x.send_state === "failed" || x.send_state === "partial")) txt.appendChild(el("span", "li-raw", x.send_note));
+      curWhy(txt, x, "li-raw");
       li.appendChild(txt);
-      var st = SEND_PILL[x.send_state] || SEND_PILL.queued;
+      var st = curStatus(x);
       li.appendChild(el("span", "curpill " + st.cls, st.text));
       ul.appendChild(li);
     });
@@ -5933,11 +6031,7 @@
       after.appendChild(el("span", "mark", "후"));
       after.appendChild(document.createTextNode(clean(item.after_title, 120) || "새 상품명 기록 없음"));
       body.appendChild(after);
-      if ((item.send_state === "failed" || item.send_state === "partial") && item.send_note) {
-        body.appendChild(el("span", "curline sendnote", clean(item.send_note, 80)));
-      }
-      var mrow = curMarkRow(item.sent_markets);
-      if (mrow) body.appendChild(mrow);
+      curWhy(body, item, "curline sendnote");
 
       var kws = item.keywords || [];
       foot.appendChild(el("span", "kwtxt", kws.length ? "키워드 " + kws.length + "개" : "키워드 없음"));
@@ -5958,6 +6052,8 @@
         });
         card.appendChild(again);
       }
+      var mrow = curMarkRow(item.sent_markets);      // 링크라서 여는 버튼 안에 넣지 않는다
+      if (mrow) card.appendChild(mrow);
       list.appendChild(card);
     });
 
@@ -6023,10 +6119,10 @@
     }
   }
 
-  // 전송 대기·전송 중이 있으면 목록을 15초마다 다시 읽는다 — 숨은 탭에선 멈추고, 돌아오면 visibilitychange 가 다시 읽는다
+  // 움직이는 전송이 있으면 목록을 15초마다 다시 읽는다 — 숨은 탭에선 멈추고, 돌아오면 visibilitychange 가 다시 읽는다
   function curSendPlan() {
     if (curation.sendTimer) { clearTimeout(curation.sendTimer); curation.sendTimer = 0; }
-    var moving = curSendMoving() || (curation.items || []).some(function (x) { return x.send_state === "queued" || x.send_state === "sending"; });
+    var moving = curSendMoving();
     if (!moving || document.hidden) return;
     curation.sendTimer = setTimeout(function () { curation.sendTimer = 0; loadSendStatus(); syncCuration(true); }, CUR_SEND_POLL_MS);
   }
@@ -9851,7 +9947,10 @@
   $("goalBuy").addEventListener("click", openPay);
   $("runBuy").addEventListener("click", openPay);
   ["Today", "Hub", "Set"].forEach(function (k) {
-    $("tabBtn" + k).addEventListener("click", function () { showTab(k.toLowerCase()); });
+    $("tabBtn" + k).addEventListener("click", function () {
+      if (k === "Today" && sendOn() && $("paneToday").hidden) return openSendDetail();      // 점(전송 중)을 보고 온 것
+      showTab(k.toLowerCase());
+    });
   });
   // 상단 작업 현황 알약 — 누르면 상세가 펼쳐지고, ↻ 는 지금 상태를 다시 확인한다
   $("topStat").addEventListener("click", function (ev) {
@@ -10073,7 +10172,9 @@
   $("cleanClose").addEventListener("click", closeCleanSheet);
   $("cleanScrim").addEventListener("click", closeCleanSheet);
   $("curSend").addEventListener("click", curSendNow);
-  $("curSendDone").addEventListener("click", function () { curation.batch = null; renderCurSend(); });
+  $("curSendDone").addEventListener("click", closeSendDetail);
+  $("sendCard").addEventListener("click", openSendDetail);
+  $("curFWait").addEventListener("click", function () { if (sendOn()) openSendDetail(); });
   Object.keys(CUR_STATES).forEach(function (k) {
     $("curF" + CUR_STATES[k]).addEventListener("click", function () {
       curation.state = k;

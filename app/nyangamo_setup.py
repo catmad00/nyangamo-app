@@ -1435,7 +1435,8 @@ def live_view(conn, x_user):
             spans.setdefault(a["stage"], []).append(gap)
     avg = {k: int(sum(spans[k]) / len(spans[k])) if spans.get(k) else v for k, v in LIVE_AVG_DEFAULT.items()}
     return {"ok": True, "live": cur, "run": live_run_view(conn, x_user), "today": _live_today(conn, x_user),
-            "avg": avg, "idle_after": LIVE_IDLE_SEC, "now": ts}
+            "avg": avg, "idle_after": LIVE_IDLE_SEC, "now": ts,
+            "sending": send_summary(conn, x_user)}
 
 
 @app.get("/api/live")

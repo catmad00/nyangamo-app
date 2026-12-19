@@ -27,7 +27,9 @@ CURATION_KEEP_DAYS = 7               # 이보다 오래된 기록은 지운다
 CURATION_KEEP_MAX = 200              # 사람별 최신 이 건수만 남긴다
 CURATION_IMG_MIN_AGE = 3600          # 방금 저장한 이미지(줄이 붙기 전)는 건드리지 않는다
 CURATION_DELETE_MAX = 100            # 한 번에 지울 수 있는 건수
-CURATION_STATUS_MAX = 200            # 전송 진행 카드가 한 번에 묻는 건수(응답 ~30KB)
+SEND_QUIET_SEC = 3600                # 전송 중인데 이만큼 소식이 없으면 멈춘 것으로 보고 잠금·배지를 푼다(묶음 하나를 보내는 동안 ack 가 없다)
+SEND_RECENT_SEC = 86400              # 끝난 전송을 카드에 되살리는 기간
+SEND_NOTES_MAX = 20000               # 카드 응답에 싣는 마켓별 사유 합(글자) — 넘으면 한 줄 사유만(응답 192KB 상한)
 # 마켓 전송 필수값 — 스피드고 수정 폼의 itemName · brands · categoryVal(스마트스토어 카테고리 코드)
 SEND_REQUIRED = ("after_title", "brand", "ss_cate_code")
 SS_CATE_RE = re.compile(r"^\d{6,10}$")
@@ -51,6 +53,13 @@ def _market_dict(raw):
                 val = raw[key]
                 out[key] = bool(val.get("ok")) if isinstance(val, dict) else bool(val)
     return out
+
+
+def _market_notes(raw):
+    """{마켓: 사유} — 아는 마켓의 빈칸 아닌 사유만."""
+    raw = raw if isinstance(raw, dict) else {}
+    notes = {m: _text(raw.get(m), 60).strip() for m in CURATION_MARKETS}
+    return {m: note for m, note in notes.items() if note}
 
 
 def _market_list(raw):
@@ -352,6 +361,7 @@ def curation_view(row):
         "send_state": row["send_state"],
         "send_note": row["send_note"],
         "sent_markets": _market_dict(_json(row["sent_markets"])),
+        "market_notes": _market_notes(_json(row["market_notes"])),
         "send_markets": _market_list(_json(row["send_markets"])),
         "sent_at": int(row["sent_at"] or 0),
         "missing": send_missing(row),
@@ -663,6 +673,7 @@ def curation_log():
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
         if (not saved["sent"] and not saved["send_state"] and not send_missing(saved) and not gift_needs_check(saved)
                 and _settings_values(_settings_row(conn, x_user))["auto_send"]):
+            send_batch_open(conn, x_user)
             conn.execute("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?",
                          (ts, item_id))
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
@@ -920,6 +931,7 @@ def curation_send_queue_add():
                            error="필수값이 빠진 항목이 %d건 있습니다." % len(lacking)), 400
         queued = [int(r["id"]) for r in rows]
         asked = _market_list(data.get("markets"))
+        send_batch_open(conn, x_user)
         for r in rows:
             # 부분완료 재전송 = 아직 안 간 마켓만(고른 마켓이 없으면 기록에서 실패한 마켓)
             done = _market_dict(_json(r["sent_markets"]))
@@ -955,24 +967,81 @@ def curation_send_queue():
         conn.close()
 
 
+SEND_ACT = "CASE WHEN send_act_at>0 THEN send_act_at ELSE updated_at END"     # 옛 기록엔 send_act_at 이 없다
+SEND_SHOWN = ("(send_state='queued' OR (send_state IN ('sending','sent','partial','failed') AND %s>=?))" % SEND_ACT)
+
+
+def send_from(conn, x_user):
+    user = get_user(conn, x_user)
+    return max(int(user["send_from"] or 0) if user else 0, now() - SEND_RECENT_SEC)
+
+
+def send_summary(conn, x_user):
+    """지금 전송 한 줄 — 진행 카드·배지·버튼 잠금이 함께 읽는 가벼운 값(api/live 에도 실린다).
+    n = 전송 중 · since = 그중 가장 먼저 시작한 때 · stale = 마지막 소식이 SEND_QUIET_SEC 넘게 없음."""
+    row = conn.execute(
+        "SELECT COUNT(*) AS total, SUM(send_state='queued') AS queued, SUM(send_state='sending') AS n,"
+        " SUM(send_state IN ('sent','partial')) AS sent, SUM(send_state='failed') AS failed,"
+        " MIN(CASE WHEN send_state='sending' THEN {0} END) AS since,"
+        " MAX(CASE WHEN send_state<>'queued' THEN {0} END) AS at"
+        " FROM curation_logs WHERE x_user=? AND {1}".format(SEND_ACT, SEND_SHOWN),
+        (x_user, send_from(conn, x_user))).fetchone()
+    out = {k: int(row[k] or 0) for k in ("total", "queued", "n", "sent", "failed", "since")}
+    out["stale"] = out["n"] > 0 and now() - int(row["at"]) >= SEND_QUIET_SEC
+    return out
+
+
+def send_moving(conn, x_user):
+    s = send_summary(conn, x_user)
+    return bool(s["queued"] or (s["n"] and not s["stale"]))
+
+
+def send_batch_open(conn, x_user):
+    """전송 대기·시작 직전에 부른다 — 움직이는 전송이 없으면 새 묶음이라, 카드에서 지난 묶음을 뺀다."""
+    if not send_moving(conn, x_user):
+        ensure_user(conn, x_user)
+        conn.execute("UPDATE user_state SET send_from=MAX(send_from, ?) WHERE x_user=?", (now(), x_user))
+
+
 @app.get("/api/curation/send-status")
 def curation_send_status():
-    """[선택 전송] 진행 카드 — 보낸 번호들의 전송 상태만(가볍게). 끝난 것은 «대기» 목록에서 빠져 여기서 읽는다."""
+    """전송 상세 — 진행 중(대기·전송 중) + 닫지 않은 최근 묶음의 결과. 새로고침·재입장해도 여기서 되살린다."""
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
-    ids = _delete_ids((request.args.get("ids") or "").split(",")[:CURATION_STATUS_MAX], CURATION_STATUS_MAX)
-    if not ids:
-        return jsonify(ok=False, code="BAD_REQUEST", error="ids 가 필요합니다."), 400
     conn = db()
     try:
         rows = conn.execute(
-            "SELECT id, item_no, send_state, send_note, sent_markets, updated_at FROM curation_logs"
-            " WHERE x_user=? AND id IN (%s)" % ", ".join("?" for _ in ids), [x_user] + ids).fetchall()
-        return jsonify(ok=True, now=now(), items=[
-            {"id": int(r["id"]), "item_no": r["item_no"], "send_state": r["send_state"] or "",
-             "send_note": _text(r["send_note"], 80), "sent_markets": _market_dict(_json(r["sent_markets"])),
-             "updated_at": int(r["updated_at"] or 0)} for r in rows])
+            "SELECT *, %s AS act FROM curation_logs WHERE x_user=? AND %s ORDER BY send_queued_at, id LIMIT ?"
+            % (SEND_ACT, SEND_SHOWN), (x_user, send_from(conn, x_user), CURATION_KEEP_MAX)).fetchall()
+        items, room = [], SEND_NOTES_MAX
+        for r in rows:
+            notes = _market_notes(_json(r["market_notes"]))
+            room -= sum(map(len, notes.values()))
+            items.append({"id": int(r["id"]), "item_no": r["item_no"],
+                          "title": _text(r["after_title"] or r["before_title"], 60),
+                          "img": _img_ver(r["after_image"] or r["before_image"]), "send_state": r["send_state"],
+                          "send_note": _text(r["send_note"], 80), "market_notes": notes if room >= 0 else {},
+                          "sent_markets": _market_dict(_json(r["sent_markets"])), "act_at": int((r["send_queued_at"] if r["send_state"] == "queued" else r["act"]) or 0)})
+        return jsonify(ok=True, now=now(), sending=send_summary(conn, x_user), items=items)
+    finally:
+        conn.close()
+
+
+@app.post("/api/curation/send-status/close")
+def curation_send_status_close():
+    """끝난 전송 상세 [닫기] — 이 묶음은 다시 뜨지 않는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        if send_moving(conn, x_user):
+            return jsonify(ok=False, code="SENDING", error="아직 전송 중이에요."), 409
+        ensure_user(conn, x_user)
+        conn.execute("UPDATE user_state SET send_from=? WHERE x_user=?", (now() + 1, x_user))
+        conn.commit()
+        return jsonify(ok=True)
     finally:
         conn.close()
 
@@ -1017,36 +1086,39 @@ def curation_send_queue_ack():
             where += " AND biz_id=?"
             args.append(biz_id)
         if status == "markets":
-            notes = "; ".join(
-                "%s %s" % (m, _text(v.get("note"), 60).strip()) for m, v in raw_markets.items()
-                if m in markets and not markets[m] and isinstance(v, dict) and _text(v.get("note"), 60).strip())
+            why = _market_notes({m: v.get("note") for m, v in raw_markets.items()
+                                 if isinstance(v, dict) and not markets.get(m)})
+            notes = "; ".join("%s %s" % (m, why[m]) for m in raw_markets if m in why)
             count, all_sent = 0, []
-            for row in conn.execute("SELECT id, item_no, sent_markets FROM curation_logs WHERE " + where, args).fetchall():
+            for row in conn.execute("SELECT id, item_no, sent_markets, market_notes FROM curation_logs WHERE " + where, args).fetchall():
                 merged = _market_dict(_json(row["sent_markets"]))
                 for m, ok in markets.items():
                     merged[m] = ok or merged.get(m) is True     # 한 번 간 마켓은 실패로 되돌리지 않는다
                 good = [m for m, ok in merged.items() if ok]
+                kept = {m: n for m, n in _market_notes(_json(row["market_notes"])).items() if m not in markets}
+                kept = {m: n for m, n in dict(kept, **why).items() if not merged.get(m)}
                 state = "sent" if len(good) == len(merged) else "partial" if good else "failed"
                 conn.execute(
                     "UPDATE curation_logs SET sent_markets=?, send_markets='', send_state=?, sent=?,"
                     " market_status=CASE WHEN ? THEN '전송완료' ELSE market_status END, send_note=?,"
-                    " sent_at=?, updated_at=? WHERE id=?",
+                    " market_notes=?, sent_at=?, send_act_at=?, updated_at=? WHERE id=?",
                     (json.dumps(merged), state, 1 if good else 0, 1 if good else 0,
                      "" if state == "sent" else (notes or _text(data.get("note"), 120).strip())[:120],
-                     now(), now(), int(row["id"])))
+                     json.dumps(kept, ensure_ascii=False) if kept else "", now(), now(), now(), int(row["id"])))
                 count += 1
                 if state == "sent":
                     all_sent.append(row["item_no"])
             conn.commit()
             return jsonify(ok=True, status="markets", count=count, queue=queue_sent_sync(conn, x_user, all_sent))
         if status == "done":
-            sets, vals = "market_status='전송완료', sent=1, send_state='sent', send_note='', send_markets='', sent_at=?", [now()]
+            sets, vals = "market_status='전송완료', sent=1, send_state='sent', send_note='', market_notes='', send_markets='', sent_at=?", [now()]
         elif status == "failed":
-            sets, vals = "send_state='failed', send_note=?", [_text(data.get("note"), 120).strip()]
+            sets, vals = "send_state='failed', market_notes='', send_note=?", [_text(data.get("note"), 120).strip()]
         else:
+            send_batch_open(conn, x_user)
             sets, vals = "send_state='sending', send_note=''", []
             where += " AND (sent=0 OR send_state='queued')"
-        cur = conn.execute("UPDATE curation_logs SET %s, updated_at=? WHERE %s" % (sets, where), vals + [now()] + args)
+        cur = conn.execute("UPDATE curation_logs SET %s, send_act_at=?, updated_at=? WHERE %s" % (sets, where), vals + [now(), now()] + args)
         conn.commit()
         if status != "done":
             return jsonify(ok=True, status=status, count=cur.rowcount)
