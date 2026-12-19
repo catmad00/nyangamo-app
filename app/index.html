@@ -202,17 +202,14 @@
   }
   .deploy b{font-weight:800}
   /* 연결 안내 배너 — 연결 카드로 보내는 입구 · 잠긴 조작은 흐리게(눌림은 onLocked 가 받는다) */
-  .readycard{margin:14px 0 0; padding:14px}
-  .readycard .rtitle{display:block; font-size:var(--fs-row); font-weight:800; margin-bottom:6px}
-  .rsteps{list-style:none; margin:0; padding:0}
-  .rstep{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:9px 0; border-top:1px solid var(--line-2); min-width:0}
-  .rstep:first-child{border-top:0}
-  .rmark{width:18px; height:18px; border-radius:50%; border:2px solid var(--line); flex:none}
-  .rstep.done .rmark{background:var(--accent); border-color:var(--accent)}
-  .rstep.done .rtxt span{color:var(--muted)}
-  .rtxt{flex:1 1 160px; min-width:0; display:flex; flex-direction:column}
-  .rtxt b{font-size:14px}
-  .rtxt span{font-size:13px; color:var(--ink-2)}
+  .guide{margin:14px 0 0; padding:16px 14px 14px; display:grid; gap:8px}
+  .guide .ghead{display:flex; align-items:baseline; justify-content:space-between; gap:10px}
+  .guide b{font-size:17px; font-weight:800; min-width:0}
+  .guide .gstep{flex:none; font-size:var(--fs-sub); color:var(--muted)}
+  .guide p{margin:0; font-size:14px; color:var(--ink-2); word-break:keep-all}
+  .guide .lnkbtn{min-height:44px; justify-self:center; font-size:14px}
+  .guide .gblock{color:var(--warn-ink); font-weight:600}
+  .guide .btn{width:100%; min-height:44px; justify-content:center; margin-top:4px}
   .connbanner{margin:14px 0 0; padding:14px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px}
   .connbanner .cbody{flex:1 1 180px; min-width:0}
   .connbanner b{display:block; font-size:var(--fs-row); font-weight:800}
@@ -247,6 +244,7 @@
   .invbox .copy,.invbox .btn{min-width:84px; min-height:40px; justify-content:center}
   .invlead{margin:0; font-size:var(--fs-row); font-weight:700; color:var(--ink)}
   .invrow{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px}
+  .invbox .invlink{width:100%; min-height:44px; margin-top:12px}
   .invcode{font-size:24px; font-weight:700; letter-spacing:.12em; color:var(--ink)}
   .invstat{margin:8px 0 0; font-size:var(--fs-row); color:var(--ink)}
   .invnote{margin:4px 0 0; font-size:var(--fs-sub); color:var(--muted)}
@@ -1504,16 +1502,15 @@
     <button class="btn small" id="connGo" type="button">로그인 코드 받기</button>
   </section>
 
-  <!-- 시작 준비(연결 뒤 · 스피드고 점검 전이거나 연결된 마켓이 없을 때만) — 다 되면 사라지고 [지금 시작]이 열린다 -->
-  <section class="card readycard" id="readyCard" aria-label="시작 준비" hidden>
-    <b class="rtitle">시작 준비</b>
-    <ol class="rsteps">
-      <li class="rstep done" id="readyS1"><span class="rmark" aria-hidden="true"></span><span class="rtxt"><b>냥허브 연결</b><span>연결됐어요</span></span></li>
-      <li class="rstep" id="readyS2"><span class="rmark" aria-hidden="true"></span><span class="rtxt"><b>도매매 계정 · 스피드고 점검</b><span id="readyS2Sub">피클 금고에 도매매 아이디·비밀번호를 넣고 스피드고 상태를 한 번 읽어요</span></span>
-        <a class="btn small" id="readyCheck" href="prompt:냥아모 시작 준비: guides/playbooks/start-ready.md 대로 도매매 계정 받고 스피드고 점검해 줘 (냥아모 미니앱)">도매매 계정 등록</a></li>
-      <li class="rstep" id="readyS3"><span class="rmark" aria-hidden="true"></span><span class="rtxt"><b>스피드고 마켓 연결</b><span id="readyS3Sub">점검이 끝나면 알려 드려요</span></span>
-        <button class="btn ghost small" id="readySetup" type="button" hidden>스피드고 세팅 열기</button></li>
-    </ol>
+  <!-- 처음 쓰는 사람의 «다음 할 일» 하나(api/next) — 다 끝났거나 쓰던 사람이면 안 보인다. 피클에 보낼 문구는 단계와 무관한 고정 한 줄 -->
+  <section class="card guide" id="guideCard" aria-label="다음 할 일" hidden>
+    <div class="ghead"><b id="guideTitle"></b><span class="gstep" id="guideStep"></span></div>
+    <p id="guideWhat"></p>
+    <p class="gblock" id="guideBlock" hidden></p>
+    <a class="btn" id="guideAsk" href="prompt:냥아모 처음 세팅 이어서: scripts/nyangamo_next.py 실행하고 출력대로 한 단계씩 도와줘 (냥아모 미니앱)"></a>
+    <a class="btn" id="guideRun" href="prompt:냥아모: 남은 세트 이어서 돌려 줘 — 세트마다 scripts/nyangamo_set.py start 로 시작하고 출력대로 (냥아모 미니앱)" hidden></a>
+    <button class="btn" id="guideGo" type="button" hidden></button>
+    <button class="lnkbtn" id="guideSkip" type="button" hidden></button>
   </section>
 
   <div class="tabpane" id="paneToday" role="tabpanel" aria-labelledby="tabBtnToday">
@@ -1862,6 +1859,31 @@
       </div>
     </section>
 
+    <!-- 상품 필터(냥허브에 저장) — 옛 서버면 숨긴다 · 저장은 이 카드의 [필터 저장] -->
+    <section class="sgroup" id="grpFilter" hidden>
+      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>상품 필터</h4>
+      <div class="sg-box">
+        <div class="field">
+          <span class="lbl2" id="fltMinLbl">최저가<span>비워 두면 제한 없음</span></span>
+          <input id="fltMin" aria-labelledby="fltMinLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
+          <span class="unit">원</span>
+        </div>
+        <div class="field">
+          <span class="lbl2" id="fltMaxLbl">최고가<span>비워 두면 제한 없음</span></span>
+          <input id="fltMax" aria-labelledby="fltMaxLbl" type="number" inputmode="numeric" min="0" max="100000000" step="100" placeholder="없음">
+          <span class="unit">원</span>
+        </div>
+        <div class="field">
+          <span class="lbl2">기본 제외<span>의료기기·건강식품처럼 허가가 필요한 상품을 빼요</span></span>
+          <button class="switch" id="fltDef" type="button" role="switch" aria-checked="true" aria-label="기본 제외"></button>
+        </div>
+        <p class="bnrnote">성인 상품은 늘 빠져요 · 앞으로 담는 공급사부터 적용돼요</p>
+        <p class="bnrnote"><span id="fltBanned"></span> · <a class="lnkbtn" href="https://catmad.kr/pages/supplier/supplier.php" target="_blank" rel="noopener">냥허브에서 보기</a></p>
+        <p class="msg" id="fltMsg" hidden></p>
+        <div class="actions gsact"><button class="btn ghost" id="fltSave" type="button">필터 저장</button></div>
+      </div>
+    </section>
+
     <!-- 사은품 통합(서버 gift_global) — 옛 서버면 숨기고 대기열 공급사별 시트를 그대로 쓴다 · 저장은 이 카드의 [사은품 저장] -->
     <section class="sgroup" id="grpGift" hidden>
       <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="17" height="4" rx=".8"/><path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-3.5-5-1.2C7 8 9.5 8 12 8zm0 0c1.5-3 5-3.5 5-1.2C17 8 14.5 8 12 8z"/></svg>사은품</h4>
@@ -1977,6 +1999,7 @@
             <span id="invCopyLabel" aria-live="polite">복사</span>
           </button>
         </div>
+        <button class="btn invlink" id="invLink" type="button" aria-live="polite">초대 링크 복사</button>
         <p class="invstat" id="invStat">초대한 친구 0 · 받은 세트권 0장</p>
         <div class="invredeem" id="invRedeem" hidden>
           <span class="lbl2" id="invInputLbl">받은 초대 코드 넣기</span>
@@ -2989,12 +3012,12 @@
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend saveBtn"
-    + " spShop spPhone spAs spSave setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate readyCheck readySetup"
+    + " spShop spPhone spAs spSave setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate fltSave guideAsk guideRun guideGo guideSkip"
     + " cMode cPct cMax cCount cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
-  var OWN_OFF = ["runLink", "topRun", "loopAsk", "cleanConfirm", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "readyCheck", "curSend"];
+  var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanConfirm", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
   // 마켓 전송 중에 잠깐 막는 것 — 피클이 같은 스피드고 로그인으로 하는 일들
-  var HOLD_IDS = ["runLink", "topRun", "cleanConfirm", "cleanNow", "cleanCountLink", "setupRefresh", "setupStart", "setupApplyRate", "readyCheck",
+  var HOLD_IDS = ["runLink", "topRun", "guideRun", "cleanConfirm", "cleanNow", "cleanCountLink", "setupRefresh", "setupStart", "setupApplyRate",
                   "curpRgName", "curpRgThumb", "curpRgBanner", "curpRgAll", "curpBnrGo"];
   var LOCK_PASS_KEYS = ["Tab", "Escape", "Shift", "PageUp", "PageDown"];
   var locked = false;
@@ -3024,7 +3047,7 @@
   function paintConnBanner() { $("connBanner").hidden = !needConnect() || !$("paneSet").hidden; }
   function paintConnect() {
     var on = needConnect();
-    if (on) { sets.data = null; sets.loaded = false; }       // 연결이 끊기면 앞 사람 지갑을 남기지 않는다
+    if (on) { sets.data = null; sets.loaded = false; next.data = null; next.tried = false; }       // 연결이 끊기면 앞 사람 지갑을 남기지 않는다
     document.body.classList.toggle("needconn", on);
     paintConnBanner();
     var sure = linkSure();
@@ -3150,7 +3173,7 @@
     points.hidden = !connected;
     $("sumPlan").textContent = setLineText();
     if (connected && !sets.loaded && !sets.busy) loadSets();
-    if (connected && !setup.homeLoaded && !setup.homeBusy) loadSetupHome();
+    if (connected && !next.data && !next.busy && !next.tried) loadNext();
   }
 
   // ---------- 세트권 · 포인트 · 초대 코드 (api/sets — 서버 sets_status) ----------
@@ -3359,7 +3382,7 @@
       $("tabBtn" + k.charAt(0).toUpperCase() + k.slice(1)).setAttribute("aria-selected", k === name ? "true" : "false");
     });
     paintConnBanner();
-    renderReady();
+    renderNext();
     device.set(TAB_KEY, name);
     if (name === "set") enterSettings();
     else queueKick(QUEUE_OLD_MS);
@@ -3368,7 +3391,7 @@
   function renderInvite() {
     var inv = (sets.data && sets.data.invite) || {};
     $("invCode").textContent = inv.code || "—";
-    $("invCopy").disabled = !inv.code;
+    $("invCopy").disabled = $("invLink").disabled = !inv.code;
     var per = Number(inv.invite_sets) || 5;
     var got = (Number(inv.rewarded) || 0) * per + (inv.redeem_rewarded ? per : 0);
     $("invStat").textContent = "초대한 친구 " + fmt(inv.invited || 0) + " · 받은 세트권 " + fmt(got) + "장";
@@ -3393,6 +3416,7 @@
         invSay("초대 코드를 넣었어요. " + (byItems() ? "상품 20개를 끝내면" : "첫 세트를 끝내면") + " 서로 " + fmt(data.invite_sets || 5) + "세트를 받아요.", true);
         if (sets.data && sets.data.invite) sets.data.invite.redeemed = true;
         $("invRedeem").hidden = true;
+        loadNext();
         return;
       }
       if (data && data.code === "INVITE_TOO_LATE") {
@@ -3402,15 +3426,11 @@
       invSay((data && data.error) || "초대 코드를 넣지 못했어요.");
     });
   }
-  var invCopyTimer = null;
-  function copyInvite() {
-    var code = sets.data && sets.data.invite && sets.data.invite.code;
-    if (!code) return;
-    copyText(code).then(function () {
-      $("invCopyLabel").textContent = "복사됨";
-      if (invCopyTimer) clearTimeout(invCopyTimer);
-      invCopyTimer = setTimeout(function () { $("invCopyLabel").textContent = "복사"; }, 1800);
-    }, function () { $("invCopyLabel").textContent = "길게 눌러 복사"; });
+  function copyInvite(label, idle, text) {
+    copyText(text).then(function () {
+      $(label).textContent = "복사됨";
+      setTimeout(function () { $(label).textContent = idle; }, 1800);
+    }, function () { $(label).textContent = label === "invLink" ? "복사하지 못했어요 · 코드를 복사해 주세요" : "길게 눌러 복사"; });
   }
 
   function renderOnboard(deployed) {
@@ -3731,7 +3751,7 @@
   };
   // 마켓 키 수명 안내(설계 §4) — 연결된 줄에만 보조 글자로
   var SETUP_KEY_HINT = { coupang: "쿠팡 API 키는 6개월마다 새로 발급", lotteon: "롯데ON API 인증키는 1년 뒤 만료" };
-  var setup = { data: null, home: null, homeLoaded: false, homeBusy: false };
+  var setup = { data: null };
 
   function setupRow(name, sub, val, cls) {
     var row = el("div", "setrow" + (cls ? " " + cls : ""));
@@ -3971,53 +3991,56 @@
     $("setupAdd").value = String(prefs.add_price !== undefined ? prefs.add_price : 1000);
   }
 
-  // ---------- 시작 준비 카드(홈) — api/setup/status 한 번으로 «처음 사용자»를 가린다 ----------
-  // 준비 = 스피드고 점검 보고가 있고(reported) 대표 템플릿까지 된 마켓(connected)이 1곳 이상.
+  // ---------- 다음 할 일 카드(홈) — api/next 가 정한 한 단계만 그린다 ----------
   // 상태를 모르면(불러오기 실패·옛 서버) 카드도 잠금도 걸지 않는다.
-  function noteSetupHome(data) {
-    if (data && data.ok) { setup.home = data; setup.homeLoaded = true; }
-    renderReady();
-    renderToday(deployedKnown() !== false);
-  }
-  function loadSetupHome() {
-    setup.homeBusy = true;
-    return api("api/setup/status").then(function (data) {
-      setup.homeBusy = false;
-      setup.homeLoaded = true;
-      noteSetupHome(data);
+  var NEXT_POLL_MS = 30000;            // 피클이 한 단계를 끝내면 열어 둔 화면도 따라간다
+  var next = { data: null, busy: false, tried: false, timer: 0 };
+  function loadNext(ack) {
+    if ((next.busy && !ack) || !(me && me.connected)) return;
+    next.busy = next.tried = true;
+    api("api/next", ack ? { method: "POST", body: { ack: ack } } : {}).then(function (data) {
+      next.busy = false;
+      if (data && data.ok) next.data = data;
+      else if (ack) toast(clean(data && data.error) || "저장하지 못했어요. 다시 눌러 주세요.");
+      renderNext();
+      renderToday(deployedKnown() !== false);
+      if (next.timer) clearTimeout(next.timer);
+      next.timer = nextOn() ? setTimeout(function () { if (!document.hidden) loadNext(); }, NEXT_POLL_MS) : 0;
     });
   }
-  function setupReadyInfo() {
-    var d = setup.home;
-    if (!(me && me.connected) || !d || !d.ok) return null;
-    var ms = (d.state && d.state.markets) || [];
-    var n = function (st) { return ms.filter(function (m) { return m.status === st; }).length; };
-    var conn = n("connected");
-    return { reported: !!d.reported, conn: conn, wait: n("waiting"), human: n("needs_human"),
-      ready: !!d.reported && conn > 0 };
+  function nextOn() { return !!(me && me.connected && next.data && next.data.step !== "done" && next.data.step !== "connect"); }
+  function readyBlocked() { return nextOn() && !!next.data.hold_start; }
+  function renderNext() {
+    var d = next.data;
+    $("guideCard").hidden = !nextOn() || !$("paneSet").hidden;
+    if ($("guideCard").hidden) return;
+    $("guideTitle").textContent = clean(d.title, 40);
+    $("guideStep").textContent = d.total + "단계 중 " + d.n;
+    $("guideWhat").textContent = clean(d.what, 120);
+    $("guideBlock").hidden = !d.block;
+    $("guideBlock").textContent = clean(d.block, 160);
+    var btn = { ask: "guideAsk", run: "guideRun" }[d.action] || "guideGo";
+    ["guideAsk", "guideRun", "guideGo"].forEach(function (id) { $(id).hidden = id !== btn; });
+    if (btn !== "guideRun") $(btn).textContent = clean(d.button, 20);       // 세트 시작 버튼의 글·잠금은 [지금 시작]과 함께 정한다
+    $("guideSkip").hidden = !d.skip;
+    $("guideSkip").textContent = clean(d.skip, 20);
   }
-  function readyBlocked() { var r = setupReadyInfo(); return !!(r && !r.ready); }
-  function renderReady() {
-    var r = setupReadyInfo();
-    var card = $("readyCard");
-    setOff("readyCheck", !r || r.reported);
-    card.hidden = !r || r.ready || !$("paneSet").hidden;
-    if (card.hidden) return;
-    $("readyS2").className = "rstep" + (r.reported ? " done" : "");
-    $("readyS2Sub").textContent = r.reported ? "점검했어요 · 다시 볼 땐 스피드고 세팅의 [상태 새로고침]"
-      : "피클이 보안 카드로 도매매 아이디·비밀번호를 받아 금고에 넣고, 스피드고 상태를 한 번 읽어요(읽기만 · 약 2분)";
-    $("readyCheck").hidden = r.reported;
-    $("readyS3").className = "rstep" + (r.ready ? " done" : "");
-    $("readyS3Sub").textContent = !r.reported ? "점검이 끝나면 알려 드려요"
-      : "연결된 마켓이 없어요" + (r.wait ? " · 대표 템플릿 기다림 " + r.wait + "곳" : "")
-        + (r.human ? " · 사람 확인 " + r.human + "곳" : "") + " — 스피드고 세팅에서 [세팅 시작]";
-    $("readySetup").hidden = !r.reported;
+  function nextGo() {
+    var act = next.data && next.data.action;
+    if (act === "invite") {
+      openPay();
+      $("grpInvite").scrollIntoView({ block: "start" });
+    } else if (act === "buy") openPay();
+    else if (act === "live") openLive();
+    else if (act === "result") {
+      $("curationBox").scrollIntoView({ block: "start" });
+      if (next.data.step === "result") loadNext("result");
+    }
   }
 
   function loadSetup() {
     return api("api/setup/status").then(function (data) {
       setup.data = data;
-      if (data && data.ok) noteSetupHome(data);
       if (data && data.ok) applySetupPrefs(data.prefs);
       renderSetup();
     });
@@ -4050,7 +4073,7 @@
   function loadSetupContact() {
     spSay("");
     return api("api/setup/status").then(function (data) {
-      if (data && data.ok) { setup.data = data; noteSetupHome(data); }
+      if (data && data.ok) { setup.data = data; loadNext(); }
       fillSetupContact(data);
     });
   }
@@ -4592,14 +4615,16 @@
     $("goalTk").textContent = sets.data ? setsText(sets.data) : "0장";
     $("goalShortText").textContent = noSets ? (have ? "다음 블록에 모자라요" : "세트권이 없어요")
       : byItems() ? fmt(lack) + "개 부족" : fmt(Math.ceil(lack / SET_SIZE)) + "세트 부족";
-    var notReady = !busy && readyBlocked();       // 시작 준비(스피드고 점검·연결) 전엔 [지금 시작]을 막는다
-    if (notReady) runText = "시작 준비 먼저";
+    var notReady = !busy && readyBlocked();       // 마켓이 한 곳도 연결되기 전엔 [지금 시작]을 막는다
+    if (notReady) runText = "다음 할 일 먼저";
     if (sendOn() && !busy) runText = "마켓 전송 중 · 끝나면 시작";
     var canRun = deployed && !!(me && me.connected) && !busy && left > 0 && !loop.capped && !noSets && !(plan && !plan.ok)
       && !notReady;
     var buy = noSets && !busy && left > 0 && !!(me && me.connected);      // 총량이 모자라면 시작 대신 구매로
     $("runBuy").hidden = !buy;
     $("runActs").className = "loopacts" + (plan || buy ? " wide" : "");
+    $("guideRun").textContent = canRun ? "첫 세트 시작" : runText;
+    setOff("guideRun", !canRun);
     ["runLink", "topRun"].forEach(function (id) {       // 오늘 작업·상태 칩 패널 — 같은 문구, 같은 잠금 조건
       $(id).textContent = runText;
       $(id).hidden = buy || (id === "topRun" && state !== "start");
@@ -5798,7 +5823,7 @@
       paintLocks();
       renderCleanup();
       renderSetupStart();
-      renderReady();
+      loadNext();
       renderToday(deployedKnown() !== false);
     }
     return changed;
@@ -6868,6 +6893,7 @@
     $("logoutBtn").hidden = !(me && me.connected);
     initSheetValues();
     loadSetupContact();
+    loadFilter();
   }
 
   function saveSheet() {
@@ -8388,6 +8414,35 @@
   function giftCap(price, ratio, max) {
     return Math.min(max, Math.max(gifts.defKnown ? gifts.defMax : 0, Math.floor(price * ratio / 100)));
   }
+  // ---------- 상품 필터(설정) — 값은 냥허브에 저장된다 ----------
+  function paintFilter(f) {
+    $("grpFilter").hidden = !f;
+    if (!f) return;
+    $("fltMin").value = f.price_min ? String(f.price_min) : "";
+    $("fltMax").value = f.price_max ? String(f.price_max) : "";
+    $("fltDef").setAttribute("aria-checked", f.defaults_on ? "true" : "false");
+    $("fltBanned").textContent = "내 제외어 " + fmt(f.banned_count || 0) + "개";
+  }
+  function loadFilter() {
+    giftSay("fltMsg", "");
+    if (!(me && me.connected)) return paintFilter(null);
+    api("api/sourcing/filter").then(function (data) { paintFilter(data && data.ok ? data.filter : null); });
+  }
+  function saveFilter() {
+    var low = Number($("fltMin").value), high = Number($("fltMax").value);
+    if ([low, high].some(function (v) { return v !== Math.round(v) || v < 0 || v > 1e8; })) return giftSay("fltMsg", "가격은 0원부터 1억 원까지 숫자로 넣어 주세요.", "bad");
+    if (high && low > high) return giftSay("fltMsg", "최저가가 최고가보다 커요.", "bad");
+    $("fltSave").disabled = true;
+    giftSay("fltMsg", "저장 중…");
+    api("api/sourcing/filter", { method: "POST", body: { price_min: low, price_max: high, defaults_on: $("fltDef").getAttribute("aria-checked") === "true" } })
+      .then(function (data) {
+        $("fltSave").disabled = false;
+        if (!(data && data.ok)) return giftSay("fltMsg", clean(data && data.error) || "저장하지 못했습니다.", "bad");
+        paintFilter(data.filter);
+        giftSay("fltMsg", "저장했어요 — 앞으로 담는 공급사부터 적용돼요", "ok");
+        loadNext();
+      });
+  }
   function renderGiftCard() {
     var d = gifts.gdraft;
     $("grpGift").hidden = !gifts.gset;
@@ -9809,7 +9864,10 @@
   $("logoutBtn").addEventListener("click", logout);
   $("startAuthBtn").addEventListener("click", startAuth);
   $("copyCodeBtn").addEventListener("click", onCopyCode);
-  $("invCopy").addEventListener("click", copyInvite);
+  $("invCopy").addEventListener("click", function () { copyInvite("invCopyLabel", "복사", sets.data.invite.code); });
+  $("invLink").addEventListener("click", function () {
+    copyInvite("invLink", "초대 링크 복사", $("hubOpen").getAttribute("href") + "nyangamo?code=" + sets.data.invite.code);
+  });
   $("invGo").addEventListener("click", redeemInvite);
   $("pollBtn").addEventListener("click", function () {
     auth.msg = "";
@@ -9827,7 +9885,8 @@
   $("mkNew").addEventListener("click", function () { setMarketView(marketView.free, !marketView.unowned, marketView.price); });
   $("mkPrice").addEventListener("click", function () { setMarketView(marketView.free, marketView.unowned, (marketView.price + 1) % 3); });
   $("setupOpen").addEventListener("click", openSetup);
-  $("readySetup").addEventListener("click", openSetup);
+  $("guideGo").addEventListener("click", nextGo);
+  $("guideSkip").addEventListener("click", function () { loadNext(next.data.step); });
   $("liveCard").addEventListener("click", openLive);
   $("liveClose").addEventListener("click", closeLive);
   $("liveStop").addEventListener("click", function () { $("stopErr").hidden = true; $("stopSheet").classList.add("open"); });
@@ -9970,6 +10029,8 @@
   });
   $("bestPrice").addEventListener("click", function () { stepPrice(best, "bestSoSel", "bestPrice", loadBestAgain); });
   $("gsSave").addEventListener("click", saveGiftSettings);
+  $("fltSave").addEventListener("click", saveFilter);
+  $("fltDef").addEventListener("click", function () { this.setAttribute("aria-checked", this.getAttribute("aria-checked") === "true" ? "false" : "true"); });
   $("gsOn").addEventListener("click", function () { if (gifts.gdraft) { gifts.gdraft.active = !gifts.gdraft.active; renderGiftCard(); } });
   $("gsRatio").addEventListener("input", giftDraftInput);
   $("gsMax").addEventListener("input", giftDraftInput);
@@ -10032,10 +10093,10 @@
     $(id).addEventListener("change", saveLoopFromInputs);
   });
   // prompt: 링크는 href 를 바꾸지 않고 aria-disabled 로만 막는다(피클은 HTML 원문의 고정 문구만 받는다)
-  ["loopAsk", "runLink", "topRun", "setupStart", "setupApplyRate", "readyCheck"].forEach(function (id) {
+  ["loopAsk", "runLink", "topRun", "guideRun", "setupStart", "setupApplyRate"].forEach(function (id) {
     $(id).addEventListener("click", function (ev) {
       if (this.getAttribute("aria-disabled") === "true") ev.preventDefault();   // 저장 전·실패·진행 중이면 열지 않는다
-      else if (id === "runLink" || id === "topRun") askRun();
+      else if (id === "runLink" || id === "topRun" || id === "guideRun") askRun();
     });
   });
   $("queueStartClear").addEventListener("click", function () { queueStartClear(); });
@@ -10047,6 +10108,7 @@
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) {
       loadMe(false);
+      loadNext();
       loadLoop();                   // 오늘 끝낸 세트·도는 중도 다시
       loadCleanup();
       loadUpdate();

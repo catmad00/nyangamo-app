@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""처음 쓰는 사람을 끝까지 이끈다 — 지금 할 단계 하나만 찍는다. 단계가 끝날 때마다 다시 실행한다(몇 번 돌려도 안전).
+
+    python3 scripts/nyangamo_next.py                     지금 단계: AI 가 할 일 · 사용자에게 그대로 할 말
+    python3 scripts/nyangamo_next.py invite <코드|none>  받은 추천 코드 넣기(none = 없다고 함)
+    python3 scripts/nyangamo_next.py pick-supplier       첫 공급사 후보 5곳까지 — AI 가 한 곳을 고른다
+    python3 scripts/nyangamo_next.py add-supplier <ID>   고른 곳을 대기열에 담기(못 쓸 곳이면 다음 후보를 보여 준다)
+    python3 scripts/nyangamo_next.py ack <단계>          사용자가 확인했거나 나중에 하겠다고 함: shipping · filter · result · send · auto
+
+앱 ID·신뢰·스크립트용 토큰·지침은 이 컴퓨터에서 보고, 나머지는 미니앱 GET api/next 가 정한다.
+종료코드: 0 정상 · 2 사용법 · 3 연결 실패(잠시 뒤 같은 명령을 다시)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import install_config as cfg  # noqa: E402
+import live_signal  # noqa: E402
+from nyangamo_set import NEXT_GUIDE, app_call  # noqa: E402
+
+ME = "python3 scripts/nyangamo_next.py"
+CLI = "python3 scripts/nyangamo_api_client.py"
+APP = 'mini-app call "$(python3 scripts/install_config.py)"'
+RULES = "guides/speedgo-curation-rules.md"
+READY = "guides/playbooks/start-ready.md"
+SUPPLIER_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+ONE_SET, MANY = 20, 600                # 한 세트를 채우고도 남되, 첫 목록을 받느라 오래 걸리지 않을 만큼
+BUNDLE = {"y": "묶음배송 가능", "c": "묶음배송 조건부", "n": "묶음배송 안 됨"}
+HUB = "https://catmad.kr/"
+EXIT_OK, EXIT_USAGE, EXIT_NETWORK = 0, 2, 3
+
+
+def local_path() -> str:
+    return cfg.state_path("next.json")             # {tries: 추천 코드 되물은 수, skip: [못 쓰는 공급사], why: {공급사: 고른 이유}}
+
+
+def note(**values) -> None:
+    cfg.write_json(local_path(), {**cfg.read_json(local_path()), **values})
+
+
+def show(head: str, do: list[str], say: str, again: bool = True, block: str = "") -> None:
+    print("이번 단계: " + head)
+    if block:
+        print("막힌 까닭: " + block)
+    for i, line in enumerate(do, 1):
+        print(f"AI 가 할 일 {i}. {line}")
+    if say:
+        print(f"사용자에게 이렇게 말하기(그대로): «{say}»")
+    if again:
+        print(f"끝나면 바로: {ME}")
+
+
+def local_step(call) -> bool:
+    """앱을 부르기 전에 이 컴퓨터에서 막힌 것 — 있으면 찍고 True."""
+    try:
+        cfg.app_id()
+    except SystemExit:
+        show("앱 찾기", ["`mini-app list` 에서 냥아모의 id 를 찾아 설치 폴더 `.nyangamo/install.json` 에 {\"mini_app_id\": \"<id>\"} 로 적는다. 목록에 없으면 설치부터 다시 한다."], "")
+        return True
+    if not live_signal.reachable():
+        show("앱 부르기", ["여기서는 `mini-app` 명령을 쓸 수 없다 — 피클 셸에서 다시 실행한다."], "")
+        return True
+    if not call("GET", "api/load").get("ok"):
+        show("앱 신뢰하기", ["사용자가 눌렀다고 할 때까지 기다린다. 대신 누르거나 피해 가지 않는다."],
+             "피클에서 냥아모를 열고 [신뢰하기]를 눌러 주세요. 눌러야 앱이 움직여요. 지금 하실 일: [신뢰하기] 누르고 «했어요»라고 알려 주세요.",
+             block="앱이 아직 대답하지 않아요(새로 올린 앱은 [신뢰하기]를 눌러야 켜져요)")
+        return True
+    if not (os.environ.get("NYANGAMO_AI_TOKEN") or os.environ.get("NYANGAMO_TOKEN_FILE") or os.path.isfile(cfg.state_path("app_token"))):
+        show("AI 작업용 연결", [f"`{CLI} auth-start` 로 코드와 주소를 받아 아래 말에 넣는다.", f"승인했다고 하면 `{CLI} auth-poll <기기 코드>` — 토큰은 설치 폴더에 저장된다. 채팅에 찍지 않는다."],
+             "제가 냥허브에서 일할 수 있게 연결할게요. <주소> 를 열어 코드 <코드> 를 넣고 승인해 주세요. 지금 하실 일: 승인하고 «했어요»라고 알려 주세요.")
+        return True
+    if not os.path.isfile(NEXT_GUIDE):
+        show("가공 지침 받기", [f"`{CLI} guides`"], "")
+        return True
+    return False
+
+
+def guide(step: dict) -> tuple[list[str], str]:
+    """단계 → (AI 가 할 일, 사용자에게 할 말)."""
+    key, sub = step["step"], step.get("sub")
+    ack = lambda name: f"`{ME} ack {name}`"
+    if key == "connect":
+        return ["사용자가 앱에서 직접 승인한다(앱 화면용 연결 — AI 작업용과 따로다)."], \
+            "냥아모 첫 화면의 [로그인 코드 받기]를 누르고, 열리는 냥허브 화면에서 승인해 주세요. 계정이 없으면 거기서 구글로 바로 가입돼요. 지금 하실 일: 승인하고 «했어요»라고 알려 주세요."
+    if key == "invite":
+        return [f"처음 보낸 설치 문장에 추천 코드가 있었으면 묻지 말고 바로 `{ME} invite <코드>`.", f"없었으면 아래 말로 한 번만 묻고, 코드를 주면 `{ME} invite <코드>`, 없다고 하면 `{ME} invite none`."], \
+            "받은 추천 코드가 있으면 알려 주세요. 없으면 «없어요»라고 해 주세요."
+    if key == "account":
+        return [f"{READY} «1. 도매매 계정» 대로 보안 카드로 받는다. 채팅에 비밀번호를 치게 하지 않는다.", "금고에 이미 둘 다 있으면 묻지 말고, 그 값을 환경변수로 넣은 셸에서 이 스크립트를 다시 실행한다."], \
+            "스피드고에 들어가려면 도매매 아이디와 비밀번호가 필요해요. 보안 카드에 넣으면 금고에만 저장되고 채팅에는 남지 않아요. 지금 하실 일: 방금 띄운 보안 카드 두 칸 채우기."
+    if key == "check":
+        return [f"{READY} «2. 스피드고 점검» 대로(읽기만)."], "스피드고에 마켓이 어디까지 연결됐는지 읽어 볼게요. 2분쯤 걸려요. 지금 하실 일: 없어요. 끝나면 알려 드릴게요."
+    if key == "market":
+        if sub == "contact":
+            return ["답을 받으면 `" + APP + " POST api/setup/prefs --data '{\"rate\":1.8,\"add_price\":1000,\"contact\":{\"shop_name\":\"…\",\"as_phone\":\"…\",\"as_content\":\"상품 문의는 남겨 주시면 차례로 답해 드려요\"}}'`(판매가를 바꿔 달라고 하면 rate·add_price 를 그 값으로)."], \
+                "마켓에 보일 상점 이름과 고객 문의 전화번호를 알려 주세요. 판매가는 공급가의 1.8배에 1,000원을 더해 정할게요. 다르게 하고 싶으면 같이 말씀해 주세요. 지금 하실 일: 상점 이름과 전화번호 알려 주기."
+        return ["guides/playbooks/speedgo-setup-run.md 대로 [세팅 시작]을 한다 — 이미 된 마켓은 건너뛰고, 동의는 한 번만 받는다.", "사람이 할 일로 남은 마켓이 있어도 한 곳이라도 되면 다음 단계로 간다."], \
+            "이제 마켓을 연결할게요. 마켓 로그인이 필요하면 그때마다 한 곳씩 알려 드릴게요. 한 곳만 돼도 시작할 수 있어요. 지금 하실 일: 없어요. 물어볼 게 생기면 하나씩 여쭤볼게요."
+    if key == "shipping":
+        if step.get("hold_start"):
+            return ["아래 말 뒤에 «막힌 까닭»의 첫 마켓 하나만 그 마켓 실행서(guides/playbooks/speedgo-setup-*.md)의 배송 부분대로 같이 본다.", f"고쳤다고 하면 {READY} «2. 스피드고 점검» 을 다시 한다."], \
+                "마켓에 상품을 보내는 곳과 반품받는 곳 주소가 아직 없어요. 마켓 판매자 화면에서 한 번만 넣으면 돼요. 어디를 누르는지 한 곳씩 알려 드릴게요. 지금 하실 일: 마켓 판매자 화면에 로그인하기."
+        return [f"괜찮다고 하면 {ack('shipping')}.", "고치고 싶다고 하면 그 마켓의 판매자 화면에서 같이 고친 뒤 " + ack("shipping") + ". 막힌 마켓은 나중에 해도 된다."], \
+            "따로 정해 두신 게 없으면 배송비는 손님이 따로 내고, 출고지·반품지는 마켓에 등록된 첫 주소를 써요. 지금 하실 일: 이대로 괜찮으면 «네», 바꿀 게 있으면 알려 주세요."
+    if key == "domeggook":
+        site = (step.get("hub_url") or HUB) + "mypage.php"
+        return [f"{READY} «3. 도매꾹 API 키» 대로 먼저 스피드고에 있는 키를 찾는다 — 있으면 동의를 받아 옮기고, 아래 말은 하지 않는다.", "스피드고에도 없을 때만 아래 말로 안내한다. 키를 채팅에 쓰게 하지 않는다."], \
+            f"상품 목록을 받아 오려면 도매꾹 API 키가 하나 필요해요. https://openapi.domeggook.com/ko 에서 [API 발급/관리]로 키를 받은 뒤, {site} 의 «연결»에서 도매꾹 API 키 칸에 넣어 주세요. 키는 채팅에 쓰지 마세요. 지금 하실 일: 키를 넣고 «했어요»라고 알려 주세요."
+    if key == "filter":
+        return [f"그대로 좋다고 하면 {ack('filter')}.", "바꾸면 `" + APP + " POST api/sourcing/filter --data '{\"price_min\":<최저가>,\"price_max\":<최고가>}'`(0 = 제한 없음 · 저장하면 확인한 것으로 친다). 한 번만 묻는다."], \
+            f"{step['what'].replace(' · ', '. ')}. 바꿀까요? 지금 하실 일: 괜찮으면 «그대로», 가격대를 정하고 싶으면 «5천 원부터 3만 원»처럼 알려 주세요."
+    if key == "supplier":
+        return [f"`{ME} pick-supplier` 로 후보를 보고 AI 가 한 곳을 고른다. 사용자에게 고르라고 하지 않는다.", f"`{ME} add-supplier <ID>` 로 담고, 그 출력의 말을 전한다."], \
+            "첫 상품을 가져올 공급사를 제가 한 곳 골라 볼게요. 지금 하실 일: 없어요."
+    if key == "set":
+        if sub == "running":
+            return ["이미 도는 세트를 이어서 끝낸다 — `python3 scripts/nyangamo_set.py status`. 새 세트를 열지 않는다."], "첫 세트를 만들고 있어요. 앱의 [작업 화면 보기]에서 어디까지 됐는지 볼 수 있어요. 지금 하실 일: 없어요."
+        if sub == "no_sets":
+            return ["대신 사지 않는다. 샀다고 하면 이 스크립트를 다시 실행한다."], "세트권이 0장이라 지금은 시작할 수 없어요. 앱 오른쪽 위 세트권 표시를 누르면 포인트로 살 수 있어요. 1장이면 상품 20개예요. 지금 하실 일: 세트권을 사고 «샀어요»라고 알려 주세요."
+        return [f"시작하자고 하면 `python3 scripts/nyangamo_set.py start` — 출력된 순서대로 정산까지 끝낸다({RULES} §7.3)."], \
+            "준비가 끝났어요. 첫 세트를 만들면 세트권 1장으로 상품 20개의 이름·사진·상세가 나와요. 40분쯤 걸리고 그동안 다른 일을 하셔도 돼요. 지금 하실 일: «시작해 줘»라고 말해 주세요."
+    if key == "result":
+        return [f"봤다고 하면 {ack('result')}. 고칠 점을 말하면 그 상품만 고친다({RULES} §6.2)."], \
+            "첫 세트가 끝났어요. 앱의 [오늘 작업] 아래 «가공내역»에서 상품을 누르면 바뀌기 전과 후를 나란히 볼 수 있어요. 지금 하실 일: 두세 개 눌러 보고 어떤지 알려 주세요."
+    if key == "send":
+        if sub == "running":
+            return ["전송이 끝날 때까지 이어서 한다. 새로 보내지 않는다."], "마켓에 보내는 중이에요. 지금 하실 일: 없어요. 끝나면 알려 드릴게요."
+        return ["🔴 분명히 «네»라고 한 때만 보낸다. 보낼 상품은 `" + APP + " GET api/curation/list` 의 아직 안 보낸 것, 쌓기는 `" + APP + " POST api/curation/send-queue --data '{\"ids\":[<그 목록의 id>]}'`, 그다음은 " + RULES + " §6.1 순서대로.",
+                f"나중에 하겠다고 하면 {ack('send')}. 다시 권하지 않는다."], \
+            "마켓에 보낼까요? 보내면 실제로 판매가 시작돼요. 지금 하실 일: 보내려면 «네», 더 보고 싶으면 «나중에»라고 해 주세요."
+    if key == "auto":
+        return ["한다고 하면 `" + APP + " POST api/schedule --data '{\"enabled\":true,\"start_time\":\"<HH:MM>\",\"goal_sets\":1,\"rest_min\":10}'` 로 저장하고 그 시각에 피클 예약을 만든다 — 예약이 할 말: «냥아모 남은 세트 이어서 돌려 줘 — scripts/nyangamo_set.py start --scheduled 로 시작하고 출력대로».",
+                f"나중에 하겠다고 하면 {ack('auto')}."], \
+            "매일 정한 시각에 제가 알아서 다음 상품을 만들어 둘 수 있어요. 하루 1세트(상품 20개, 세트권 1장)부터 해요. 지금 하실 일: 하려면 «매일 아침 5시»처럼 시각을, 안 하려면 «나중에»라고 해 주세요."
+    return ["이 앱 판이 모르는 단계다 — 앱 [업데이트]를 안내한다."], ""
+
+
+def print_next(step: dict, head: str = "") -> int:
+    """앱이 정한 단계 하나를 찍는다. head = 방금 끝난 일을 알리는 말."""
+    if head:
+        print(f"사용자에게 먼저 알리기: «{head}»")
+    if not step.get("ok"):
+        print(f"막힌 까닭: {step.get('error') or '앱이 대답하지 않아요'} — 잠시 뒤 {ME} 를 다시 실행한다. 사용자에게 시킬 일은 없다.")
+        return EXIT_NETWORK
+    if step["step"] == "done":
+        print("이번 단계: 처음 세팅 끝 — 남은 일이 없다.")
+        print("사용자에게 이렇게 말하기(그대로): «처음 세팅이 모두 끝났어요. 상품을 더 만들고 싶으면 «한 세트 더 해 줘», 궁금한 게 있으면 편하게 물어보세요. 지금 하실 일: 없어요.»")
+        return EXIT_OK
+    do, say = guide(step)
+    show(f"{step['n']}/{step['total']} {step['title']}", do, say, block=step.get("block") or "")
+    return EXIT_OK
+
+
+def run_next(call=app_call, env=os.environ) -> int:
+    if local_step(call):
+        return EXIT_OK
+    step = call("GET", "api/next")
+    if step.get("step") == "account" and env.get("DOMEGGOOK_ID") and env.get("DOMEGGOOK_PW") and not step.get("block"):
+        call("POST", "api/setup/stage", {"step": "status", "state": "running"})      # 금고에 계정이 있다 → 점검 단계로
+        step = call("GET", "api/next")
+    if step.get("step") in ("domeggook", "filter", "supplier", "set"):     # 새 회원은 사업자가 없다 — 키를 넣고 상품을 저장할 자리가 여기 달린다
+        biz = call("GET", "api/biz/list?refresh=1")
+        if biz.get("ok") and not biz.get("businesses"):
+            show("냥허브 사업자 만들기", ["대신 만들지 않는다. 만들었다고 하면 이 스크립트를 다시 실행한다."],
+                 f"냥허브에 사업자 이름을 하나만 만들어 주세요. {(step.get('hub_url') or HUB)}pages/tools/order-hub.php 의 설정에서 이름을 적고 [추가]를 누르면 돼요. 지금 하실 일: 추가하고 «했어요»라고 알려 주세요.",
+                 block="냥허브에 사업자가 아직 없어요")
+            return EXIT_OK
+    return print_next(step)
+
+
+def run_invite(code: str, call=app_call) -> int:
+    if code.lower() == "none":
+        return print_next(call("POST", "api/next", {"ack": "invite"}))
+    res = call("POST", "api/invite/redeem", {"code": code})
+    if res.get("ok"):
+        sets, wallet = res.get("invite_sets"), call("GET", "api/sets")
+        head = "추천 코드를 넣었어요."
+        if sets:
+            size = wallet.get("set_items")
+            head += f" 첫 세트{f'(상품 {size}개)' if size else ''}를 끝내면 두 분 모두 {sets}장을 받아요."
+        return print_next(call("GET", "api/next"), head)
+    if res.get("code") == "INVITE_ALREADY":
+        return print_next(call("POST", "api/next", {"ack": "invite"}), "추천 코드는 이미 들어가 있어요.")
+    if res.get("code") == "INVITE_TOO_LATE":
+        return print_next(call("POST", "api/next", {"ack": "invite"}), "추천 코드는 첫 세트를 끝내기 전에만 넣을 수 있어서 넘어갈게요.")
+    if res.get("code") not in ("INVITE_NOT_FOUND", "INVITE_SELF", "BAD_INPUT"):
+        return print_next({"error": res.get("error")})            # 연결 실패 — 코드 탓으로 돌리지 않는다
+    tries = int(cfg.read_json(local_path()).get("tries") or 0) + 1
+    note(tries=tries)
+    mine = res["code"] == "INVITE_SELF"
+    if tries >= 2:
+        return print_next(call("POST", "api/next", {"ack": "invite"}), "이 코드도 맞지 않아서 추천 코드 없이 계속할게요. 첫 세트를 끝내기 전이면 앱의 세트권 화면에서 다시 넣을 수 있어요.")
+    show("추천 코드", [f"다시 받으면 `{ME} invite <코드>`, 없다고 하면 `{ME} invite none`."],
+         ("이건 내 추천 코드라 넣을 수 없어요. 친구에게 받은 코드를 알려 주세요." if mine else "그런 추천 코드를 찾지 못했어요. 영문·숫자 6자가 맞는지 한 번만 더 봐 주세요.") + " 없으면 «없어요»라고 해 주세요.", again=False)
+    return EXIT_OK
+
+
+def supplier_stats(item: dict) -> dict:
+    out = {}
+    for part in ("item_seller", "seller_preview", "supplier_summary"):
+        out.update({k: v for k, v in (item.get(part) or {}).items() if v not in (None, "", 0)})
+    return out
+
+
+def supplier_rank(item: dict) -> tuple:
+    """앞일수록 첫 공급사로 좋다 — 모르는 값은 뒤로."""
+    s = supplier_stats(item)
+    count, days = s.get("item_count"), s.get("ship_days")
+    size = 3 if count is None else 0 if ONE_SET * 2 <= count <= MANY else 1 if count >= ONE_SET else 4
+    grade = str(s.get("grade") or "")
+    return (size == 4, {"y": 0, "c": 1, "n": 3}.get(s.get("bundle"), 2) + size + (2 if days is None else 0 if days <= 1 else 1 if days <= 2 else 3)
+            + (0 if grade in ("1", "2", "3") else 1), item.get("rank") or 999)
+
+
+def supplier_line(item: dict) -> str:
+    s = supplier_stats(item)
+    return " · ".join([BUNDLE.get(s.get("bundle"), "묶음배송 모름"), f"출고 {s['ship_days']}일" if s.get("ship_days") else "출고일 모름",
+                       f"상품 {s['item_count']:,}개" if s.get("item_count") else "상품 수 모름", f"등급 {s['grade']}" if s.get("grade") else "등급 모름",
+                       f"평균 {s['avg_price']:,}원" if s.get("avg_price") else "평균가 모름"])
+
+
+def need_supplier(call) -> bool:
+    """공급사를 고를 차례인가 — 이미 할 곳이 있거나 다른 단계면 지금 단계를 찍고 False."""
+    step = call("GET", "api/next")
+    if step.get("step") == "supplier":
+        return True
+    print_next(step)
+    return False
+
+
+def candidates(call) -> list[dict] | None:
+    res = call("GET", "api/sourcing/best100?exclude_registered=1&exclude_queued=1&dedupe_supplier=1")
+    if not res.get("ok"):
+        print(f"막힌 까닭: {res.get('error') or '인기 상품을 받지 못했어요'} — 잠시 뒤 {ME} pick-supplier 를 다시 실행한다.")
+        return None
+    skip = set(cfg.read_json(local_path()).get("skip") or [])
+    rows = [i for i in res.get("items") or [] if i.get("seller_id") and i["seller_id"] not in skip and not i.get("already_in_queue")]
+    return sorted({i["seller_id"]: i for i in reversed(rows)}.values(), key=supplier_rank)[:5]
+
+
+def run_pick(call=app_call) -> int:
+    if not need_supplier(call):
+        return EXIT_OK
+    rows = candidates(call)
+    if rows is None:
+        return EXIT_NETWORK
+    if not rows:
+        show("첫 공급사", [], "지금은 추천할 공급사를 찾지 못했어요. 앱의 [대기열 · 사은품] → [키워드 / 카테고리]에서 팔고 싶은 물건을 검색해 공급사 한 곳을 담아 주세요. 지금 하실 일: 한 곳 담고 «했어요»라고 알려 주세요.")
+        return EXIT_OK
+    print("첫 공급사 후보(앞일수록 조건이 좋다) — 하나를 골라 바로 담는다. 사용자에게 고르라고 하지 않는다.")
+    note(why={i["seller_id"]: supplier_line(i) for i in rows})
+    for item in rows:
+        print(f"- {item['seller_id']} ({item.get('seller_nick') or '이름 모름'}): {supplier_line(item)} · 인기 상품 «{(item.get('title') or '')[:30]}»")
+    print(f"고르는 기준: 묶음배송 가능 · 출고 빠름 · 상품 {ONE_SET * 2}~{MANY}개 · 이름이 생활용품처럼 두루 팔리는 것. 식품·의료·브랜드 상품만 파는 곳은 뒤로.")
+    print(f"다음: {ME} add-supplier <ID>")
+    return EXIT_OK
+
+
+def run_add(supplier: str, call=app_call) -> int:
+    if not SUPPLIER_RE.fullmatch(supplier):
+        print("공급사 ID 를 확인한다 — pick-supplier 출력의 맨 앞 글자다.", file=sys.stderr)
+        return EXIT_USAGE
+    if not need_supplier(call):
+        return EXIT_OK
+    res = call("POST", "api/sourcing/quick-add", {"supplier_id": supplier})
+    queue = res.get("queue") or {}
+    if not res.get("ok"):
+        print(f"막힌 까닭: {res.get('error') or '공급사를 담지 못했어요'} — 같은 명령을 한 번만 다시, 또 안 되면 다른 후보로.")
+        return EXIT_NETWORK
+    bad = queue.get("judge") == "bad" or queue.get("reason") == "JUDGE_BAD"
+    if bad and queue.get("added") and not call("POST", "api/sourcing/queue/status", {"queue_id": queue.get("id"), "status": "paused", "lite": 1}).get("ok"):
+        print(f"막힌 까닭: 신뢰 점수가 낮은 곳인데 대기열에서 끄지 못했다 — 앱 대기열에서 이 공급사({supplier})를 끈 뒤 {ME} pick-supplier.")
+        return EXIT_NETWORK
+    if bad or not (queue.get("added") or queue.get("reason") == "EXISTS"):
+        note(skip=sorted({*(cfg.read_json(local_path()).get("skip") or []), supplier}))
+        print(f"이 공급사는 쓰지 않는다({'판매자 판정이 나쁘다' if bad else queue.get('message') or '대기열에 담기지 않았다'}) — 다음 후보에서 고른다. 사용자에게 말하지 않아도 된다.")
+        return run_pick(call)
+    name = (res.get("supplier") or {}).get("supplierNick") or supplier
+    why = " · ".join(w for w in (cfg.read_json(local_path()).get("why") or {}).get(supplier, "").split(" · ") if w and "모름" not in w)
+    return print_next(call("GET", "api/next"), f"첫 공급사로 «{name}» 한 곳을 골랐어요. {f'이유: {why}. ' if why else ''}마음에 안 들면 바꿔 드릴게요.")
+
+
+def main(argv=None, call=app_call) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("invite").add_argument("code")
+    sub.add_parser("pick-supplier")
+    sub.add_parser("add-supplier").add_argument("supplier")
+    sub.add_parser("ack").add_argument("step", choices=("shipping", "filter", "result", "send", "auto"))
+    args = ap.parse_args(argv)
+    if args.cmd == "invite":
+        return run_invite(args.code.strip(), call)
+    if args.cmd == "pick-supplier":
+        return run_pick(call)
+    if args.cmd == "add-supplier":
+        return run_add(args.supplier.strip(), call)
+    if args.cmd == "ack":
+        return print_next(call("POST", "api/next", {"ack": args.step}))
+    return run_next(call)
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    sys.exit(main())

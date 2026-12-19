@@ -645,10 +645,10 @@ class NyangamoClient:
     def biz_market_status(self, biz_id: str) -> dict:
         return self._call("biz_market_status", {"biz_id": _require_text("biz_id", biz_id, 40)})
 
-    def biz_market_import(self, biz_id: str, market: str, cred: dict) -> dict:
+    def biz_market_import(self, biz_id: str, market: str, cred: dict, domeme_id: str) -> dict:
         """이 사람 스피드고에 있는 그 마켓의 API 정보를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다."""
         return self._call("biz_market_import", {"biz_id": _require_text("biz_id", biz_id, 40), "market": market,
-                                                "cred": cred, "consent": True})
+                                                "cred": cred, "consent": True, "domeme_id": domeme_id})
 
     def domeggook_key_status(self) -> dict:
         """냥허브 «연결»에 도매꾹 API 키가 있나 — {has_key}."""

@@ -106,11 +106,11 @@ def pick_biz(rows: dict[str, dict], wanted: str | None) -> tuple[str, str]:
     if wanted in choices:
         return wanted, f"{rows[wanted]['name']}({who})"
     names = ", ".join(f"{i}({b['name']})" for i, b in choices.items())
-    if not mine:
+    if not mine and len(rows) > 1:                         # 하나뿐이고 아이디가 비었으면(새 회원) 그곳 — 아이디는 서버가 채운다
         raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 냥허브 사업자가 없어요 — 아이디가 비어 있는 사업자 중 맞는 곳을 --biz 로 정해 주세요: {names}")
     if wanted or len(mine) > 1:
         raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 사업자 중에서 --biz 로 정해 주세요: {names}")
-    biz, row = next(iter(mine.items()))
+    biz, row = next(iter(choices.items()))
     return biz, f"{row['name']}({who})"
 
 
@@ -365,7 +365,7 @@ def run(args, client: NyangamoClient, reader) -> int:
         else:
             res, text = {}, ""
             try:
-                res = client.biz_market_import(biz, key, cred)
+                res = client.biz_market_import(biz, key, cred, login_id())
             except NyangamoError as exc:
                 if exc.exit_code == EXIT_AUTH:
                     raise Stop(EXIT_AUTH, "냥허브 연결이 필요합니다 — 다시 연결한 뒤 실행해 주세요.") from None

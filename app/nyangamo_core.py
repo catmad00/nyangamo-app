@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "626745772935"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "3e0df7b7eb33"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -327,6 +327,12 @@ CREATE TABLE IF NOT EXISTS speedgo_setup (
     contact_json TEXT NOT NULL DEFAULT '',          -- 대표 템플릿 연락처 {shop_name, as_phone, as_content}
     updated_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (x_user, biz)
+);
+-- 처음 쓰는 사람 안내(api/next) — 데이터로 알 수 없는 것만 {began, ack[], set_ok, done}
+CREATE TABLE IF NOT EXISTS start_guide (
+    x_user     TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0
 );
 -- 공간 확보(세트 전 안 팔린 상품 삭제) — 계획·켜짐·확인·마지막 결과·등록 수. 사업자는 세팅처럼 'default' 하나
 CREATE TABLE IF NOT EXISTS cleanup_plan (
