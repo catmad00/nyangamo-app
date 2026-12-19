@@ -253,6 +253,11 @@ class Speedgo:
         self.account = account_key()
         self._load_session()
 
+    def require_own(self) -> None:
+        """금고의 아이디와 저장된 로그인이 같은 계정인지 — 누구 것인지 모르면 멈춘다."""
+        if self.account != account_key():
+            raise SpeedgoError(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
+
     # --- 세션 캐시 --------------------------------------------------------
     CACHE_VERSION = 3      # 3 = 쿠키를 도메인·경로까지 적은 세션. 2 는 이름·값뿐이라 이어받아 고쳐 적고, 더 옛것은 버린다.
 

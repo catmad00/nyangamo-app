@@ -516,13 +516,9 @@ def gift_step(work: Work) -> None:
         work.save(state)
     if os.path.exists(work.path("gifts")):               # 이미 받아 둔 후보가 있다
         return _gift_set(work, "done", "")
-    biz, sid = state.get("biz_id"), state.get("supplier_id")
-    if not biz:
-        res = work.app("GET", "api/biz/list")
-        rows = res.get("businesses") or []
-        biz = res.get("last_biz") or (rows[0].get("id") if len(rows) == 1 else "")
-        if not biz:
-            return _gift_set(work, "wait" if not res.get("ok") else "fail", "사업자를 못 정함 — start --biz <번호>")
+    biz, sid = state.get("biz_id"), state.get("supplier_id")      # 시작할 때 정한 사업자를 끝까지 쓴다
+    if not biz:                                          # 앞 판이 사업자 없이 시작한 세트
+        biz = _set_biz(work.app, "")
         work.update(biz_id=biz)
     if "skips" not in state:                             # 사은품을 켰든 껐든 — 이미 사은품으로 쓰는 상품은 본품으로 다시 올리지 않는다
         res = work.app("POST", "api/sourcing/queue/gift-skip", {"run_id": state["run_id"], "biz_id": biz})
@@ -769,6 +765,25 @@ def _open_work(args, app, clock) -> Work:
     _restart()
 
 
+def _set_biz(app, wanted: str) -> str:
+    """이 세트의 사업자 = 금고의 도매매 아이디와 같은 아이디의 냥허브 사업자. 못 정하면 블록·결제 전에 멈춘다."""
+    from speedgo_mybox_delete import Speedgo, SpeedgoError, login_id
+    if not login_id():
+        raise Halt(EXIT_USAGE, "도매매 계정을 모릅니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 환경변수로 넣은 셸에서 같은 명령을 다시 실행하세요(금고에 없으면 guides/playbooks/start-ready.md «1. 도매매 계정»).")
+    try:
+        Speedgo().require_own()
+    except SpeedgoError as exc:
+        raise Halt(EXIT_USAGE, exc.message)
+    res = app("POST", "api/biz/account", {"domeme_id": login_id(), **({"biz_id": wanted} if wanted else {})})
+    if res.get("ok"):
+        return res["biz"]["id"]
+    if res.get("code") == "BIZ_OTHER":
+        raise Halt(EXIT_USAGE, f"{res['error']} `--biz` 없이 다시 실행하세요.")
+    if str(res.get("code") or "").startswith("BIZ_"):
+        raise Halt(EXIT_USAGE, f"{res['error']} 여는 곳: https://catmad.kr/pages/tools/order-hub.php — 고쳤다고 하면 같은 명령을 다시 실행하세요.")
+    raise Halt(EXIT_NETWORK, f"냥허브 사업자를 확인하지 못했습니다({res.get('error') or res.get('code')}) — 잠시 뒤 같은 명령을 다시 실행하세요.")
+
+
 def _open_locked(args, app, clock) -> Work:
     live, sched = app("GET", "api/live"), app("GET", "api/schedule")
     if not (live.get("ok") and sched.get("ok")):
@@ -790,15 +805,18 @@ def _open_locked(args, app, clock) -> Work:
         fresh = work.load().get("run_id") != run_id
         if fresh and not prog.get("running"):
             _get_guides()
+        biz = _set_biz(app, args.biz or "") if fresh else ""
         os.makedirs(work.dir, exist_ok=True)
         if fresh:
-            work.save({"run_id": run_id, "paid": False, "biz_id": args.biz or "", "nos": [],
+            work.save({"run_id": run_id, "paid": False, "biz_id": biz, "nos": [],
                        "use_flow": (sched.get("settings") or {}).get("use_flow") is not False})
         os.makedirs(ROOT, exist_ok=True)
         write_json(os.path.join(ROOT, "current.json"), {"run_id": run_id, "dir": work.dir})
-    if args.biz:
-        work.update(biz_id=args.biz)
     state = work.load()
+    if not state.get("biz_id"):                              # 앞 판이 사업자 없이 열어 둔 세트
+        work.update(biz_id=_set_biz(app, args.biz or ""))
+    elif args.biz and args.biz != state["biz_id"]:
+        raise Halt(EXIT_USAGE, "도는 세트의 사업자는 바꿀 수 없습니다 — `--biz` 없이 다시 실행하세요.")
     if not state.get("reported"):
         res = app("POST", "api/schedule/run", {"run_id": state["run_id"], "phase": "start"})
         if not res.get("ok"):

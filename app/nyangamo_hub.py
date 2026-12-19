@@ -12,6 +12,7 @@
 # 미니앱 라우트를 두지 않는다(계약서에만 기록).
 # ==========================================================================
 SOURCING_SIZE = 20          # domea_sourcing 은 20개 단위
+DOMEME_ID_RE = re.compile(r"^[A-Za-z0-9._@-]{2,64}$")
 BIZ_TTL = 300               # 사업자 목록
 SOURCING_TTL = 300          # 도매매 검색 결과(서버도 5분 캐시)
 GIFT_TTL = 60               # 공급사 사은품 목록
@@ -769,6 +770,56 @@ def _biz_id_from(source):
 
 
 # ---------- 사업자 ----------
+# 사업자는 고르지 않는다 — 스크립트가 알려 준 도매매 아이디(스피드고에 로그인하는 계정) 하나로 정한다(nyangamo_biz.match_biz)
+def _biz_rows(conn, x_user, force=False):
+    """보이는 사업자(5분 캐시) → (목록, None) | (None, second_call 실패)."""
+    cached = conn.execute("SELECT * FROM biz_cache WHERE x_user=?", (x_user,)).fetchone()
+    if not force and cached is not None and int(cached["expires_at"] or 0) > now():
+        return (_json(cached["payload"]) or {}).get("businesses") or [], None
+    message = second_call(conn, x_user, ("businesses",), "biz_list", {})
+    if not message.get("ok"):
+        return None, message
+    res = message["res"]
+    raw = res.get("businesses")
+    if not isinstance(raw, list):
+        raw = res.get("data") if isinstance(res.get("data"), list) else []
+    rows = [b for b in (biz_view(i) for i in raw) if b]
+    conn.execute("INSERT OR REPLACE INTO biz_cache(x_user, payload, fetched_at, expires_at) VALUES(?,?,?,?)",
+                 (x_user, json.dumps({"businesses": rows}, ensure_ascii=False), now(), now() + BIZ_TTL))
+    conn.commit()
+    return rows, None
+
+
+def _biz_account(conn, x_user):
+    """스크립트가 알려 준 도매매 아이디 {id, biz} — biz 는 같은 아이디의 사업자가 여럿일 때 정해 준 것."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("domeme:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def save_biz_account(conn, x_user, domeme_id, biz=""):
+    old = _biz_account(conn, x_user)
+    if old.get("id", "").lower() == domeme_id.lower() and not biz:
+        biz = old.get("biz") or ""
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)",
+                 ("domeme:" + x_user, json.dumps({"id": domeme_id, "biz": biz}), now()))
+    conn.commit()
+
+
+def current_biz(conn, x_user, rows):
+    """지금 쓰는 사업자 하나 {id, name, domeme_id, known, why}. 아이디를 아직 모르면(known false) 마지막으로 가공한 사업자를 보여만 준다."""
+    account = _biz_account(conn, x_user)
+    domeme_id = account.get("id") or ""
+    if domeme_id:
+        hit, why = match_biz(rows, domeme_id, account.get("biz") or "")
+        if why == "other":                           # 정해 둔 사업자가 사라졌다 — 아이디로 다시 찾는다
+            hit, why = match_biz(rows, domeme_id)
+    else:
+        last = conn.execute("SELECT biz_id FROM curation_logs WHERE x_user=? ORDER BY updated_at DESC, id DESC LIMIT 1", (x_user,)).fetchone()
+        hit, why = next((r for r in rows if last and r["id"] == last["biz_id"]), rows[0] if len(rows) == 1 else None), ""
+    return {"id": hit["id"] if hit else "", "name": hit["name"] if hit else "",
+            "domeme_id": domeme_id, "known": bool(domeme_id), "why": why}
+
+
 @app.get("/api/biz/list")
 def biz_list():
     x_user = user_key()
@@ -779,28 +830,40 @@ def biz_list():
     try:
         if force:
             health_state(conn, force=True)
-        cached = conn.execute("SELECT * FROM biz_cache WHERE x_user=?", (x_user,)).fetchone()
-        if (not force and cached is not None
-                and int(cached["expires_at"] or 0) > now()):
-            payload = _json(cached["payload"]) or {}
-            return jsonify(ok=True, businesses=payload.get("businesses") or [],
-                           last_biz=payload.get("last_biz"), cached=True)
-        message = second_call(conn, x_user, ("businesses",), "biz_list", {})
-        if not message.get("ok"):
-            return second_fail(message)
-        res = message["res"]
-        raw = res.get("businesses")
-        if not isinstance(raw, list):
-            raw = res.get("data") if isinstance(res.get("data"), list) else []
-        businesses = [b for b in (biz_view(i) for i in raw) if b]
-        payload = {"businesses": businesses,
-                   "last_biz": _text(res.get("last_biz"), 64) or None}
-        conn.execute(
-            "INSERT OR REPLACE INTO biz_cache(x_user, payload, fetched_at, expires_at)"
-            " VALUES(?,?,?,?)",
-            (x_user, json.dumps(payload, ensure_ascii=False), now(), now() + BIZ_TTL))
-        conn.commit()
-        return jsonify(ok=True, businesses=businesses, last_biz=payload["last_biz"], cached=False)
+        rows, fail = _biz_rows(conn, x_user, force)
+        if fail:
+            return second_fail(fail)
+        return jsonify(ok=True, businesses=rows, current=current_biz(conn, x_user, rows))
+    finally:
+        conn.close()
+
+
+@app.post("/api/biz/account")
+def biz_account():
+    """{domeme_id, biz_id?} — 세트를 시작할 때 스크립트가 금고의 도매매 아이디를 알린다 → {biz:{id, name}}. 맞는 사업자가 없으면 409."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True)
+    domeme_id = data.get("domeme_id") if isinstance(data, dict) else None
+    if not isinstance(domeme_id, str) or not DOMEME_ID_RE.match(domeme_id.strip()):
+        return jsonify(ok=False, code="BAD_REQUEST", error="도매매 아이디(domeme_id)가 필요합니다."), 400
+    domeme_id, wanted = domeme_id.strip(), _biz_id_from(data)
+    conn = db()
+    try:
+        if not rate_ok(conn, x_user, "biz_account", 30, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        rows, fail = _biz_rows(conn, x_user, True)
+        if fail:
+            return second_fail(fail)
+        hit, why = match_biz(rows, domeme_id, wanted)
+        if why != "other":                           # 틀린 사업자 번호는 정해 둔 것을 바꾸지 않는다
+            save_biz_account(conn, x_user, domeme_id, wanted)
+            now_biz = current_biz(conn, x_user, rows)
+            hit, why = (now_biz if now_biz["id"] else None), now_biz["why"]
+        if not hit:
+            return jsonify(ok=False, code="BIZ_" + why.upper(), error=biz_why(why, domeme_id)), 409
+        return jsonify(ok=True, biz={"id": hit["id"], "name": hit["name"]})
     finally:
         conn.close()
 

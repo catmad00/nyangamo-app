@@ -192,6 +192,14 @@ def run_next(call=app_call, env=os.environ, head: str = "") -> int:
         step = call("GET", "api/next")
     if step.get("step") in ("domeggook", "filter", "supplier", "set"):     # 새 회원은 사업자가 없다 — 키를 넣고 상품을 저장할 자리가 여기 달린다
         biz = call("GET", "api/biz/list?refresh=1")
+        why = (biz.get("current") or {}).get("why")
+        if biz.get("ok") and biz.get("businesses") and why:
+            site = f"{(step.get('hub_url') or HUB)}pages/tools/order-hub.php"
+            many = why == "many"
+            show("냥허브 사업자 맞추기", ["대신 고치지 않는다. 고쳤다고 하면 이 스크립트를 다시 실행한다.", f"도매매 계정이 잘못 들어간 것이면 {READY} «도매매 계정 바꾸기»."],
+                 f"냥허브에 도매매 아이디 {biz['current']['domeme_id']} 사업자가 {'둘 이상이에요' if many else '없어요'}. {site} 의 설정에서 {'하나만 남겨 주세요' if many else '사업자의 도매매 아이디를 넣어 주세요'}. 지금 하실 일: 고치고 «했어요»라고 알려 주세요.",
+                 block="도매매 계정과 맞는 냥허브 사업자를 찾지 못했어요")
+            return EXIT_OK
         if biz.get("ok") and not biz.get("businesses"):
             show("냥허브 사업자 만들기", ["대신 만들지 않는다. 만들었다고 하면 이 스크립트를 다시 실행한다."],
                  f"냥허브에 사업자 이름을 하나만 만들어 주세요. {(step.get('hub_url') or HUB)}pages/tools/order-hub.php 의 설정에서 이름을 적고 [추가]를 누르면 돼요. 지금 하실 일: 추가하고 «했어요»라고 알려 주세요.",

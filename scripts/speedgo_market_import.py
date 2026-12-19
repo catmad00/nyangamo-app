@@ -29,8 +29,10 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+from nyangamo_biz import biz_why, domeme_mask, match_biz  # noqa: E402
 from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_FEATURE_OFF, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError, follow_account  # noqa: E402
-from speedgo_mybox_delete import SpeedgoError, account_key, login_id  # noqa: E402
+from speedgo_mybox_delete import SpeedgoError, login_id  # noqa: E402
 from speedgo_setup_status import MARKETS, StatusReader, read_form, text_value  # noqa: E402
 
 EXIT_PARTIAL = 6
@@ -70,48 +72,29 @@ class Stop(Exception):
         self.code = code
 
 
-def biz_rows(client: NyangamoClient) -> dict[str, dict]:
-    return {str(b["id"]): {"name": str(b.get("name") or "이름 없음"), "domeme": str(b.get("domeme_id") or "").strip().lower()}
-            for b in client.biz_list().get("businesses") or [] if isinstance(b, dict) and b.get("id")}
+def biz_rows(client: NyangamoClient) -> list[dict]:
+    return [{"id": str(b["id"]), "name": str(b.get("name") or "이름 없음"), "domeme_id": str(b.get("domeme_id") or "")}
+            for b in client.biz_list().get("businesses") or [] if isinstance(b, dict) and b.get("id")]
 
 
 def base_account() -> str:
     """세팅의 기준 = 금고의 도매매 아이디. 가려서 돌려준다 — 없으면 무엇을 보는지 알 수 없어 멈춘다."""
-    me = login_id()
-    if not me:
+    if not login_id():
         raise Stop(EXIT_AUTH, "금고의 도매매 계정(DOMEGGOOK_ID)이 없어 어느 스피드고 계정인지 확인할 수 없습니다.")
-    return me[:3 if len(me) > 5 else 1] + "***"
-
-
-def my_biz(rows: dict[str, dict]) -> dict[str, dict]:
-    """금고의 도매매 아이디와 같은 아이디로 등록된 사업자."""
-    return {i: b for i, b in rows.items() if b["domeme"] == login_id().lower()}
+    return domeme_mask(login_id())
 
 
 def hub_state(client: NyangamoClient, biz: str) -> dict[str, dict]:
     return {r.get("market"): r for r in client.biz_market_status(biz).get("markets") or [] if isinstance(r, dict)}
 
 
-def pick_biz(rows: dict[str, dict], wanted: str | None) -> tuple[str, str]:
-    """→ (사업자 ID, «이름(아이디 일부)»). 스피드고 로그인은 도매매 계정 하나의 것이라, 같은 아이디의 사업자에만 넣는다."""
+def pick_biz(rows: list[dict], wanted: str | None) -> tuple[str, str]:
+    """→ (사업자 ID, «이름(아이디 일부)»). 규칙은 앱과 같은 match_biz 하나."""
     who = base_account()
-    mine = my_biz(rows)
-    if wanted and wanted not in rows:
-        raise Stop(EXIT_USAGE, "--biz 의 사업자가 이 계정에 없습니다.")
-    if wanted and rows[wanted]["domeme"] and wanted not in mine:
-        raise Stop(EXIT_USAGE, f"이 사업자의 도매매 아이디는 다른 계정이에요 — 그 계정의 스피드고로 해야 해요(지금은 {who}).")
-    choices = mine or {i: b for i, b in rows.items() if not b["domeme"]}
-    if not choices:
-        raise Stop(EXIT_USAGE, f"냥허브 사업자에 이 도매매 아이디({who})를 먼저 넣어 주세요.")
-    if wanted in choices:
-        return wanted, f"{rows[wanted]['name']}({who})"
-    names = ", ".join(f"{i}({b['name']})" for i, b in choices.items())
-    if not mine and len(rows) > 1:                         # 하나뿐이고 아이디가 비었으면(새 회원) 그곳 — 아이디는 서버가 채운다
-        raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 냥허브 사업자가 없어요 — 아이디가 비어 있는 사업자 중 맞는 곳을 --biz 로 정해 주세요: {names}")
-    if wanted or len(mine) > 1:
-        raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 사업자 중에서 --biz 로 정해 주세요: {names}")
-    biz, row = next(iter(choices.items()))
-    return biz, f"{row['name']}({who})"
+    biz, why = match_biz(rows, login_id(), wanted or "")
+    if not biz:
+        raise Stop(EXIT_USAGE, biz_why(why, login_id()))
+    return biz["id"], f"{biz['name']}({who})"
 
 
 def need_account(m: dict, filled: list[int]) -> Stop:
@@ -196,12 +179,12 @@ def dome_row(client: NyangamoClient, sg_key: dict) -> dict:
     return {"do": "hub_only" if put else "human" if say else "skip", "put": put, "template": False, "say": say}
 
 
-def order_hub_unused(client: NyangamoClient, names: dict | None) -> bool:
+def order_hub_unused(client: NyangamoClient, names: list[dict] | None) -> bool:
     """모든 사업자에 마켓 연결이 하나도 없나 — 모르면 False(권하지 않는다)."""
     if names is None or len(names) > 10:          # shortcut: 분당 조회 한도 — 사업자가 이만큼이면 이미 쓰는 사람으로 본다
         return False
     try:
-        return not any(r.get("has_key") or r.get("status") not in (None, "", "none") for biz in names for r in hub_state(client, biz).values())
+        return not any(r.get("has_key") or r.get("status") not in (None, "", "none") for b in names for r in hub_state(client, b["id"]).values())
     except NyangamoError:
         return False
 
@@ -212,7 +195,7 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
     markets = {m["key"]: m for m in MARKETS}
     labels = {**{k: m["label"] for k, m in markets.items()}, DOME: "도매꾹 API 키"}
     who = base_account()
-    biz, name, state, hand, names = "", "", None, "", None
+    biz, name, state, hand, names = "", "", None, "", None          # names None = 목록을 못 읽음
     try:
         names = biz_rows(client)
     except NyangamoError as exc:
@@ -221,7 +204,8 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
     if args.order_hub:
         biz, name = pick_biz(names, args.biz)
         state = hub_state(client, biz)
-    base = f"도매매 {who}" + (f" · 사업자 {names[biz]['name']}" if biz else "".join(f" · 사업자 {b['name']}" for b in my_biz(names or {}).values()))
+    mine_biz = next((b for b in names or [] if b["id"] == biz), None) or match_biz(names or [], login_id())[0]
+    base = f"도매매 {who}" + (f" · 사업자 {mine_biz['name']}" if mine_biz else "")
     print("기준: " + base)
     rows = {key: plan_row(key, sg.get(key) or {}, None if state is None else state.get(key) or {}) for key in VISIT_ORDER}
     for key, row in rows.items():
@@ -302,8 +286,7 @@ def open_speedgo(reader):
     """금고의 계정으로 연 스피드고 — 누구 로그인인지 모르면 읽지 않는다."""
     base_account()
     sg = reader()
-    if sg.account != account_key():
-        raise Stop(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
+    sg.require_own()
     return sg
 
 

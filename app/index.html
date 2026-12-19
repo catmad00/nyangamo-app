@@ -822,21 +822,9 @@
   }
   .toast.on{opacity:1; transform:translateX(-50%) translateY(-4px)}
   /* ── 2차: 사업자(연결 상태 카드 안 한 줄) · 소싱 · 사은품 ── */
-  .bizbox{margin:11px 0 0; padding:11px 0 0; border-top:1px solid var(--line-2)}
-  .bizrow{display:flex; align-items:center; gap:10px; min-width:0}
-  .selwrap{position:relative; flex:1; min-width:0; display:flex}
-  .selarrow{position:absolute; right:10px; top:50%; width:16px; height:16px; margin-top:-8px;
-    color:var(--muted); pointer-events:none}
-  .bizrow > .lbl2{
-    flex:none; font-size:10.5px; letter-spacing:.06em; text-transform:uppercase;
-    color:var(--muted); font-weight:800;
-  }
-  .bizrow select{
-    flex:1; width:100%; min-width:0; font-family:inherit; font-size:14.5px; font-weight:700; color:var(--ink);
-    padding:9px 34px 9px 10px; border:1px solid var(--line); border-radius:11px; background:var(--card-2);
-    -webkit-appearance:none; appearance:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  }
-  .bizrow select:focus{outline:2px solid var(--accent); outline-offset:-1px; border-color:transparent}
+  .bizbox{word-break:keep-all; margin:11px 0 0; padding:11px 0 0; border-top:1px solid var(--line-2)}
+  .bizline{margin:0; font-size:14px; font-weight:800; color:var(--ink); line-height:1.45; overflow-wrap:anywhere}
+  #bizFix{margin:8px 0 0; min-height:44px}
   .bizsub{font-size:11.5px; color:var(--muted); margin:8px 0 0; line-height:1.45; font-weight:600}
   .waitline{
     display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin:10px 2px 0;
@@ -1771,14 +1759,9 @@
     </div>
     <!-- 사업자 한 줄(2차) — 연결 상태 카드 안. ⛔ 발주 주체·발주 안내를 되살리지 말 것(발주·CS 는 주문허브 한 곳) -->
     <div class="bizbox" id="bizCard" hidden>
-      <div class="bizrow">
-        <span class="lbl2" id="bizSelLbl">사업자</span>
-        <span class="selwrap">
-          <select id="bizSel" aria-labelledby="bizSelLbl"></select>
-          <svg class="ico selarrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-        </span>
-      </div>
-      <p class="bizsub" id="bizNote" hidden></p>
+      <p class="bizline" id="bizLine"></p>
+      <a class="btn ghost small" id="bizFix" href="https://catmad.kr/pages/tools/order-hub.php" target="_blank" rel="noopener" hidden>냥허브에서 사업자 맞추기</a>
+      <p class="bizsub" id="bizSwap" hidden>다른 도매매 계정을 쓰려면 피클에 «도매매 계정 바꿔 줘»라고 하세요</p>
     </div>
     <p class="waitline inbox" id="secondWait" hidden>
       <span>사업자(2차)는 서버 배포 대기 중입니다.</span>
@@ -2541,7 +2524,6 @@
     selected: "nyangamo.selected_prompt_id",
     sourceQuery: "nyangamo.source_query",
     useFlow: "nyangamo.use_flow",
-    bizId: "nyangamo.biz_id",
     bestFilters: "nyangamo.best_filters",
     liveSeen: "nyangamo.live_seen",
     liveAsk: "nyangamo.live_ask",
@@ -2550,7 +2532,7 @@
   };
   // 피클은 localStorage 를 기기 간에 동기화하고, 값이 바뀌면 다른 기기를 새로고침한다 — PC·폰을 같이 켜 두면
   // 열 때마다 쓰는 값이 서로를 새로고침해 화면이 깜박인다. 그래서 둘로 나눈다(쓰기는 모두 이 두 통로로만):
-  //   synced = 기기를 바꿔도 남아야 할 «선택»만(프롬프트·biz_id·Flow·필터·구매 보류) · 사용자가 고를 때만 쓴다
+  //   synced = 기기를 바꿔도 남아야 할 «선택»만(프롬프트·Flow·필터·구매 보류) · 사용자가 고를 때만 쓴다
   //   device = 이 기기·이 화면의 임시값(연결 스냅샷·탭·작업 화면·닫은 오류·검색어 등) · sessionStorage
   // 둘 다 같은 값이면 쓰지 않고(같은 값 쓰기도 동기화를 부른다), 저장소가 막혀도 조용히 넘어간다.
   function webStore(name) {
@@ -2613,7 +2595,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "7e778f2beafd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "c0f11fdffe89";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -2628,7 +2610,7 @@
   var QUEUE_PAGE_FETCH_MAX = 8;      // 응답 분할(has_more)을 이어 받는 최대 횟수 — 무한 반복 방지
   // 2차 상태
   // ⛔ 발주 주체·발주 설정을 앱에 되살리지 말 것(발주·CS 는 주문허브 한 곳)
-  var biz = { list: [], loading: false, error: "", pending: false, loaded: false, notice: "" };
+  var biz = { list: [], cur: null, loading: false, error: "", pending: false, loaded: false };
   // items = 불러온 여러 쪽 전체(원본) · shown = 필터를 건 것 · seq = 지금 검색 번호(옛 검색의 늦은 답을 버린다)
   // sellerPending = 쪽 번호 → 공급사 정보를 아직 못 받은 곳 수 · sellerInfo = 서버가 공급사 정보를 주는가
   var src = { q: "", page: 0, sort: "", price: 0, sortTimer: 0, items: [], shown: [], total: 0, hasMore: false, seq: 0,
@@ -3175,6 +3157,7 @@
     next.data = null;
     next.tried = false;
     biz.list = [];
+    biz.cur = null;
     biz.loaded = false;
     queue.items = [];
     queue.total = 0;
@@ -5564,7 +5547,7 @@
   var CURATION_FAIL = "전송전 가공내역을 불러올 수 없습니다 (피클 앱에서 다시 열어 주세요).";
   var CURATION_SENT_WORDS = { sent: 1, transmitted: 1, transferred: 1, moved: 1, market_sent: 1 };
   var curation = { items: [], total: 0, hasMore: false, loading: false, error: "",
-                   loaded: false, bizId: null, sel: {}, confirm: false, busy: false,
+                   loaded: false, sel: {}, confirm: false, busy: false,
                    sentHidden: 0, sendTimer: 0, state: "wait", counts: {}, beforeAsked: {} };
   var CUR_STATES = { wait: "Wait", failed: "Failed", partial: "Partial", done: "Done" };
   var CUR_SEND_POLL_MS = 15000;
@@ -5675,7 +5658,7 @@
 
   // 서버 쪽으로 나뉘어 일부만 받아 둔 목록 — 남은 쪽을 같은 필터로 마저 받고 전부 고른다(쪽당 CUR_PAGE, 192KB 안)
   function loadCurRest() {
-    var state = curation.state, want = curation.bizId || "", base = curation.items;
+    var state = curation.state, base = curation.items;
     curation.allBusy = true;
     renderCuration();
     function stop(message) {
@@ -5685,8 +5668,7 @@
       curSendPlan();
     }
     function step() {
-      api("api/curation/list?limit=" + CUR_PAGE + "&offset=" + curation.items.length + "&state=" + state
-        + (want ? "&biz_id=" + encodeURIComponent(want) : ""), { timeout: API_TIMEOUT_MS }).then(function (data) {
+      api("api/curation/list?limit=" + CUR_PAGE + "&offset=" + curation.items.length + "&state=" + state, { timeout: API_TIMEOUT_MS }).then(function (data) {
         if (curation.items !== base || curation.state !== state) return stop("");      // 그새 탭·필터가 바뀜
         if (!(data && data.ok)) return stop("목록을 다 받지 못해 전체 선택을 못 했습니다. 다시 눌러 주세요.");
         var have = {};
@@ -6199,6 +6181,7 @@
       var st = curStatus(item);
       var foot = el("span", "curfoot");          // 상태 배지는 아래 줄 — 윗줄이 두 줄로 늘지 않게
       foot.appendChild(el("span", "curpill " + st.cls, st.text));
+      if (item.biz_id && bizId() && item.biz_id !== bizId()) foot.appendChild(el("span", "curpill nogift", bizName(item.biz_id)));
       if (item.banner_wait) foot.appendChild(el("span", "curpill gift", "사은품 다시 입히기"));
       else if (item.gift_check && cset.auto_send) foot.appendChild(el("span", "curpill gift", "사은품 확인"));
       var rr = item.run_result;
@@ -6251,10 +6234,10 @@
       : "더 보기 (" + fmt(rows.length) + " / " + fmt(curation.total) + ")";
   }
 
-  function loadCuration(want, offset, append, keep) {
+  function loadCuration(offset, append, keep) {
     if (curation.loading) return;
     var path = "api/curation/list?limit=" + CUR_PAGE + "&offset=" + (offset || 0)
-      + "&state=" + curation.state + (want ? "&biz_id=" + encodeURIComponent(want) : "");
+      + "&state=" + curation.state;
     curation.loading = true;
     curation.error = "";
     renderCuration();
@@ -6286,11 +6269,10 @@
           curation.total = Number(data.total) || curation.items.length;
           curation.hasMore = !!data.has_more;
           curation.sentHidden = Number(data.sent_hidden) || 0;
-          curation.bizId = want || "";
           curation.loaded = true;
           settle("");
           // 다시 읽기는 받아 둔 만큼(keep) 이어 받는다 — 전체 선택이 첫 쪽으로 줄지 않게
-          if (keep > curation.items.length && curation.hasMore) return loadCuration(want, curation.items.length, true, keep);
+          if (keep > curation.items.length && curation.hasMore) return loadCuration(curation.items.length, true, keep);
           if (!curation.hasMore) {          // 목록이 다 있을 때만 — 지워지거나 전송돼 빠진 번호를 선택에서 뺀다
             var live = {};
             curRows().forEach(function (x) { live[sid(x.id)] = true; });
@@ -6316,10 +6298,9 @@
   }
 
   function syncCuration(force) {
-    var want = bizId() || "";
-    if (!force && curation.loaded && curation.bizId === want) return;
+    if (!force && curation.loaded) return;
     if (curation.loading || curation.allBusy) return;          // 전체 선택이 남은 쪽을 받는 중 — 끝나면 curSendPlan 이 다시 잡는다
-    loadCuration(want, 0, false, curation.bizId === want ? curation.items.length : 0);
+    loadCuration(0, false, curation.items.length);
   }
 
   // kind: before(최초) · crop(캡쳐) · after(생성). 라벨·대체문구를 안 주면 기존 전/후 2단 모양.
@@ -7218,7 +7199,7 @@
 
   // 연결 · 설정 탭에 들어올 때 — 맞춤설정 값을 서버·기기 값으로 다시 채운다
   function enterSettings() {
-    biz.notice = "";
+    loadBiz(false);                 // 점검·세트 시작 때 맞춘 사업자를 바로 보인다
     fillPromptSelect();
     initSheetValues();
     paintSums();
@@ -7257,12 +7238,12 @@
   }
 
   // ---------- 2차: 사업자 ----------
-  function currentBiz() {
-    var id = synced.get(LS.bizId) || "";
-    for (var i = 0; i < biz.list.length; i++) if (biz.list[i].id === id) return biz.list[i];
-    return biz.list[0] || null;
+  // 사업자는 고르지 않는다 — 서버가 도매매 아이디로 정해 준 하나(biz.cur)를 모든 곳이 쓴다
+  function bizId() { return (biz.cur && biz.cur.id) || ""; }
+  function bizName(id) {
+    var hit = biz.list.filter(function (b) { return b.id === id; })[0];
+    return hit ? hit.name : "다른 사업자";
   }
-  function bizId() { var b = currentBiz(); return b ? b.id : ""; }
 
   function renderBiz() {
     var on = featOn("businesses");
@@ -7270,31 +7251,15 @@
     $("bizCard").hidden = !on || !(me && me.connected);
     $("secondWait").hidden = on || !(me && me.connected);
     if (!on) return;
-    var sel = $("bizSel");
-    var sig = biz.list.map(function (b) { return b.id + "|" + b.name + "|" + b.domeme_id; }).join("~");
-    if (sel.getAttribute("data-sig") !== sig) {
-      sel.innerHTML = "";
-      biz.list.forEach(function (b) {
-        var opt = el("option", null, b.name + (b.domeme_id ? " · " + b.domeme_id : ""));
-        opt.value = b.id;
-        sel.appendChild(opt);
-      });
-      sel.setAttribute("data-sig", sig);
-    }
-    var cur = currentBiz();
-    sel.value = cur ? cur.id : "";
-    sel.disabled = !biz.list.length || biz.loading;
-    paintBizNote();
-  }
-
-  // 사업자 카드 아래 한 줄 — 오류·사업자 없음일 때만(발주 안내는 두지 않는다)
-  function paintBizNote() {
-    var note = "";
-    if (biz.error && !biz.pending) note = biz.error;   // 배포 대기는 secondWait 줄이 말한다
-    else if (biz.loaded && !biz.list.length && !biz.loading) note = "등록된 사업자가 없습니다. 냥허브 웹에서 사업자를 먼저 추가해 주세요.";
-    var node = $("bizNote");
-    node.hidden = !note;
-    node.textContent = note;
+    var cur = biz.cur || {};
+    $("bizLine").textContent = biz.error && !biz.pending ? biz.error       // 배포 대기는 secondWait 줄이 말한다
+      : !biz.loaded ? "사업자 확인 중…"
+      : !cur.known ? "도매매 계정은 첫 점검 때 자동으로 맞춰요"
+      : cur.why === "many" ? "냥허브에 도매매 아이디 " + cur.domeme_id + " 사업자가 둘 이상이에요. 하나만 남겨 주세요"
+      : cur.why ? "냥허브에 도매매 아이디 " + cur.domeme_id + " 사업자가 없어요"
+      : "도매매 " + cur.domeme_id + " · " + cur.name;
+    $("bizFix").hidden = !!biz.error || !cur.why;
+    $("bizSwap").hidden = !cur.known;
   }
 
   function loadBiz(force) {
@@ -7310,14 +7275,16 @@
         biz.pending = false;
         biz.error = "";
         biz.loaded = true;
-        var saved = synced.get(LS.bizId) || "";
-        var found = false;
-        for (var i = 0; i < biz.list.length; i++) if (biz.list[i].id === saved) found = true;
-        if (!found) {
-          var pick = data.last_biz || (biz.list[0] && biz.list[0].id) || "";
-          if (pick) synced.set(LS.bizId, pick);
+        var before = bizId();
+        biz.cur = data.current || null;
+        if (before && before !== bizId()) {          // 도매매 계정이 바뀌었다 — 사은품도 그 사업자 것으로
+          gifts.sup = {};
+          gifts.supAt = 0;
+          dropGiftSettings();
+          loadGiftSuppliers(true);
         }
         renderBiz();
+        if (curation.loaded) renderCuration();
         syncCuration(false);
         if (!featOn("businesses")) loadMe(true);   // 성공했으니 기능 플래그를 맞춘다
       } else if (data.feature_pending) {
@@ -8777,7 +8744,7 @@
     $("grpGift").hidden = !gifts.gset;
     if (!d) return;
     $("gsOn").setAttribute("aria-checked", d.active ? "true" : "false");
-    $("gsOnSub").textContent = !bizId() ? "사업자를 먼저 골라 주세요"
+    $("gsOnSub").textContent = !bizId() ? "냥허브 사업자가 정해지면 켤 수 있어요"
       : d.active ? "상품마다 AI 가 어울리는 것 하나를 골라요 · 묶음배송 안 되는 공급사는 빠져요" : "꺼짐 — 사은품 없이 가공해요";
     if (document.activeElement !== $("gsRatio")) $("gsRatio").value = String(d.ratio);
     if (document.activeElement !== $("gsMax")) $("gsMax").value = String(d.max);
@@ -10267,17 +10234,6 @@
   ["fBannerAuto", "fBannerColorReset"].forEach(function (id) {
     $(id).addEventListener("click", function () { setCset("fBannerColor", "banner_color", "auto", paintBanner); });
   });
-  $("bizSel").addEventListener("change", function () {
-    synced.set(LS.bizId, this.value);
-    biz.error = "";
-    biz.notice = "";
-    paintBizNote();
-    syncCuration(true);
-    gifts.sup = {};                 // 사업자가 바뀌면 공급사 사은품·사은품 설정도 그 사업자 것으로 다시 읽는다
-    gifts.supAt = 0;
-    dropGiftSettings();
-    loadGiftSuppliers(true);
-  });
   $("probeBizBtn").addEventListener("click", function () {
     toast("2차 기능을 확인하는 중…");
     loadBiz(true);
@@ -10285,11 +10241,11 @@
   // ---------- 전송전 가공내역(전/후 비교) 이벤트 ----------
   $("curMoreBtn").addEventListener("click", function () {
     if (!curation.hasMore || curation.loading) return;
-    loadCuration(curation.bizId || "", curation.items.length, true);
+    loadCuration(curation.items.length, true);
   });
   $("curRetry").addEventListener("click", function () {
     if (curation.loading) return;
-    loadCuration(bizId() || curation.bizId || "", 0, false);
+    loadCuration(0, false);
   });
   $("curpClose").addEventListener("click", closeCurSheet);
   $("curpRegen").addEventListener("click", function () { toggleRegenMenu($("curpRegenMenu").hidden); });
@@ -10426,7 +10382,7 @@
     $("curF" + CUR_STATES[k]).addEventListener("click", function () {
       curation.state = k;
       curation.sel = {};
-      loadCuration(bizId() || "", 0, false);
+      loadCuration(0, false);
     });
   });
   $("sendPrompt").addEventListener("click", sendQueueSelected);

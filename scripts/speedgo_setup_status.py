@@ -85,6 +85,7 @@ from speedgo_mybox_delete import (  # noqa: E402  (경로 설정 뒤 import)
     DEFAULT_JS_LOGIN,
     DEFAULT_LOGIN,
     DEFAULT_SESSION_CACHE,
+    login_id,
     DEFAULT_SPEEDGO,
     EXIT_AUTH,
     EXIT_NETWORK,
@@ -640,8 +641,12 @@ def main(argv=None) -> int:
             reader = StatusReader(speedgo_base=args.speedgo_base, login_base=args.login_base,
                                   session_cache=None if args.no_session_cache else args.session_cache,
                                   js_login_url=args.js_login_url)
+            if login_id():
+                reader.require_own()
             pages = collect(reader, connect_check=not args.no_connect_check)
         out = build_status(pages)
+        if login_id() and not args.from_dir:
+            out["domeme_id"] = login_id()             # 앱이 이 아이디로 냥허브 사업자를 맞춘다(비밀번호는 싣지 않는다)
     except SpeedgoError as exc:
         print(exc.message, file=sys.stderr)
         print(json.dumps({"ok": False, "code": exc.code, "error": exc.message}, ensure_ascii=False))

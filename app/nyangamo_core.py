@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "7e778f2beafd"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "c0f11fdffe89"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -789,6 +789,7 @@ def drop_account(conn, x_user):
         conn.execute("DELETE FROM %s WHERE x_user=?" % table, (x_user,))
     _sets_cache.pop(x_user, None)
     _thumb_prompt_cache.pop(x_user, None)
+    conn.execute("DELETE FROM app_meta WHERE k=?", ("domeme:" + x_user,))       # 사업자는 다음 점검·세트 시작 때 다시 맞춘다
     drop_cache(conn, x_user, drop_ent=True)
 
 

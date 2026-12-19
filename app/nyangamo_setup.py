@@ -743,6 +743,9 @@ def setup_report():
         if prev.get("stage"):
             state["stage"] = prev["stage"]
         _setup_write(conn, x_user, state=state)
+        domeme_id = data.get("domeme_id")
+        if isinstance(domeme_id, str) and DOMEME_ID_RE.match(domeme_id):     # 점검한 스피드고의 주인 — 사업자를 여기에 맞춘다
+            save_biz_account(conn, x_user, domeme_id)
         return jsonify(setup_view(_setup_row(conn, x_user)))
     finally:
         conn.close()
