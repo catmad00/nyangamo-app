@@ -188,11 +188,12 @@ def _remote_image(url, item_no, slot):
                            headers={"User-Agent": "nyangamo/1.0"})
         if not res.ok:
             return ""
-        mime = (res.headers.get("Content-Type") or "").lower()
-        if mime and not mime.startswith("image/"):
+        mime = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        opaque = mime in THUMB_OPAQUE_MIME           # 확장자 없는 원본 주소(_img_760?hash=…)가 이렇게 온다 — 내용으로 가린다
+        if mime and not mime.startswith("image/") and not opaque:
             return ""
         raw = res.content[: CURATION_IMG_MAX * 8]
-        if not raw:
+        if not raw or opaque and not _thumb_image_mime(raw):
             return ""
         if not _save_image(raw, os.path.join(curation_dir(), name)):
             return ""
@@ -516,15 +517,28 @@ def curation_writer(conn):
 @app.post("/api/curation/before")
 def curation_before():
     """전/후 시트가 원본이 빈 기록을 열 때 — 이 사람 신호·캐시, 그래도 없으면 도매매 검색(상품번호)으로
-    원본명·썸네일을 찾아 기록에 채운다(한 번 채우면 다음부터 목록에 실려 온다)."""
-    data = request.get_json(silent=True) or {}
+    원본명·썸네일을 찾아 기록에 채운다(한 번 채우면 다음부터 목록에 실려 온다).
+    스크립트는 {missing:true} 로 원본 사진이 빈 번호를 묻고, 기억해 둔 주소를 {item_no, before_image} 로 하나씩 채운다(빈칸만)."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
     conn = db()
     try:
+        if data.get("missing"):
+            return jsonify(ok=True, item_nos=[r["item_no"] for r in conn.execute(
+                "SELECT DISTINCT item_no FROM curation_logs WHERE x_user=? AND archived=0 AND before_image=''", (x_user,))])
+        item_no = _item_no(data.get("item_no"))
+        if item_no:
+            rows = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND item_no=? AND before_image=''", (x_user, item_no)).fetchall()
+            url = data.get("before_image")
+            image = (_remote_image(url, item_no, "before") or _live_image(url)) if rows else ""
+            for r in rows:
+                _before_fill(conn, x_user, r, ("", image))
+            return jsonify(ok=True, filled=len(rows) if image else 0)
         row = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND id=?",
-                           (x_user, _int_or_none(data.get("id") if isinstance(data, dict) else None))).fetchone()
+                           (x_user, _int_or_none(data.get("id")))).fetchone()
         if row is None:
             return jsonify(ok=False, code="NOT_FOUND", error="가공 기록을 찾지 못했습니다."), 404
         guess = _before_guess(conn, x_user, row["item_no"])
@@ -612,6 +626,8 @@ def curation_log():
             if slot == "before" and had and had["before_image"] and str(value).lower().startswith("http"):
                 value = ""           # 원본은 바뀌지 않는다 — 스크립트가 매번 실어 와도 다시 받지 않는다(응답 시간)
             images[slot] = _curation_image(value, item_no, slot)
+            if slot == "before" and not images[slot]:
+                images[slot] = _live_image(value)        # 지금 못 받았어도 주소는 안다 — 화면이 열 때 프록시로 받는다
 
         send_fields, send_err = _send_fields(data)
         if send_err:

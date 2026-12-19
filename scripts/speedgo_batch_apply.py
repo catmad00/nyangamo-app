@@ -178,6 +178,19 @@ def record_curation(item: dict, final: str, tags: list[str], code: str, brand: s
         raise ItemFail("log", str(body.get("error") or body.get("code") or "기록 실패"))
 
 
+def fill_before(cmd_base: str) -> None:
+    """원본 사진이 빈 지난 기록을 남겨 둔 주소로 채운다 — 빈칸만. 실패하면 다음 저장 때 다시 한다."""
+    def post(body):
+        return unwrap_mini_app(run_cmd(f"{cmd_base} POST api/curation/before --data {shlex.quote(json.dumps(body))}"))
+    try:
+        for no in post({"missing": True}).get("item_nos") or []:
+            image = recall_before(no).get("image")
+            if image:
+                post({"item_no": no, "before_image": image})
+    except SpeedgoError as exc:
+        print(f"! 지난 기록의 원본 사진을 다 채우지 못했습니다({exc.message})", file=sys.stderr)
+
+
 def new_row(item: dict) -> dict:
     return {"item_no": str(item.get("item_no") or ""), "supplier_id": item.get("supplier_id"),
             "ok": False, "stage": "", "reason": "", "changed": [], "saved": False, "verified": None,
@@ -323,6 +336,8 @@ def main(argv=None, client=None, live=None) -> int:
         for row, item, job in zip(rows, items, jobs):
             if row["ok"] and not args.no_log:
                 attempt(row, log_saved, item, job, args)
+        if not args.no_log:
+            fill_before(args.log_cmd_base)
     done = [(row, item) for row, item in zip(rows, items) if row["ok"] or row["stage"]]
     for row, item in done:
         print(json.dumps(row, ensure_ascii=False), flush=True)
