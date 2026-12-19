@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""처음 세팅 — 마켓별로 할 일을 정하고(--plan), 냥허브에 없는 마켓 API 정보를 이 사람의 스피드고에 등록된 값으로 채운다.
+"""처음 세팅 — 마켓별로 할 일을 정하고(--plan), 냥허브에 없는 값(도매꾹 API 키 · 주문허브 마켓 연결)을 이 사람의 스피드고에 등록된 값으로 채운다.
 
-    python3 scripts/speedgo_market_import.py --plan /tmp/sg_status.json          읽기만 — 스피드고 상태 + 냥허브 상태 → 마켓별 할 일
-        skip 됨 · issue 마켓에서 값 확인·저장 · hub_only 냥허브에 넣기만 · template 대표 템플릿만 · off 사용자가 끔 · human 사람이 할 일 · later 잠시 뒤
-    python3 scripts/speedgo_market_import.py                 확인만 — 무엇을 넣을 수 있는지(보내지 않는다)
+    python3 scripts/speedgo_market_import.py --plan .nyangamo/sg_status.json     읽기만 — 냥아모에 필요한 것: 스피드고 마켓 + 냥허브의 도매꾹 API 키
+        skip 됨 · issue 마켓에서 값 확인·저장 · template 대표 템플릿만 · off 사용자가 끔 · human 사람이 할 일 · later 잠시 뒤
+        --order-hub                주문허브도 쓰겠다고 한 사람만 — 냥허브 마켓 연결까지(hub_only 냥허브에 넣기만)
+    python3 scripts/speedgo_market_import.py --only domeggook --consent          사용자가 동의한 뒤 — 도매꾹 API 키를 냥허브로
+    python3 scripts/speedgo_market_import.py                 주문허브 마켓 연결 확인만 — 무엇을 넣을 수 있는지(보내지 않는다)
     python3 scripts/speedgo_market_import.py --biz <사업자 ID> --consent       사용자가 동의한 뒤에만 — 빠진 마켓만 냥허브로 보낸다
-        --biz <사업자 ID>          어느 냥허브 사업자에 넣을지(보낼 때는 꼭 · 확인만 할 때는 사업자가 여럿이면)
-        --only coupang,lotteon     사용자가 동의한 마켓만(--plan 에서는 이번에 한 마켓)
+        --biz <사업자 ID>          냥허브 사업자 — 안 적으면 금고의 도매매 아이디와 같은 아이디의 사업자(다른 아이디의 사업자는 거절)
+        --only coupang,lotteon     사용자가 동의한 것만(--plan 에서는 이번에 한 것 · 도매꾹 키는 domeggook)
         --account coupang=2        그 마켓의 계정이 스피드고에 여럿일 때(몇 번째인지 · 여러 번 적을 수 있다)
 
 - 쿠팡·11번가·롯데ON 만 옮긴다. 스마트스토어·옥션·G마켓은 스피드고에 API 값이 없어 «사람이 할 일»로 알린다.
@@ -27,7 +29,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError  # noqa: E402
+from nyangamo_api_client import API_BASE_DEFAULT, EXIT_AUTH, EXIT_FEATURE_OFF, EXIT_NETWORK, EXIT_OK, EXIT_USAGE, NyangamoClient, NyangamoError  # noqa: E402
 from speedgo_mybox_delete import SpeedgoError, account_key, login_id  # noqa: E402
 from speedgo_setup_status import MARKETS, StatusReader, read_form, text_value  # noqa: E402
 
@@ -37,6 +39,7 @@ CRED = {"coupang": {"cpVendorId": "vendor_id", "cpAccessKey": "access_key", "cpS
         "elevenst": {"esApiKey": "api_key", "esUserId": "login_id"},
         "lotteon": {"loAdminAppKey": "api_key", "loTrNo": "vendor_no"}}
 OPTIONAL = {"cpVendorUserId"}                 # 비어 있으면 빼고 보낸다
+DOME = "domeggook"                            # --only 에서 도매꾹 API 키를 가리키는 이름
 HUB_IP = "203.245.30.175"
 BY_HAND = {"smartstore": "smartstore", "gmkt": "esm", "iac": "esm"}          # 스피드고에 API 값이 없는 마켓 → 냥허브 마켓 이름
 LATER = ("temporary", "check_error", "not_checked")                          # «미연결»이 아니라 지금 못 본 것
@@ -47,6 +50,11 @@ FAIL_TEXT = {"ip": f"마켓 API 관리 화면에 냥허브 서버 IP {HUB_IP} �
 RESULT_TEXT = {"saved": "냥허브에 넣었음(셀러센터 로그인은 냥허브에서 직접 넣어 주세요)", "exists": "냥허브에 이미 있음(그대로 둠)",
                "exists_login_only": "넣지 못함: 로그인만 저장된 연동이 이미 있어요 — 냥허브 주문허브에서 그 연동을 열어 API 키를 넣어 주세요",
                "need_login": "넣지 못함: 이 마켓은 API 키만으로 연결할 수 없어요 — 냥허브에서 셀러센터 로그인으로 연결해 주세요"}
+
+
+DOME_TEXT = {"saved": "냥허브에 넣었음", "exists": "냥허브에 이미 있음(그대로 둠)",
+             "invalid": "넣지 못함: 도매꾹이 이 키를 받지 않았어요 — 도매꾹에서 API 키를 확인해 스피드고 마켓계정관리에 다시 넣어 주세요",
+             "temporary": "넣지 못함: 도매꾹이 지금 응답하지 않아요 — 잠시 뒤 다시 실행해 주세요"}
 
 
 def hub_error(exc: NyangamoError) -> str:
@@ -62,25 +70,48 @@ class Stop(Exception):
         self.code = code
 
 
-def biz_rows(client: NyangamoClient) -> dict[str, str]:
-    return {str(b["id"]): str(b.get("name") or "이름 없음") for b in client.biz_list().get("businesses") or [] if isinstance(b, dict) and b.get("id")}
+def biz_rows(client: NyangamoClient) -> dict[str, dict]:
+    return {str(b["id"]): {"name": str(b.get("name") or "이름 없음"), "domeme": str(b.get("domeme_id") or "").strip().lower()}
+            for b in client.biz_list().get("businesses") or [] if isinstance(b, dict) and b.get("id")}
+
+
+def base_account() -> str:
+    """세팅의 기준 = 금고의 도매매 아이디. 가려서 돌려준다 — 없으면 무엇을 보는지 알 수 없어 멈춘다."""
+    me = login_id()
+    if not me:
+        raise Stop(EXIT_AUTH, "금고의 도매매 계정(DOMEGGOOK_ID)이 없어 어느 스피드고 계정인지 확인할 수 없습니다.")
+    return me[:3 if len(me) > 5 else 1] + "***"
+
+
+def my_biz(rows: dict[str, dict]) -> dict[str, dict]:
+    """금고의 도매매 아이디와 같은 아이디로 등록된 사업자."""
+    return {i: b for i, b in rows.items() if b["domeme"] == login_id().lower()}
 
 
 def hub_state(client: NyangamoClient, biz: str) -> dict[str, dict]:
     return {r.get("market"): r for r in client.biz_market_status(biz).get("markets") or [] if isinstance(r, dict)}
 
 
-def pick_biz(rows: dict[str, str], wanted: str | None, consent: bool) -> tuple[str, str]:
-    """→ (사업자 ID, 이름). 보낼 때는 --biz 로 정한 것만."""
-    if wanted:
-        if wanted not in rows:
-            raise Stop(EXIT_USAGE, "--biz 의 사업자가 이 계정에 없습니다.")
-        return wanted, rows[wanted]
-    if not rows:
-        raise Stop(EXIT_USAGE, "냥허브에 사업자가 없습니다 — 사업자부터 등록해 주세요.")
-    if consent or len(rows) > 1:
-        raise Stop(EXIT_USAGE, "어느 사업자에 넣을지 --biz 로 정해 주세요: " + ", ".join(f"{i}({name})" for i, name in rows.items()))
-    return next(iter(rows.items()))
+def pick_biz(rows: dict[str, dict], wanted: str | None) -> tuple[str, str]:
+    """→ (사업자 ID, «이름(아이디 일부)»). 스피드고 로그인은 도매매 계정 하나의 것이라, 같은 아이디의 사업자에만 넣는다."""
+    who = base_account()
+    mine = my_biz(rows)
+    if wanted and wanted not in rows:
+        raise Stop(EXIT_USAGE, "--biz 의 사업자가 이 계정에 없습니다.")
+    if wanted and rows[wanted]["domeme"] and wanted not in mine:
+        raise Stop(EXIT_USAGE, f"이 사업자의 도매매 아이디는 다른 계정이에요 — 그 계정의 스피드고로 해야 해요(지금은 {who}).")
+    choices = mine or {i: b for i, b in rows.items() if not b["domeme"]}
+    if not choices:
+        raise Stop(EXIT_USAGE, f"냥허브 사업자에 이 도매매 아이디({who})를 먼저 넣어 주세요.")
+    if wanted in choices:
+        return wanted, f"{rows[wanted]['name']}({who})"
+    names = ", ".join(f"{i}({b['name']})" for i, b in choices.items())
+    if not mine:
+        raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 냥허브 사업자가 없어요 — 아이디가 비어 있는 사업자 중 맞는 곳을 --biz 로 정해 주세요: {names}")
+    if wanted or len(mine) > 1:
+        raise Stop(EXIT_USAGE, f"도매매 {who} 로 등록된 사업자 중에서 --biz 로 정해 주세요: {names}")
+    biz, row = next(iter(mine.items()))
+    return biz, f"{row['name']}({who})"
 
 
 def need_account(m: dict, filled: list[int]) -> Stop:
@@ -103,7 +134,7 @@ def by_hand(state: dict, skip=(), unknown: bool = True) -> str:
 
 
 def plan_row(key: str, sg: dict, hub: dict | None) -> dict:
-    """마켓 하나의 할 일 — {do, put(냥허브에 넣나), template(대표 템플릿), say}. hub 가 None 이면 사업자가 없는 것."""
+    """마켓 하나의 할 일 — {do, put(냥허브에 넣나), template(대표 템플릿), say}. hub 가 None 이면 냥허브 쪽은 보지 않는다."""
     status, reason, text = sg.get("status"), sg.get("reason"), str(sg.get("reason_text") or "")
     if status == "off":
         return {"do": "off", "put": False, "template": False, "say": ["꺼 두신 마켓이라 그대로 둠"]}
@@ -144,77 +175,106 @@ def load_status(path: str) -> dict:
     return data
 
 
+def dome_row(client: NyangamoClient, sg_key: dict) -> dict:
+    """도매꾹 API 키의 할 일 — plan_row 와 같은 모양. 냥허브에 없고 스피드고에 있으면 옮긴다."""
+    try:
+        has = client.domeggook_key_status().get("has_key")
+    except NyangamoError as exc:
+        if exc.exit_code == EXIT_AUTH:
+            raise
+        has = None if exc.exit_code == EXIT_FEATURE_OFF else exc       # 서버가 아직 모르는 기능이면 조용히 건너뛴다
+    put, say = False, []
+    if sg_key.get("filled") is False:
+        say.append("사람이 할 일: 도매꾹 Open API 키를 스피드고 마켓계정관리에 넣어 주세요" + ("(넣은 뒤 [세팅 시작]을 다시 누르면 냥허브에도 넣어요)" if has is False else ""))
+    elif sg_key.get("shape_ok") is False:
+        say.append("사람이 할 일: 스피드고에 있는 도매꾹 API 키의 모양이 달라요 — 다시 확인해 주세요")
+    elif has is False:
+        put = True
+        say.append("스피드고에 있는 키를 냥허브에 넣기")
+    if not say and isinstance(has, NyangamoError):
+        return {"do": "later", "put": False, "template": False, "say": ["냥허브를 지금 확인할 수 없어요 — 잠시 뒤 [세팅 시작]을 다시 눌러 주세요"]}
+    return {"do": "hub_only" if put else "human" if say else "skip", "put": put, "template": False, "say": say}
+
+
+def order_hub_unused(client: NyangamoClient, names: dict | None) -> bool:
+    """모든 사업자에 마켓 연결이 하나도 없나 — 모르면 False(권하지 않는다)."""
+    if names is None or len(names) > 10:          # shortcut: 분당 조회 한도 — 사업자가 이만큼이면 이미 쓰는 사람으로 본다
+        return False
+    try:
+        return not any(r.get("has_key") or r.get("status") not in (None, "", "none") for biz in names for r in hub_state(client, biz).values())
+    except NyangamoError:
+        return False
+
+
 def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, int]) -> int:
     status = load_status(args.plan)
     sg = {r.get("market"): r for r in status["markets"] if isinstance(r, dict)}
     markets = {m["key"]: m for m in MARKETS}
-    names = biz_rows(client)
-
-    def rows_for(state):
-        return {key: plan_row(key, sg.get(key) or {}, None if state is None else state.get(key) or {}) for key in VISIT_ORDER}
-
-    if not names:
-        biz, name, state = "", "", None
-        rows = rows_for(None)
-    elif args.biz or len(names) == 1:
-        biz, name = pick_biz(names, args.biz, False)
+    labels = {**{k: m["label"] for k, m in markets.items()}, DOME: "도매꾹 API 키"}
+    who = base_account()
+    biz, name, state, hand, names = "", "", None, "", None
+    try:
+        names = biz_rows(client)
+    except NyangamoError as exc:
+        if args.order_hub or exc.exit_code == EXIT_AUTH:
+            raise                                    # 기본 세팅은 사업자를 몰라도 계속한다
+    if args.order_hub:
+        biz, name = pick_biz(names, args.biz)
         state = hub_state(client, biz)
-        rows = rows_for(state)
-    else:                       # 여럿이어도 전부 되어 있으면 물을 것이 없다
-        if len(names) > 5:      # shortcut: 분당 조회 한도 — 사업자가 많으면 바로 고르게 한다
-            pick_biz(names, None, False)
-        for biz, name in names.items():
-            state = hub_state(client, biz)
-            rows = rows_for(state)
-            if any(r["do"] not in ("skip", "off") for r in rows.values()):
-                pick_biz(names, None, False)
-    key_missing = (status.get("domeme_api_key") or {}).get("filled") is False
-    hand = by_hand(state or {}, [k for k, r in rows.items() if r["do"] == "off"], unknown=state is not None)
-    if state is not None and not key_missing and not only and all(r["do"] in ("skip", "off") for r in rows.values()):
-        off = [markets[k]["label"] for k, r in rows.items() if r["do"] == "off"]
-        print("이미 다 되어 있어요" + (f"(꺼 두신 {'·'.join(off)}은(는) 그대로 뒀어요)" if off else ""))
-        hand = by_hand(state, [k for k, r in rows.items() if r["do"] == "off"], unknown=False)
-        if hand:
-            print(hand)
-        return EXIT_OK
+    base = f"도매매 {who}" + (f" · 사업자 {names[biz]['name']}" if biz else "".join(f" · 사업자 {b['name']}" for b in my_biz(names or {}).values()))
+    print("기준: " + base)
+    rows = {key: plan_row(key, sg.get(key) or {}, None if state is None else state.get(key) or {}) for key in VISIT_ORDER}
     for key, row in rows.items():
-        done = "새로 됨" if key in only else "이미 되어 있음"
-        outside = only and key not in only and row["do"] in ("issue", "hub_only", "template")
-        print(f"{markets[key]['label']} [{row['do']}] — " + (" · ".join(row["say"]) or done) + (" · 동의받지 않은 마켓이라 이번에는 하지 않음" if outside else ""))
-    if key_missing:
-        print("사람이 할 일: 스피드고 마켓계정관리에 도매매 Open API 키를 넣어 주세요")
-    if state is None:
-        print("사람이 할 일: 냥허브에 사업자가 없어요 — 사업자를 등록한 뒤 [세팅 시작]을 다시 누르면 냥허브까지 넣어요")
+        if row["do"] == "issue" and sg[key].get("seller_id"):
+            row["say"].append(f"스피드고에 적힌 판매자 {sg[key]['seller_id']} 와 같은 계정에서만")
+    rows[DOME] = dome_row(client, status.get("domeme_api_key") or {})
+    off = [k for k, r in rows.items() if r["do"] == "off"]
+    done = not only and all(r["do"] in ("skip", "off") for r in rows.values())
+    if args.order_hub:
+        hand = by_hand(state, off, unknown=not done)
+    if done:
+        print(f"이미 다 되어 있어요 — {name or '스피드고 계정 ' + who}" + (f" (꺼 두신 마켓은 그대로: {'·'.join(labels[k] for k in off)})" if off else ""))
+    else:
+        for key, row in rows.items():
+            outside = only and key not in only and row["do"] in ("issue", "hub_only", "template")
+            print(f"{labels[key]} [{row['do']}] — " + (" · ".join(row["say"]) or ("새로 됨" if key in only else "이미 되어 있음"))
+                  + (" · 동의받지 않은 것이라 이번에는 하지 않음" if outside else ""))
     if hand:
         print(hand)
     mine = {k: r for k, r in rows.items() if not only or k in only}
     issue = [k for k, r in mine.items() if r["do"] == "issue"]
     template, put = ([k for k, r in mine.items() if r[work]] for work in ("template", "put"))
     if not (issue or template or put):
-        print("지금 자동으로 할 일은 없어요")
+        if not done:
+            print("지금 자동으로 할 일은 없어요")
+        # 남은 일이 있으면 권하지 않는다 — 선택은 기본 동의와 섞이지 않게
+        if not args.order_hub and not any(r["do"] in ("issue", "template") or r["put"] for r in rows.values()) and order_hub_unused(client, names):
+            print("선택(냥허브 주문허브 — 마켓 연결): 주문허브도 쓰시면 마켓 연결도 넣어 드려요 — 원하시면 말씀해 주세요")
         return EXIT_OK
+    put_dome, put = DOME in put, [k for k in put if k != DOME]
     for key in put:
         slots = sg[key].get("account_slots") or []
         if len(slots) > 1 and key not in accounts:
             raise need_account(markets[key], slots)
-    if not login_id():
-        raise Stop(EXIT_AUTH, "금고의 도매매 계정(DOMEGGOOK_ID)이 없어 어느 스피드고 계정인지 확인할 수 없습니다.")
 
     def label(keys):
-        return "·".join(markets[k]["label"] for k in keys)
+        return "·".join(labels[k] for k in keys)
     if not only:
         steps = ([f"{label(issue)}: 마켓에서 API 정보를 확인해(없거나 만료됐을 때만 발급) 스피드고에 저장하고 대표 템플릿 만들기"] if issue else []) \
             + ([f"{label(template)}: 스피드고 대표 템플릿 만들기"] if template else []) \
-            + ([f"{label(put)}: API 정보를 냥허브 사업자 «{name}»에 넣기(막히면 그 마켓에 냥허브 IP {HUB_IP} 추가)"] if put else [])
-        print(f"물어볼 말: «스피드고 계정 {login_id()[:3]}*** 로 " + " / ".join(steps) + " — 이대로 할까요?»")
-    agreed = [k for k in VISIT_ORDER if k in issue + template + put]
-    print("동의 범위: " + import_command(biz, agreed, args.account).removesuffix(" --consent"))
+            + (["도매꾹 API 키: 스피드고에 있는 키를 냥허브에 넣기(상품 소싱용)"] if put_dome else []) \
+            + ([f"{label(put)}: API 정보를 냥허브 주문허브의 {name}에 넣기(막히면 그 마켓에 냥허브 IP {HUB_IP} 추가)"] if put else [])
+        print(f"물어볼 말: «{base} 기준으로 " + " / ".join(steps) + " — 이대로 할까요?»")
+    agreed = [k for k in rows if k in issue + template + put or (k == DOME and put_dome)]
+    print("동의 범위: " + ("--order-hub " if args.order_hub else "") + import_command(biz, agreed, args.account).removesuffix(" --consent"))
     if issue:
         print("마켓 화면: " + ",".join(issue))
     if template:
         print("대표 템플릿: " + ",".join(template))
+    if put_dome:
+        print(f"도매꾹 키 넣기: --only {DOME} --consent")
     if put:
-        print("냥허브 넣기: " + import_command(biz, put, args.account))
+        print("주문허브 넣기: " + import_command(biz, put, args.account))
     return EXIT_OK
 
 
@@ -238,6 +298,38 @@ def read_creds(html: str, markets: list[dict], accounts: dict[str, int]) -> dict
     return out
 
 
+def open_speedgo(reader):
+    """금고의 계정으로 연 스피드고 — 누구 로그인인지 모르면 읽지 않는다."""
+    base_account()
+    sg = reader()
+    if sg.account != account_key():
+        raise Stop(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
+    return sg
+
+
+def run_dome(args, client: NyangamoClient, reader) -> int:
+    """도매꾹 API 키 하나 — 냥허브에 없을 때만, 동의한 뒤에만 보낸다."""
+    try:
+        if client.domeggook_key_status().get("has_key") is not False:
+            print("도매꾹 API 키 — " + DOME_TEXT["exists"])
+            return EXIT_OK
+        key = text_value(read_form(open_speedgo(reader).config_with_login()), "api_key")
+        if not re.fullmatch(r"[0-9a-f]{32}", key):
+            print("도매꾹 API 키 — 스피드고에 쓸 수 있는 값이 없음(비었거나 모양이 다름)")
+            return EXIT_OK
+        if not args.consent:
+            print("도매꾹 API 키 — 넣을 수 있음(스피드고에 값 있음 · 냥허브에 없음). 아직 보내지 않았습니다")
+            return EXIT_OK
+        result = client.domeggook_key_import(key).get("result")
+    except NyangamoError as exc:
+        if exc.exit_code != EXIT_FEATURE_OFF:
+            raise
+        print("도매꾹 API 키 — 냥허브가 아직 받지 못해 건너뜀")
+        return EXIT_OK
+    print("도매꾹 API 키 — " + DOME_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
+    return EXIT_OK if result in ("saved", "exists") else EXIT_PARTIAL
+
+
 def run(args, client: NyangamoClient, reader) -> int:
     accounts = {}
     for text in args.account:
@@ -246,11 +338,13 @@ def run(args, client: NyangamoClient, reader) -> int:
             raise Stop(EXIT_USAGE, f"--account 는 {'|'.join(CRED)} 중 하나 뒤에 =1~4 로 적어 주세요.")
         accounts[market] = int(number)
     only = [k for k in args.only.split(",") if k]
-    if set(only) - {m["key"] for m in MARKETS}:
-        raise Stop(EXIT_USAGE, "--only 는 " + ",".join(m["key"] for m in MARKETS) + " 를 쉼표로 이어 적어 주세요.")
+    if set(only) - {m["key"] for m in MARKETS} - {DOME}:
+        raise Stop(EXIT_USAGE, "--only 는 " + ",".join([m["key"] for m in MARKETS] + [DOME]) + " 를 쉼표로 이어 적어 주세요.")
     if args.plan:
         return run_plan(args, client, only, accounts)
-    biz, name = pick_biz(biz_rows(client), args.biz, args.consent)
+    if only == [DOME]:
+        return run_dome(args, client, reader)
+    biz, name = pick_biz(biz_rows(client), args.biz)
     state = hub_state(client, biz)
     labels = {m["key"]: m["label"] for m in MARKETS}
     # has_key 가 분명히 false 인 마켓만 — 모르면 건드리지 않는다
@@ -259,12 +353,8 @@ def run(args, client: NyangamoClient, reader) -> int:
         if key not in [m["key"] for m in todo] and (not only or key in only):
             print(f"{labels[key]} — " + ("냥허브에 이미 있음(그대로 둠)" if (state.get(key) or {}).get("has_key") else "냥허브 상태를 몰라 건너뜀"))
     if todo:
-        if not login_id():
-            raise Stop(EXIT_AUTH, "금고의 도매매 계정(DOMEGGOOK_ID)이 없어 어느 스피드고 계정인지 확인할 수 없습니다.")
-        print(f"스피드고 계정 {login_id()[:3]}*** → 냥허브 사업자 «{name}»")
-        sg = reader()
-        if sg.account != account_key():
-            raise Stop(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
+        sg = open_speedgo(reader)
+        print(f"스피드고 계정 {base_account()} → 냥허브 사업자 {name}")
     creds = read_creds(sg.config_with_login(), todo, accounts) if todo else {}
     failed, blocked = 0, []
     for key, cred in creds.items():
@@ -293,7 +383,7 @@ def run(args, client: NyangamoClient, reader) -> int:
     if not only and by_hand(state):
         print(by_hand(state))
     if any(creds.values()) and not args.consent:
-        print(f"아직 보내지 않았습니다 — 사용자에게 «위 스피드고 계정의 마켓 API 정보를 냥허브 사업자 «{name}»에 넣어도 될까요?» 를 묻고, 동의하면 `--biz {biz} --consent` 를 붙여 다시 실행하세요.")
+        print(f"아직 보내지 않았습니다 — 사용자에게 «위 스피드고 계정의 마켓 API 정보를 냥허브 사업자 {name}에 넣어도 될까요?» 를 묻고, 동의하면 `--biz {biz} --consent` 를 붙여 다시 실행하세요.")
     return EXIT_PARTIAL if failed else EXIT_OK
 
 
@@ -301,7 +391,8 @@ def main(argv=None, client=None, reader=StatusReader) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--biz")
     ap.add_argument("--plan", metavar="상태.json", help="speedgo_setup_status.py 결과로 마켓별 할 일만 정한다(쓰기 없음)")
-    ap.add_argument("--only", default="", metavar="마켓,마켓", help="이 마켓만")
+    ap.add_argument("--order-hub", action="store_true", help="--plan 에서 주문허브 마켓 연결까지 본다(사용자가 원할 때만)")
+    ap.add_argument("--only", default="", metavar="마켓,마켓", help="이것만(도매꾹 API 키 = domeggook)")
     ap.add_argument("--account", action="append", default=[], metavar="마켓=번호")
     ap.add_argument("--consent", action="store_true", help="사용자가 동의했다 — 실제로 냥허브에 보낸다")
     args = ap.parse_args(argv)

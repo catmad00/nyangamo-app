@@ -73,6 +73,7 @@ import json
 import os
 import re
 import sys
+import time
 from html.parser import HTMLParser
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
@@ -107,6 +108,7 @@ JS_LOGIN_PATH = urlparse(DEFAULT_JS_LOGIN).path
 READ_GET_PATHS = frozenset({"/", LOGIN_FORM_PATH, JS_LOGIN_PATH, CONFIG_PATH,
                             TEMPLATE_LIST_PATH, ORDER_LIST_PATH})
 READ_POST_PATHS = frozenset({LOGIN_POST_PATH, AJAX_LOGIN_PATH, CONNECT_PATH, SS_ADDRESS_PATH})
+RETRY_POST_PATHS = frozenset({CONNECT_PATH, SS_ADDRESS_PATH})
 LOGIN_MODES = {LOGIN_POST_PATH: "mongoLogin", AJAX_LOGIN_PATH: "login"}
 FORBIDDEN_PATH_RE = re.compile(r"(mkt_marketIng\.php|/template/action/|Ing\.php$)")
 FORBIDDEN_MODES = frozenset({"setMarketInfo", "setTemplate", "templateDel", "deleteItem",
@@ -450,6 +452,8 @@ def scrub(out: dict, secrets: dict) -> dict:
 class StatusReader(Speedgo):
     """삭제 스크립트의 로그인·세션을 물려받고, 허용된 읽기 요청만 보낸다."""
 
+    retry_wait = 2.0
+
     @staticmethod
     def _guard(method: str, url: str, data=None, params=None) -> None:
         path = urlparse(url).path or "/"
@@ -472,13 +476,24 @@ class StatusReader(Speedgo):
         if modes and LOGIN_MODES.get(path) not in modes:
             raise SpeedgoError(EXIT_USAGE, f"허용되지 않은 mode 입니다: {method} {path} {sorted(modes)}")
 
+    def _read(self, send):
+        """읽기 요청 — 연결이 한 번 끊긴 것이면 잠깐 뒤 한 번만 다시 보낸다."""
+        try:
+            return send()
+        except SpeedgoError as exc:
+            if exc.code != EXIT_NETWORK:
+                raise
+            time.sleep(self.retry_wait)
+            return send()
+
     def _get(self, url, **kw):
         self._guard("GET", url, params=kw.get("params"))
-        return super()._get(url, **kw)
+        return self._read(lambda: super(StatusReader, self)._get(url, **kw))
 
     def _post(self, url, data, **kw):
         self._guard("POST", url, data=data)
-        return super()._post(url, data, **kw)
+        send = lambda: super(StatusReader, self)._post(url, data, **kw)
+        return self._read(send) if urlparse(url).path in RETRY_POST_PATHS else send()      # 로그인·저장은 다시 보내지 않는다
 
     def delete(self, *a, **kw):  # noqa: D401 — 물려받은 쓰기 기능을 막는다
         raise SpeedgoError(EXIT_USAGE, "이 스크립트는 읽기 전용입니다(삭제 없음).")

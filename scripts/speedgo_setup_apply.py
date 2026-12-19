@@ -95,6 +95,7 @@ MARKET_FIELDS = {
     "iac": {"retShppcstId": "Y", "ismtarAddShppcstId": "Y", "jejuAddShppcstId": "Y"},
 }
 ESM = {"gmkt", "iac"}
+SELLER_FIRST = {"coupang": ("cpVendorId",)}   # 윙 로그인 아이디는 한 업체에 여럿일 수 있다
 ESM_RETURN_BAD = "[기본만선택가능]"   # 뜻 미확인 — 고르지 않는다(screens §3 함정)
 
 
@@ -319,6 +320,14 @@ def market_save(client: ApplyClient, data) -> dict:
         bad = [n for n, v in vals.items() if not re.fullmatch(m["fields"][n], v)]
         if bad:
             results[key] = {"status": "failed", "reason": "bad_shape", "fields": bad}
+            continue
+        # 업체코드가 있으면 그것으로, 없으면 로그인 아이디로 — 다른 사업자의 셀러센터에서 읽은 값으로 덮지 않는다
+        seller = next((n for n in (*SELLER_FIRST.get(key, ()), m["seller"]) if current[n] and vals.get(n)), None)
+        if not seller and any(current[n] for n in (*SELLER_FIRST.get(key, ()), m["seller"])):
+            results[key] = {"status": "needs_ai", "reason": "seller_missing", "detail": "판매자 식별값 없이는 같은 계정인지 확인할 수 없음"}
+            continue
+        if seller and current[seller].lower() != vals[seller].lower():
+            results[key] = {"status": "needs_ai", "reason": "other_seller", "detail": "다른 판매자 계정"}
             continue
         new = {**current, **vals}
         diff = [n for n in vals if vals[n] != current[n]]

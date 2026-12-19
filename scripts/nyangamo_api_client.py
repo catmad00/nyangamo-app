@@ -650,6 +650,14 @@ class NyangamoClient:
         return self._call("biz_market_import", {"biz_id": _require_text("biz_id", biz_id, 40), "market": market,
                                                 "cred": cred, "consent": True})
 
+    def domeggook_key_status(self) -> dict:
+        """냥허브 «연결»에 도매꾹 API 키가 있나 — {has_key}."""
+        return self._call("domeggook_key_status", {})
+
+    def domeggook_key_import(self, api_key: str) -> dict:
+        """이 사람 스피드고에 있는 도매꾹 API 키를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다."""
+        return self._call("domeggook_key_import", {"api_key": _require_text("api_key", api_key, 64), "consent": 1})
+
     # -- 1차: 금칙어 -------------------------------------------------------
     def ban_check(self, texts: Sequence[str], chunk: bool = False,
                   truncate: bool = False, biz_id: str | None = None) -> dict:

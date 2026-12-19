@@ -573,7 +573,9 @@ def _setup_apply_merge(state, apply):
             continue
         reason = r.get("reason") if isinstance(r.get("reason"), str) and SETUP_REASON_RE.match(r["reason"]) \
             else "apply_" + r["status"]
-        m.update(status="needs_human", reason=reason, reason_text=("%s 에서 사람 확인 필요 (%s)" % (cmd, reason))[:80])
+        text = "스피드고에 적힌 판매자와 다른 계정이라 저장하지 않았어요" if reason == "other_seller" \
+            else "%s 에서 사람 확인 필요 (%s)" % (cmd, reason)
+        m.update(status="needs_human", reason=reason, reason_text=text[:80])
     state["summary"] = {s: sum(1 for m in state["markets"] if m["status"] == s) for s in SETUP_STATUSES}
 
 
