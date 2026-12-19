@@ -111,10 +111,11 @@ QUEUE_LOOKS = ("done", "run", "stop", "fail", "wait", "stale")   # 칸 네모 6�
 # `last_error` 는 내리지 않는다 — 화면은 «지금 오류»(`error_now`)만 쓴다.
 # 옛 오류가 계속 남아 있으면 «이미 끝난 429» 가 지금 오류처럼 보인다. 그만큼 응답도 가벼워진다.
 QUEUE_TEXT_KEYS = ("item_no", "supplier_id", "supplier_name", "business_name", "title", "item_title",
-                   "kind", "status", "last_sent_at", "last_completed_at", "last_run_at")
+                   "kind", "status", "last_sent_at", "last_completed_at", "last_run_at", "last_done_at")
 QUEUE_TEXT_LIMIT = {"supplier_name": 80, "title": 80, "item_title": 80, "business_name": 40}
 QUEUE_ERROR_LIMIT = 300                     # 지금 오류 원문 — 화면은 1줄로 접고 눌렀을 때 전문을 보여 준다
-QUEUE_NUM_KEYS = ("total_count", "done_count", "next_set_no", "cell_done", "fetch_wait", "sort_order")
+QUEUE_NUM_KEYS = ("total_count", "done_count", "next_set_no", "cell_done", "fetch_wait", "sort_order",
+                  "round", "stopped_cells")
 # 목록 받기 전 — 칸이 아직 없고 «앞으로 생길 칸별 상품 수»만 온다.
 # 화면은 그 개수만큼 점선 빈 칸을 그리고, 누르면 «블록 #i · 약 n개 · 목록 받기 전» 을 안내한다.
 QUEUE_INT_LIST_KEYS = ("expected_cells",)
@@ -219,6 +220,8 @@ def cell_view(cell, tip_limit=200):
         "owner_id": _text(cell.get("owner_id"), 80),      # reset 에 쓰는 주인 pc_id(없으면 보낸다 X)
         "sent": _int_or_none(cell.get("sent")),
         "stale": True if cell.get("stale") else None,
+        "last_sent_at": _text(cell.get("last_sent_at"), 32),
+        "redo_first": True if cell.get("redo_first") else None,      # [이 칸 다시 가공] — 다음 세트가 먼저 받는다
     }
     version = _int_or_none(cell.get("version"))
     if version is not None:
@@ -413,7 +416,25 @@ def queue_view(item, tip_limit=200):
     out.setdefault("cells", [])
     out.setdefault("cell_counts", {})
     out["cell_total"] = _int_or_none(item.get("cell_total"))
+    if "finished" in item:                       # 이 키가 곧 «새 서버» 표시 — 거짓도 남긴다(다시 켜기·멈춘 칸 다시 하기를 보일지)
+        out["finished"] = bool(item["finished"])
     return out
+
+
+def next_cell_no(item, start):
+    """다음에 실제로 받을 칸 번호(없으면 None) — 다시 가공 우선 칸 → 시작점 칸부터 첫 대기 칸.
+
+    시작점 값은 «여기부터»일 뿐이라 이미 끝난 칸일 수 있다. 서버처럼 시작점 위로는 돌아가지 않는다.
+    """
+    cells = [c for c in (item.get("cells") if isinstance(item.get("cells"), list) else []) if isinstance(c, dict)]
+    waits = [i for i, c in enumerate(cells) if _cell_look_of(c) == "wait"]
+    first = next((i for i in waits if cells[i].get("redo_first")), None)
+    if first is None:
+        begin = 0
+        if start and start.get("cell_id") is not None and str(start["queue_id"]) == str(_id_value(item.get("id"))):
+            begin = next((i for i, c in enumerate(cells) if str(_id_value(c.get("id"))) == str(start["cell_id"])), 0)
+        first = next((i for i in waits if i >= begin), None)
+    return None if first is None else (_int_or_none(cells[first].get("no")) or first + 1)
 
 
 def queue_edit_enabled(conn, res):
@@ -480,9 +501,9 @@ def queue_payload(conn, res, offset=0, limit=None):
     raw = res.get("queue") if isinstance(res.get("queue"), list) else None
     if raw is None and isinstance(res.get("items"), list):
         raw = res.get("items")
-    queue = None
+    queue, start = None, start_view(res.get("start"))
     if raw is not None:
-        queue = [queue_view(r) for r in raw[:QUEUE_PAGE_MAX] if isinstance(r, dict)]
+        queue = [dict(queue_view(r), next_no=next_cell_no(r, start)) for r in raw[:QUEUE_PAGE_MAX] if isinstance(r, dict)]
     total = _int_or_none(res.get("total"))
     if total is None and queue is not None:
         total = len(queue)
@@ -492,7 +513,7 @@ def queue_payload(conn, res, offset=0, limit=None):
         "total": total,
         "now": _text(res.get("now"), 32) or None,
         "cell_mode": bool(res.get("cell_mode")),
-        "start": start_view(res.get("start")),
+        "start": start,
         "queue_edit": queue_edit_enabled(conn, res),
     }
     if has_more:
@@ -701,7 +722,6 @@ def _item_no(value):
 
 
 GIFT_SUPPLIER_FEATURE = ("gift_supplier", "gift")
-GIFT_PRICE_MAX = 10000000
 
 
 def _https_url(value, limit=500):
@@ -947,6 +967,7 @@ BEST100_BUDGET = 9.0        # 인기상품DB 첫 조회는 서버가 수 초 걸
 # 서버 supplier_items 한 장 = 200건(PICKLE_SUPPLIER_ITEMS_PAGE) — ⛔ 이 값을 서버와 다르게 두지 말 것(2쪽이 61~200 을 건너뛴다)
 SUPPLIER_ITEMS_PER_PAGE = 200
 SUPPLIER_ITEMS_MAX = 200
+SUPPLIER_ITEM_STATES = ("pending", "added", "sent", "excluded", "failed")   # 이번 회차 상품 상태
 SUPPLIER_ITEMS_BUDGET_BYTES = 140 * 1024   # 한 응답 목표 — 넘으면 같은 장을 offset 으로 나눠 준다
 SUPPLIER_ITEMS_TTL = 600          # 한 번 받으면 10분은 다시 안 묻는다(서버가 ~9초 걸린다)
 SUPPLIER_ITEMS_BUDGET = 9.0       # 앱 요청 한도(10초) 안쪽 — 서버가 8.9~9.8초 걸린다
@@ -1033,6 +1054,8 @@ def supplier_item_view(item):
         "price": _num(item.get("price")),
         "collected_at": _text(item.get("collected_at"), 32) or None,
         "link": "https://domeme.domeggook.com/s/" + item_no,
+        **({"state": item["state"]} if item.get("state") in SUPPLIER_ITEM_STATES else {}),
+        **({"cell_no": _int_or_none(item["cell_no"])} if item.get("cell_no") else {}),
     }
 
 
@@ -1121,13 +1144,14 @@ def sourcing_supplier_items():
     supplier_id = _text(request.args.get("supplier_id"), 64).strip()
     if not supplier_id:
         return jsonify(ok=False, code="BAD_INPUT", error="공급사 ID가 필요합니다."), 400
+    queue_id = _int_or_none(request.args.get("queue_id"))      # 있으면 «이 대기열 항목이 돌 상품»만
     page = _int_or_none(request.args.get("page")) or 1
     page = max(1, min(50, page))
     offset = _int_or_none(request.args.get("offset")) or 0
     offset = max(0, min(SUPPLIER_ITEMS_MAX, offset))
     at = _int_or_none(request.args.get("at"))
     force = request.args.get("refresh") in ("1", "true", "yes")
-    cache_key = "supplier_items2|%s|%d" % (supplier_id, page)
+    cache_key = "supplier_items3|%s|%s|%d" % (supplier_id, queue_id or "", page)
     conn = db()
     try:
         payload = None
@@ -1153,7 +1177,7 @@ def sourcing_supplier_items():
         if not cached_hit:
             # 이 액션은 서버가 약 9초 걸린다(실측) — 앱 요청 한도(10초) 안쪽으로 넉넉히 준다
             message = second_call(conn, x_user, ("sourcing",), "supplier_items",
-                                  {"supplier_id": supplier_id, "page": page},
+                                  {"supplier_id": supplier_id, "page": page, **({"queue_id": queue_id} if queue_id else {})},
                                   deadline=time.time() + SUPPLIER_ITEMS_BUDGET,
                                   read_timeout=SUPPLIER_ITEMS_BUDGET)
             if not message.get("ok"):
@@ -1172,6 +1196,9 @@ def sourcing_supplier_items():
                        "supplier_nick": _label(res.get("supplier_nick"), 80) or None,
                        "page": _int_or_none(res.get("page")) or page, "total": total,
                        "items": items, "raw_count": len(raw), "fetched_at": now()}
+            counts = _counts_view(res.get("state_counts"))
+            if counts and _int_or_none(res.get("queue_id")) == queue_id:      # 옛 서버는 queue_id 를 모른다 — 상태 칩을 숨긴다
+                payload["state_counts"] = counts
             conn.execute("DELETE FROM sourcing_cache WHERE x_user=? AND expires_at<?", (x_user, now()))
             conn.execute(
                 "INSERT OR REPLACE INTO sourcing_cache(x_user, cache_key, payload, fetched_at, expires_at)"
@@ -1203,6 +1230,8 @@ def supplier_items_slice(payload, offset=0, budget=SUPPLIER_ITEMS_BUDGET_BYTES):
             "supplier_nick": payload.get("supplier_nick"),
             "page": page, "offset": max(0, offset), "total": total, "items": out,
             "fetched_at": payload.get("fetched_at")}
+    if payload.get("state_counts"):
+        body["state_counts"] = payload["state_counts"]
     if end < len(items):                                   # 같은 장에 남은 것
         body.update(has_more=True, next_page=page, next_offset=end)
     # ⛔ 걸러 낸 개수(items)로 다음 장을 판정하지 말 것 — 번호 없는 행을 버리면 200 미만이 되어 나머지가 사라진다
@@ -1285,7 +1314,7 @@ def _cell_look_of(cell):
     return {"done": "done", "running": "run", "paused": "stop", "failed": "fail"}.get(code, "wait")
 
 
-def activity_row(item, cells):
+def activity_row(item, cells, next_no=None):
     """항목 하나 → 알약 한 줄. «지금 도는 칸»(없으면 첫 미완료 칸)의 진행률까지 계산한다.
 
     pct 는 그 칸이 보낸 수(cell.sent) / 칸 크기(cell.n) → 없으면 항목 전체(done/total).
@@ -1316,6 +1345,7 @@ def activity_row(item, cells):
         "cell_sent": _int_or_none(here.get("sent")) if here else None,
         "cell_word": _text(here.get("word"), 40) if here else "",
         "cell_look": _cell_look_of(here) if here else "",
+        "next_no": next_no,
     }
     if not cells:
         row["stage"] = "목록 수집 중"          # 목록 받기 전 — 칸이 아직 없다
@@ -1362,33 +1392,28 @@ def activity_view(res):
     if raw is None and isinstance(res.get("items"), list):
         raw = res.get("items")
     raw = [item for item in (raw or [])[:QUEUE_PAGE_MAX] if isinstance(item, dict)]
-    live = []
+    live, start = [], start_view(res.get("start"))
     counts = {"total": 0, "open": 0, "done": 0, "work": 0}
     for item in raw:
         counts["total"] += 1
         cells = (item.get("cells") if isinstance(item.get("cells"), list) else [])[:QUEUE_CELL_MAX]
-        if _status_code(item.get("status")) == "done":
+        if item.get("finished") or _status_code(item.get("status")) == "done":
             counts["done"] += 1
         else:
             counts["open"] += 1
         if not activity_live(item, cells):
             continue
         counts["work"] += 1
-        live.append(activity_row(item, cells))
+        live.append(activity_row(item, cells, next_cell_no(item, start)))
     live.sort(key=lambda row: row.get("position") if isinstance(row.get("position"), int)
               else ACTIVITY_POS_UNKNOWN)
-    start = start_view(res.get("start"))
     if start:
-        # 시작점에 항목 이름·칸 번호를 붙여 화면이 바로 읽게 한다
+        # 시작점에 항목 이름·실제로 받을 칸 번호를 붙여 화면이 바로 읽게 한다
         for item in raw:
             if str(_id_value(item.get("id"))) != str(start["queue_id"]):
                 continue
             start["name"] = _text(item.get("supplier_name") or item.get("title"), 60)
-            for cell in (item.get("cells") or []):
-                if not isinstance(cell, dict) or start.get("cell_id") is None:
-                    continue
-                if str(_id_value(cell.get("id"))) == str(start["cell_id"]):
-                    start["cell_no"] = _int_or_none(cell.get("no"))
+            start["next_no"] = next_cell_no(item, start)
             break
     body = {
         "ok": True,
@@ -1478,7 +1503,7 @@ def queue_fail(message):
 
 
 def queue_write(x_user, action, body, read_timeout=None):
-    """쓰기 4종 공통 — 기능 확인은 second_call 이 하고, 성공하면 바뀐 뒤 목록을 돌려준다.
+    """쓰기 공통 — 기능 확인은 second_call 이 하고, 성공하면 바뀐 뒤 목록을 돌려준다.
 
     서버가 `item`(lite=1 응답 — 목록 한 항목과 같은 모양)만 주면 그 하나만 넘긴다(목록 키는 싣지 않는다 —
     `start` 를 빈 값으로 실으면 화면이 시작점을 지워 버린다).
@@ -1497,6 +1522,9 @@ def queue_write(x_user, action, body, read_timeout=None):
                 return jsonify(ok=False, code="TIMEOUT", maybe_applied=True, retryable=True,
                                error="반영됐을 수 있습니다. 새로고침으로 확인해 주세요."), 200
             return queue_fail(message)
+        # 다시 켜기·다시 가공이면 상품 상태가 통째로 바뀐다 — [공급사 상품 보기]가 옛 상태를 보이지 않게
+        conn.execute("DELETE FROM sourcing_cache WHERE x_user=? AND cache_key LIKE 'supplier_items3|%'", (x_user,))
+        conn.commit()
         res = message["res"]
         has_list = isinstance(res.get("queue"), list) or isinstance(res.get("items"), list)
         if isinstance(res.get("item"), dict) and not has_list:
@@ -1563,18 +1591,51 @@ def sourcing_queue_status():
                        read_timeout=QUEUE_STATUS_READ_TIMEOUT)
 
 
-@app.post("/api/sourcing/queue/cell-reset")
-def sourcing_queue_cell_reset():
+def queue_cell_write(action):
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
     data = request.get_json(silent=True) or {}
     cell_id = _queue_id(data.get("cell_id"))
     if cell_id is None:
-        return jsonify(ok=False, code="BAD_REQUEST", error="초기화할 칸이 없습니다."), 400
+        return jsonify(ok=False, code="BAD_REQUEST", error="바꿀 칸이 없습니다."), 400
     body = {"cell_id": cell_id, "owner": _text(data.get("owner"), 80).strip()}
     body["version"] = _int_or_none(data.get("version"))   # 읽은 칸 값을 그대로 되돌려 준다
-    return queue_write(x_user, "supplier_queue_cell_reset", body)
+    return queue_write(x_user, action, body)
+
+
+@app.post("/api/sourcing/queue/cell-reset")
+def sourcing_queue_cell_reset():
+    return queue_cell_write("supplier_queue_cell_reset")
+
+
+@app.post("/api/sourcing/queue/cell-redo")
+def sourcing_queue_cell_redo():
+    """끝난 칸을 보낸 상품까지 다시 — 다음 세트가 한 번 먼저 받는다(시작점은 그대로)."""
+    return queue_cell_write("supplier_queue_cell_redo")
+
+
+def queue_item_write(action, *extra):
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True) or {}
+    queue_id = _queue_id(data.get("queue_id"))
+    if queue_id is None:
+        return jsonify(ok=False, code="BAD_REQUEST", error="바꿀 항목이 없습니다."), 400
+    return queue_write(x_user, action, {"queue_id": queue_id, **{k: _int_or_none(data.get(k)) for k in extra}})
+
+
+@app.post("/api/sourcing/queue/restart")
+def sourcing_queue_restart():
+    """끝난 공급사를 새 회차로 — 대기열 맨 뒤 · 보낸 상품도 다시(그사이 회차가 바뀌었으면 409)."""
+    return queue_item_write("supplier_queue_restart", "expected_round")
+
+
+@app.post("/api/sourcing/queue/resume")
+def sourcing_queue_resume():
+    """멈춤·실패 칸을 대기로 — 보낸 상품은 그대로 둔다."""
+    return queue_item_write("supplier_queue_resume")
 
 
 @app.post("/api/sourcing/queue/start")

@@ -543,6 +543,19 @@ def curation_before():
         conn.close()
 
 
+def redo_in_set(conn, x_user, row):
+    """보낸 적 있는 상품이 지금 도는 세트에 다시 실려 왔나 — 마지막 전송 뒤에 시작한 실행의 상품인지로 가른다.
+
+    이 구분이 없으면 다시 가공해도 «전송완료»로 남아 대기·자동 전송에 못 오르고, 반대로 재생성(그 단계만 고침)까지
+    대기로 돌리면 이미 간 마켓에 또 보낸다.
+    """
+    if not (row["sent"] or row["send_state"] in ("sent", "partial", "failed")):
+        return False
+    runs = conn.execute("SELECT nos FROM schedule_runs WHERE x_user=? AND ended_at=0 AND started_at>? AND nos<>''",
+                        (x_user, max(int(row["sent_at"] or 0), int(row["send_act_at"] or 0)))).fetchall()
+    return any(row["item_no"] in (_json(r["nos"]) or []) for r in runs)
+
+
 @app.post("/api/curation/log")
 def curation_log():
     data = request.get_json(silent=True) or {}
@@ -650,6 +663,13 @@ def curation_log():
             item_id, created = cur.lastrowid, True
         else:
             sets, args = ["after_title=?", "after_bytes=?"], [after_title, after_bytes]
+            if redo_in_set(conn, x_user, row):           # 지난 전송 결과를 비워 처음 가공한 상품처럼 «대기»부터 다시
+                offered["sent"] = 0
+                given |= {"market_status"}               # 안 왔으면 빈 값 — 옛 «전송완료» 글자를 지운다
+                sets.append("created_at=?")              # 처음 만든 날로 두면 아래 7일 정리가 방금 다시 만든 기록을 지운다
+                args.append(ts)
+                sets += ["%s=0" % k for k in ("archived", "sent_at", "send_queued_at", "send_act_at")]
+                sets += ["%s=''" % k for k in ("send_state", "sent_markets", "market_notes", "send_markets", "send_note")]
             for key, value in offered.items():
                 if key == "after_bytes":              # 위에서 제목과 함께 넣었다
                     continue

@@ -175,6 +175,9 @@ def gift_settings_save():
         if not message.get("ok"):
             return second_fail(message)
         _gift_drop_cache(conn, x_user, biz_id)
+        # 허용 금액이 바뀌면 «후보 없음(자동)» 판단도 달라진다 — 저장할 때 잊고 다음 세트에 다시 본다(묶음배송 불가는 그대로)
+        conn.execute("DELETE FROM gift_fit WHERE x_user=? AND biz_id=? AND kind='none'", (x_user, biz_id))
+        conn.commit()
         settings = gift_settings_view(message["res"].get("settings") or dict(body))
         return jsonify(ok=True, biz_id=biz_id, settings=settings)
     finally:
@@ -262,60 +265,6 @@ def gift_suppliers():
         conn.commit()
         payload["suppliers"] = _gift_with_fit(conn, x_user, biz_id, payload["suppliers"])
         return jsonify(ok=True, biz_id=biz_id, cached=False, default_max=default_max, **payload)
-    finally:
-        conn.close()
-
-
-@app.post("/api/gift/suppliers/save")
-def gift_suppliers_save():
-    conn = db()
-    try:
-        x_user, _, data = _gift_writer(conn)
-        if not x_user:
-            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
-        biz_id, sid = _biz_id_from(data), _gift_supplier_id(data)
-        low, high, active = data.get("min_price"), data.get("max_price"), data.get("active")
-        if not biz_id or not sid:
-            return jsonify(ok=False, code="BAD_REQUEST", error="사업자와 공급사가 필요합니다."), 400
-        if not isinstance(active, bool):
-            return jsonify(ok=False, code="BAD_REQUEST", error="active 는 true/false 입니다."), 400
-        if (not isinstance(low, int) or not isinstance(high, int) or isinstance(low, bool) or isinstance(high, bool)
-                or low < 0 or high < low or high > GIFT_PRICE_MAX):
-            return jsonify(ok=False, code="BAD_REQUEST",
-                           error="가격대(최소 ≤ 최대, 0~10,000,000원)를 확인해 주세요."), 400
-        body = {"biz_id": biz_id, "supplier_id": sid, "active": active, "min_price": low, "max_price": high}
-        name = _label(data.get("supplier_name"), 80)
-        if name:
-            body["supplier_name"] = name
-        message = second_call(conn, x_user, GIFT_SUPPLIER_FEATURE, "gift_supplier_save", body)
-        if not message.get("ok"):
-            return second_fail(message)
-        res = message["res"]
-        _gift_drop_cache(conn, x_user, biz_id)
-        # 사용자가 직접 저장(켜기·끄기)했다 — «후보 없음(자동)»은 풀고 다음 세트에 다시 본다
-        _gift_fit_set(conn, x_user, biz_id, sid, "")
-        return jsonify(ok=True, biz_id=biz_id, supplier_id=sid, saved=res.get("saved") is not False,
-                       created=bool(res.get("created")))
-    finally:
-        conn.close()
-
-
-@app.post("/api/gift/suppliers/delete")
-def gift_suppliers_delete():
-    conn = db()
-    try:
-        x_user, _, data = _gift_writer(conn)
-        if not x_user:
-            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
-        biz_id, sid = _biz_id_from(data), _gift_supplier_id(data)
-        if not biz_id or not sid:
-            return jsonify(ok=False, code="BAD_REQUEST", error="사업자와 공급사가 필요합니다."), 400
-        message = second_call(conn, x_user, GIFT_SUPPLIER_FEATURE, "gift_supplier_delete",
-                              {"biz_id": biz_id, "supplier_id": sid})
-        if not message.get("ok"):
-            return second_fail(message)
-        _gift_drop_cache(conn, x_user, biz_id)
-        return jsonify(ok=True, biz_id=biz_id, supplier_id=sid, deleted=True)
     finally:
         conn.close()
 

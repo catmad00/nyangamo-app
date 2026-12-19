@@ -17,7 +17,7 @@ SCHEDULE_SET_SIZE = 20
 SCHEDULE_RUNS_PER_GOAL = 5           # 하루에 시작할 수 있는 세트 = 목표 세트 × 이 값
 SCHEDULE_RUN_STALE = 20 * 60         # 마지막 start/beat 뒤 이만큼 소식이 없으면 «도는 중»이 아니다
 SCHEDULE_OPEN_DAYS = 7               # 끝 보고 없는 세트를 «열린 세트»로 보는 기간 — 아주 옛 기록이 업데이트를 영원히 막지 않게
-LIVE_LOST_AFTER = 180                # 작업 화면 «신호가 끊겼어요» — 30초 신호(flow-watch·명령마다 sync)가 3분 없을 때(감시가 못 돌면 AI 생각하는 틈 오탐 방지) · 세트가 끝난 것으로 보는 건 위 20분
+LIVE_LOST_AFTER = 15 * 60            # 작업 화면 «신호가 끊겼어요» — 그림이 다 온 뒤 배너·상세·전송값을 만드는 동안은 명령 사이가 3분을 쉽게 넘는다(그동안은 «마지막 소식 N분 전»만) · 위 20분보다 짧게
 SCHEDULE_RUN_KEEP = 14 * 86400
 TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,40}$")

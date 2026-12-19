@@ -232,7 +232,7 @@
   }
   .sect-h h2{margin:0; font-size:var(--fs-title); font-weight:700; letter-spacing:-.02em}
   .sect-h .lnkbtn{margin-left:auto; padding:6px 0; white-space:nowrap}
-  .sect-h .hublink{margin-left:0; padding:12px 4px; font-size:11px; text-decoration:none}
+  .sect-h .hublink{margin-left:0; padding:14px 4px; font-size:11px; text-decoration:none}
   .hublinks{display:flex; gap:8px; margin-top:10px}
   .hublinks[hidden]{display:none}
   .hublinks .btn{flex:1 1 0; min-width:0}
@@ -435,7 +435,7 @@
   @media (prefers-reduced-motion:reduce){ .donemark circle,.donemark path{animation:none} }
   .donewho{margin:4px 0 0; font-size:var(--fs-row); font-weight:700; color:var(--ink-2); overflow-wrap:anywhere}
   .donewal{display:flex; justify-content:center; flex-wrap:wrap; gap:6px 18px; margin:12px 0 18px; font-size:var(--fs-row); font-weight:700}
-  #sgSheet, #gpSheet, #stopSheet{z-index:61}       /* 소싱 시트(대기열 카드)·전후 비교 시트 위에 겹쳐 연다 — 문서 순서로는 그 아래라서 */
+  #gpSheet, #stopSheet, #qaSheet{z-index:61}       /* 소싱 시트·전후 비교 시트 위에 겹쳐 연다 — 문서 순서로는 그 아래라서 */
   .scrim{position:absolute; inset:0; background:var(--scrim); animation:fade .18s ease}
   .panel{
     position:absolute; left:0; right:0; bottom:0; margin:0 auto; max-width:600px;
@@ -522,7 +522,7 @@
     background:#FFFFFF; box-shadow:0 1px 2px rgba(15,23,42,.28); transition:transform .16s ease;
   }
   /* 누르는 높이만 위아래로 44px 남짓까지 — 글자 쪽(좌우)으로는 넓히지 않는다 */
-  .switch::before,.sw::before,.sgsw::before{content:""; position:absolute; inset:-9px 0}
+  .switch::before,.sw::before{content:""; position:absolute; inset:-9px 0}
   .switch[aria-checked="true"]{background:var(--grad)}
   .switch[aria-checked="true"]::after{transform:translateX(19px)}
   .switch:active::after{width:23px}
@@ -905,7 +905,7 @@
   .qfilters::-webkit-scrollbar,.qsorts::-webkit-scrollbar{display:none}
   .qf{flex:none; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; cursor:pointer;
     font-family:inherit; font-size:11.5px; font-weight:800; color:var(--ink-2); line-height:1.2;
-    background:transparent; border:1.3px solid var(--line); border-radius:999px; padding:6px 9px;
+    background:transparent; border:1.3px solid var(--line); border-radius:999px; padding:6px 9px; min-height:44px;
     -webkit-tap-highlight-color:transparent}
   .qf b{font-family:"JetBrains Mono",monospace; font-size:10px; font-weight:800; color:var(--muted)}
   .qf[aria-pressed="true"]{background:var(--accent-soft); border-color:var(--accent); color:var(--accent-text)}
@@ -915,7 +915,6 @@
     color:var(--muted); background:transparent; border:1.3px solid var(--line); border-radius:999px;
     padding:5px 9px; line-height:1.2}
   .qsort[aria-pressed="true"]{color:var(--accent-text); background:var(--accent-soft); border-color:var(--accent)}
-  .qfilter-note{margin:0; font-size:10.5px; font-weight:700; color:var(--muted)}
 
   #queueList,#hubQList{gap:6px; margin:10px 0 0}
   /* 대기열 탭 — 필터 칩은 위에 두고 목록만 카드 안에서 스크롤(페이지가 같이 끌려가지 않게) */
@@ -977,10 +976,10 @@
     flex:0 1 auto; min-width:0; font-size:12.5px; font-weight:800; letter-spacing:-.01em;
     line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
-  .ql2{display:flex; align-items:center; gap:6px; min-width:0}
+  .ql2{display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; min-width:0}
   .qsub{
-    flex:1 1 auto; min-width:0; font-size:10.5px; font-weight:700; color:var(--muted);
-    line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    flex:0 1 auto; min-width:0; font-size:10.5px; font-weight:700; color:var(--muted);
+    line-height:1.35; overflow-wrap:anywhere;
   }
   .qstrip{display:flex; align-items:center; gap:2px; flex:0 0 auto}
   .qseg{display:block; width:9px; height:5px; border-radius:2px; background:var(--line-2)}
@@ -994,7 +993,7 @@
   .qseg.exp{background:transparent; box-sizing:border-box; border:1.2px dashed var(--muted); opacity:.75;
     cursor:pointer; -webkit-tap-highlight-color:transparent}
   .qseg.exp.on{opacity:1; border-color:var(--accent); box-shadow:0 0 0 1.5px var(--accent)}
-  .qseg.is-start{box-shadow:0 0 0 2px var(--accent-text); transform:scaleY(1.8); position:relative; z-index:1}
+  .qseg.is-now{box-shadow:0 0 0 2px var(--accent-text); transform:scaleY(1.8); position:relative; z-index:1}
   .qmore{font-size:9.5px; font-weight:800; color:var(--muted)}
   .qlive{
     flex:none; font-size:9.5px; font-weight:800; color:#0E7490; background:#CFFAFE;
@@ -1007,27 +1006,17 @@
   .qage.week{background:var(--warn-soft); color:var(--warn-ink); border-color:var(--warn-line)}
   .qage.old{background:var(--bad-soft); color:var(--bad-ink); border-color:var(--bad-line)}
   .qage.none{background:var(--line-2); color:var(--muted); border-color:var(--line)}
-  /* 공급사 사은품 배지(카드 줄) — 켠 공급사만 «사은품 자동 · 가격대» */
-  .qgiftb{flex:none; font-size:10px; font-weight:800; border-radius:999px; padding:1px 7px; white-space:nowrap;
-    border:1px solid var(--accent); background:var(--accent-soft); color:var(--accent-text)}
-  .qgiftb.off{border-color:var(--line); background:var(--line-2); color:var(--muted)}
-  .qprod.qgift.off{opacity:.45}
-  /* 공급사 사은품 시트(스위치 · 가격대) · 전후 비교 사은품 줄 · 사은품 바꾸기 후보 줄 */
+  /* 전후 비교 사은품 줄 · 사은품 바꾸기 후보 줄 */
   .sgcur{display:flex; align-items:center; gap:8px; margin:12px 0 0; padding:10px 11px; min-width:0;
     border:1px solid var(--line); border-radius:12px; background:var(--card)}
   .sgcur.none{color:var(--muted); font-size:12.5px; font-weight:700}
   #curpGift{margin-top:14px}
   #curpGift .sgcur{margin-top:7px}
-  .sgsw{flex:none; position:relative; font-family:inherit; font-size:11.5px; font-weight:800; cursor:pointer; padding:5px 10px;
-    border-radius:999px; border:1.2px solid var(--accent); background:var(--accent-soft); color:var(--accent-text)}
-  .sgsw[aria-checked="false"]{border-color:var(--line); background:var(--line-2); color:var(--muted)}
   .sgthumb{flex:none; width:40px; height:40px; border-radius:8px; object-fit:cover; background:var(--card-2); border:1px solid var(--line)}
   .sgname{flex:1 1 auto; min-width:0; font-size:12.5px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .sgname small{display:block; font-size:10.5px; font-weight:700; color:var(--muted)}
   .sgprice{flex:none; font-size:12px; font-weight:800; color:var(--ink-2)}
   .sgcur > .btn{flex:none; white-space:nowrap}
-  .sgrange{display:flex; align-items:center; gap:6px; flex:1 1 100%; min-width:0}
-  .sgrange input{flex:1 1 0; min-width:0; width:auto !important}
   .sgcand{display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line-2); min-width:0}
   /* 시작점 배지 — 기본은 흐린 색, 시작점이 걸린 카드에서는 진한 배경으로 선명하게 */
   .qstartmark{flex:none; font-size:10px; font-weight:800; color:var(--accent-text);
@@ -1037,32 +1026,9 @@
     color:var(--accent-ink); background:var(--accent); border-color:var(--accent);
     box-shadow:0 1px 0 rgba(15,23,42,.08);
   }
-  /* 지금 오류 한 줄 — ⚠ 짧은 요약 … [×] (누르면 원문 전문이 아래로 열린다) */
-  .qerrbox{display:block; border-top:1px dashed var(--bad-line); background:var(--bad-soft)}
-  .qerr{display:flex; align-items:center; gap:4px; min-width:0; padding:0 6px 0 6px}
-  .qerrline{
-    flex:1 1 0%; min-width:0; display:flex; align-items:center; gap:5px; text-align:left;
-    background:transparent; border:0; font-family:inherit; cursor:pointer; padding:5px 0;
-    color:var(--bad-ink); -webkit-tap-highlight-color:transparent;
-  }
-  .qerrline:focus-visible{outline:2px solid var(--bad); outline-offset:-2px; border-radius:6px}
-  .qerrsum{
-    flex:1 1 auto; min-width:0; font-size:10.5px; font-weight:800; line-height:1.35;
-    letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  }
-  .qerrmore{flex:none; font-size:9.5px; font-weight:800; color:var(--muted); white-space:nowrap}
-  .qerrx{
-    flex:none; width:22px; height:22px; padding:0; border-radius:7px; border:1px solid var(--bad-line);
-    background:var(--card); color:var(--bad-ink); font-family:inherit; font-size:13px; font-weight:800;
-    line-height:1; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;
-    -webkit-tap-highlight-color:transparent;
-  }
-  .qerrx:active{transform:scale(.94)}
-  .qerrfull{
-    display:block; margin:0; padding:7px 9px 8px; border-top:1px solid var(--bad-line);
-    background:var(--card); color:var(--bad-ink); font-size:11px; font-weight:600; line-height:1.5;
-    white-space:pre-wrap; word-break:break-word;
-  }
+  .qalist{margin:12px 0 0; padding:0 0 0 18px; font-size:13.5px; line-height:1.6; color:var(--ink-2)}
+  .qalist li + li{margin-top:4px}
+  .supfilt{flex-wrap:wrap; margin:10px 0 8px}
   .qright{display:flex; align-items:center; gap:4px; padding:0 6px 0 4px; flex:none; min-width:0}
   .qgo{
     width:29px; height:29px; border-radius:9px; border:1px solid var(--line);
@@ -1070,6 +1036,9 @@
     font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;
     -webkit-tap-highlight-color:transparent; padding:0;
   }
+  /* 보이는 크기는 작아도 손가락이 닿는 높이는 44px — 카드 위아래로 넓힌다 */
+  .qgo,.qsw,.qprod,.qbtn,.qsort,.qsbtn{position:relative}
+  .qgo::after,.qsw::after,.qprod::after,.qbtn::after,.qsort::after,.qsbtn::after{content:""; position:absolute; inset:-11px -2px}
   .qgo:active{transform:scale(.94)}
   .qgo.on{background:var(--accent-soft); border-color:var(--accent)}
   .qgo svg{width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round}
@@ -1102,13 +1071,14 @@
   .qdetail .qdline.qdwarn{color:var(--bad-ink); background:var(--bad-soft); border:1px solid var(--bad-line);
     border-radius:8px; padding:6px 8px}
   .qdetail .qdacts{display:flex; gap:6px; flex-wrap:wrap; margin-top:9px}
-  .qpicks{display:flex; flex-wrap:wrap; gap:4px; margin:0 0 8px}
+  .qpicks{display:flex; flex-wrap:wrap; gap:4px; margin:0 0 8px; padding:3px; position:relative; max-height:160px; overflow-y:auto}
   .qpick{
-    width:20px; height:20px; padding:0; border-radius:6px; border:1.3px solid var(--line);
+    width:44px; height:44px; padding:0; border-radius:10px; border:1.3px solid var(--line);
     background:var(--card); color:var(--muted); font-family:"JetBrains Mono",monospace;
-    font-size:9.5px; font-weight:800; display:inline-flex; align-items:center;
+    font-size:13px; font-weight:800; display:inline-flex; align-items:center;
     justify-content:center; cursor:pointer; -webkit-tap-highlight-color:transparent;
   }
+  #qaSheet .btn, #supSheet .btn{min-height:44px}
   .qpick.done{background:var(--ok-soft); border-color:var(--ok-line); color:var(--ok-ink)}
   .qpick.run{background:var(--accent-soft); border-color:var(--accent); color:var(--accent-text)}
   .qpick.stop{background:var(--warn-soft); border-color:var(--warn-line); color:var(--warn-ink)}
@@ -1274,6 +1244,8 @@
   a.curbtn{display:inline-block; text-align:center; text-decoration:none}
   .cursendbox{margin:12px 0 0; padding:12px; min-width:0; border:1px solid var(--line); border-radius:14px; background:var(--card)}
   .cursendbox .lfoot{margin:0}
+  .cursendbox .curbtn{flex:none; min-height:44px; white-space:nowrap}
+  .cursendbox:not(.open) .lring{display:none}      /* 접으면 한 줄 — 아래 목록이 밀리지 않게 */
   .cursendbox .lf-main{flex:1 1 auto}
   .cursendbox .litems{margin-top:10px}
   .cursendbox .litem .curpill{flex:none}
@@ -1284,7 +1256,6 @@
   .curconfirm p{margin:0 0 8px; font-size:11.5px; font-weight:700; color:var(--bad-ink); line-height:1.5}
   .curconfirmacts{display:flex; gap:6px}
   .curcard{display:flex; flex-wrap:wrap; align-items:center; gap:0 6px; padding:0 10px 0 8px}
-  .curcard > .curmkts{flex:1 0 100%; margin:-6px 0 2px; padding-left:6px; column-gap:1px}
   .curcard.on{background:var(--accent-soft)}
   .curpick{
     flex:none; align-self:center; width:22px; height:22px; border-radius:7px; border:1.4px solid var(--line);
@@ -1300,14 +1271,6 @@
   }
   .curopen:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
   .curfilters{padding:8px 13px 0}
-  .curmkts{display:flex; flex-wrap:wrap; align-items:center; gap:0 4px; margin-top:4px}
-  .curmk{font-size:10px; font-weight:700; line-height:1.4; border-radius:999px; padding:1px 7px;
-    border:1px solid var(--line); color:var(--muted); background:transparent}
-  .curmk.on{background:var(--ok-soft); border-color:var(--ok-soft); color:var(--ok-ink)}
-  /* 보낸 마켓 — 보이는 건 알약, 누르는 칸은 높이 44px */
-  .curgo{display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; text-decoration:none}
-  .curgo .curmk{font-size:11px; padding:3px 9px; border-color:var(--ok-line)}
-  .curgo:focus-visible{outline:2px solid var(--accent); outline-offset:-2px; border-radius:10px}
   .curresend{flex:none; align-self:center; padding:6px 10px; font-size:var(--fs-sub)}
   .curshop{font-size:10px; font-weight:800; color:var(--accent-text); background:var(--accent-soft);
     border-radius:999px; padding:1px 6px; white-space:nowrap; max-width:60%;
@@ -1681,11 +1644,13 @@
         <div class="lfoot" id="curSendFoot">
           <svg class="lring" viewBox="0 0 48 48" aria-hidden="true"><circle class="lr-bg" cx="24" cy="24" r="18"/><circle class="lr-end" cx="24" cy="24" r="18"/><circle class="lr-fg" id="curSendRing" cx="24" cy="24" r="18" stroke-dashoffset="113.1"/></svg>
           <div class="lf-main"><b class="mono" id="curSendText">0/0</b><span id="curSendSub"></span></div>
+          <button class="curbtn" id="curSendMore" type="button" aria-expanded="false" aria-controls="curSendFull">자세히</button>
           <button class="curbtn" id="curSendDone" type="button" hidden>닫기</button>
         </div>
-        <p class="cursendsay" id="curSendSay" aria-live="polite"></p>
-        <p class="cursendsay" id="curSendHint" hidden>초록 마켓을 누르면 그 마켓 판매자센터가 새 창으로 열려요</p>
-        <ul class="litems" id="curSendItems" aria-label="전송 상품"></ul>
+        <div id="curSendFull" hidden>
+          <p class="cursendsay" id="curSendSay" aria-live="polite"></p>
+          <ul class="litems" id="curSendItems" aria-label="전송 상품"></ul>
+        </div>
       </div>
       <div class="curconfirm" id="curConfirm" hidden>
         <p id="curConfirmText"></p>
@@ -1711,13 +1676,13 @@
     <!-- 가공의 출처는 냥허브 공급사 대기열 하나 — 앞부분은 여기서 바로 보고, 순서 바꾸기·칸 상세는 [전체 보기] 시트에서만 -->
     <div class="sect-h">
       <h2>냥허브 공급사 대기열</h2>
-      <a class="lnkbtn hublink" id="queueHubOpen" href="https://catmad.kr/" target="_blank" rel="noopener" aria-label="냥허브 열기" hidden>냥허브 ›</a>
+      <a class="lnkbtn hublink" id="queueHubOpen" href="https://catmad.kr/pages/supplier/supplier.php?tab=queue" target="_blank" rel="noopener" aria-label="냥허브 공급사관리 열기" hidden>공급사관리 ›</a>
       <button class="lnkbtn" id="srcQueueBtn" type="button">전체 보기</button>
     </div>
     <div class="card hubq">
       <div class="qfilters" id="hubQFilters" role="group" aria-label="대기열 상태 필터" hidden>
+        <button class="qf" id="hubFilterOpen" type="button" aria-pressed="true">할 곳<b>0</b></button>
         <button class="qf" id="hubFilterNew" type="button" aria-pressed="false">신규<b>0</b></button>
-        <button class="qf" id="hubFilterOpen" type="button" aria-pressed="true">미완료<b>0</b></button>
         <button class="qf" id="hubFilterWork" type="button" aria-pressed="false">진행중<b>0</b></button>
         <button class="qf" id="hubFilterDone" type="button" aria-pressed="false">완료<b>0</b></button>
         <button class="qf" id="hubFilterOff" type="button" aria-pressed="false">꺼짐<b>0</b></button>
@@ -1737,7 +1702,7 @@
     </div>
   </section>
 
-    <p class="tabnote">사은품은 [연결 · 설정]에서 한 번에 켜요. 특정 공급사만 빼려면 그 줄의 사은품 버튼을 누르세요.</p>
+    <p class="tabnote">사은품은 [연결 · 설정]에서 한 번에 켜고 꺼요.</p>
   </div>
 
   <div class="tabpane" id="paneSet" role="tabpanel" aria-labelledby="tabBtnSet" hidden>
@@ -2055,27 +2020,16 @@
   </div>
 </div>
 
-<!-- 공급사 사은품 시트 — 대기열 공급사 카드의 [사은품] 이 연다. 사용자는 켜기·가격대만, 사은품은 상품마다 AI 가 고른다 -->
-<div class="sheet" id="sgSheet" role="dialog" aria-modal="true" aria-label="공급사 사은품">
-  <div class="scrim" id="sgScrim"></div>
+<!-- 대기열 확인 시트 — [다시 켜기]·[이 칸 다시 가공] 처럼 세트권이 다시 드는 일은 여기서 한 번 묻는다 -->
+<div class="sheet" id="qaSheet" role="dialog" aria-modal="true" aria-labelledby="qaTitle">
+  <div class="scrim" id="qaScrim"></div>
   <div class="panel">
     <div class="grab"></div>
-    <h3>공급사 사은품</h3>
-    <p class="desc" id="sgFor"></p>
-    <div id="sgCur"></div>
-    <div class="field wide">
-      <span class="lbl2">가격대<span>추가금액 안이면 마진이 그대로예요 · 상품마다 AI 가 어울리는 사은품을 골라요</span></span>
-      <div class="sgrange">
-        <input id="sgMin" type="number" inputmode="numeric" min="0" step="100" placeholder="최소 원" aria-label="최소 가격(원)">
-        <span aria-hidden="true">~</span>
-        <input id="sgMax" type="number" inputmode="numeric" min="0" step="100" placeholder="최대 원" aria-label="최대 가격(원)">
-        <span class="unit">원</span>
-      </div>
-    </div>
-    <p class="msg" id="sgMsg" hidden></p>
+    <h3 id="qaTitle"></h3>
+    <ul class="qalist" id="qaList"></ul>
     <div class="actions">
-      <button class="btn ghost" id="sgClose" type="button">닫기</button>
-      <button class="btn" id="sgSave" type="button">저장</button>
+      <button class="btn ghost" id="qaNo" type="button">취소</button>
+      <button class="btn" id="qaYes" type="button"></button>
     </div>
   </div>
 </div>
@@ -2422,10 +2376,10 @@
         <button class="qsbtn" id="queueStartClear" type="button">해제</button>
       </div>
       <div class="qtools">
-        <!-- 상태 필터 — 여러 개를 동시에 켠다(하나도 안 고르면 전체) -->
+        <!-- 상태 칩 — 하나만 고른다(고른 칩을 다시 누르면 «할 곳»으로) -->
         <div class="qfilters" id="queueFilters" role="group" aria-label="상태 필터">
+          <button class="qf" id="qFilterOpen" type="button" data-f="open" aria-pressed="true">할 곳<b>0</b></button>
           <button class="qf" id="qFilterNew" type="button" data-f="new" aria-pressed="false">신규<b>0</b></button>
-          <button class="qf" id="qFilterOpen" type="button" data-f="open" aria-pressed="true">미완료<b>0</b></button>
           <button class="qf" id="qFilterWork" type="button" data-f="work" aria-pressed="false">진행중<b>0</b></button>
           <button class="qf" id="qFilterDone" type="button" data-f="done" aria-pressed="false">완료<b>0</b></button>
           <button class="qf" id="qFilterOff" type="button" data-f="off" aria-pressed="false">꺼짐<b>0</b></button>
@@ -2434,7 +2388,6 @@
           <button class="qsort" id="qSortQueue" type="button" data-sort="queue" aria-pressed="true">대기열순</button>
           <button class="qsort" id="qSortAge" type="button" data-sort="age" aria-pressed="false">오래된순</button>
         </div>
-        <p class="qfilter-note" id="queueFilterNote" hidden>상태를 하나도 고르지 않으면 전체를 보여 줍니다.</p>
       </div>
       <p class="msg" id="queueNote" hidden></p>
       <p class="msg" id="queueMsg" hidden></p>
@@ -2457,6 +2410,15 @@
     <div class="grab"></div>
     <h3 id="supTitle">공급사 상품</h3>
     <p class="desc" id="supSub"></p>
+    <div class="qfilters supfilt" id="supFilters" role="group" aria-label="상품 상태" hidden>
+      <button class="qf" id="supAll" type="button" aria-pressed="true">전체<b id="supAllN">0</b></button>
+      <button class="qf" id="supLeft" type="button" aria-pressed="false">남음<b id="supLeftN">0</b></button>
+      <button class="qf" id="supOver" type="button" aria-pressed="false">끝남<b id="supOverN">0</b></button>
+    </div>
+    <div class="searchrow" id="supFind" hidden>
+      <input id="supQ" type="search" placeholder="상품명으로 찾기" aria-label="상품명으로 찾기" autocomplete="off">
+    </div>
+    <p class="nqnote" id="supNote" role="status" hidden></p>
     <p class="msg" id="supMsg" hidden></p>
     <div class="sres" id="supList"></div>
     <div class="actions" id="supMoreRow" hidden>
@@ -2578,24 +2540,21 @@
               sellerPending: {}, sellerTries: {}, sellerInfo: true };
   // loaded = 목록을 끝까지 받은 적 있음(빈 대기열과 «아직 모름»을 가른다) · at = 마지막으로 받은 시각
   var queue = { items: [], total: 0, loading: false, error: "", pending: false, loaded: false, at: 0,
-                // 상태 필터는 여러 개를 동시에(기본: 미완료), 정렬은 queue|age
-                filters: { "new": false, open: true, work: false, done: false, off: false },
+                // 상태 필터는 하나(기본: 할 곳), 정렬은 queue|age
+                filter: "open",
                 sort: "queue", shown: QUEUE_PAGE,
                 // 대기열 조작 — 시작점·칸 방식·경과 배지·끌기
                 now: "", cellMode: false, start: null, edit: false,
                 busy: "", panel: "", confirm: "", drag: null, note: "", noteKind: "",
-                // 지금 오류(error_now) 원문을 펼쳐 둔 항목 키 — 화면 상태만이라 저장하지 않는다
-                errOpen: "",
                 // 끄기/켜기 — 보낸 뒤 답을 기다리는 카드(키 → 바꾼 상태)·카드 한 줄 안내(키 → {text, kind})
                 flip: {}, flipMsg: {},
                 // 세대 번호 — 목록 요청·상태 쓰기가 시작될 때마다 늘린다. 끄기/켜기보다 먼저 시작한 목록 응답은
                 // 그 카드 상태를 덮지 않는다(flipAt = 쓰기 시작 세대 · flipState = 그 뒤 알고 있는 상태)
                 clock: 0, flipAt: {}, flipState: {}, again: false };
-  // 공급사 사은품 — sup = 공급사별 {active, min_price, max_price, picked_count} · cur = 연 공급사 시트(on = 고치는 중 켜짐)
+  // 사은품 — sup = 공급사별 {mergeable, fit_none}(저절로 빠지는 까닭) · gset = 전체 설정
   // item = 전후 비교에 연 가공 기록 · cands = [바꾸기] 후보
-  var gifts = { sup: {}, supAt: 0, supLoading: false, supError: "", defMax: 1000, defKnown: false,
-                gset: null, gdraft: null, gbusy: false, flip: {},
-                cur: null, on: false, touched: false, item: null, cands: [], busy: false };
+  var gifts = { sup: {}, supAt: 0, supLoading: false, defMax: 1000, defKnown: false,
+                gset: null, gdraft: null, gbusy: false, item: null, cands: [], busy: false };
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -2907,8 +2866,10 @@
     return (d.getMonth() + 1) + "/" + d.getDate() + " " + hm;
   }
 
+  // 서버 시각 글자(«2026-12-19 05:10:00») 또는 유닉스 초 → 한국 시각 «05:10»
   function hhmm(value) {
     if (!value) return "";
+    if (typeof value === "number") return new Date((value + 9 * 3600) * 1000).toISOString().slice(11, 16);
     var s = String(value);
     var m = s.match(/(\d{1,2}):(\d{2})/);
     if (m) return ("0" + m[1]).slice(-2) + ":" + m[2];
@@ -3026,7 +2987,7 @@
   // 잠글 조작은 여기 한 곳 — 저장하거나 서버·피클에 일을 시키는 것. JS 가 그리는 버튼은 만들 때 js-lock 을 붙인다.
   var LOCK_IDS = ("loopOn loopGoal loopStart loopRest runLink topRun liveStop stopGo loopAsk cleanOn cleanConfirm cleanCountLink cleanNow"
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
-    + " queueStartClear sgMin sgMax sgSave gpClear buyBtn buyGo invInput invGo"
+    + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend saveBtn"
     + " spShop spPhone spAs spSave setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate readyCheck readySetup"
     + " cMode cPct cMax cCount cleanSave").split(" ");
@@ -4617,7 +4578,8 @@
     // 링크는 HTML 의 고정 문구 그대로 — 남은 세트·휴식은 피클이 api/schedule 에서 읽는다(href 를 바꾸면 피클이 무시한다)
     var left = Math.max(0, settings.sets - setsDone);
     var state = workState(), plan = startPlan();
-    var busy = state === "run" || state === "rest" || askWaiting();
+    var busy = state === "run" || state === "rest" || askWaiting()
+      || (state === "lost" && (loop.running || top.state === "running"));      // 신호만 늦을 뿐 블록을 쥐고 있다 — 또 시작하지 않게
     var have = itemsLeft();                      // 상품 개수 · null = 아직 모름(막지 않는다)
     var noSets = have !== null && have < (plan && plan.need || 1);
     var runN = have === null ? left : Math.min(left, Math.ceil(have / SET_SIZE));
@@ -4721,8 +4683,8 @@
   function topStartLine() {
     var s = top.start || {};
     var name = clean(s.name) || ("항목 " + sid(s.queue_id));
-    var where = hasId(s.cell_no) ? " #" + fmt(s.cell_no) + "번째 칸" : (hasId(s.cell_id) ? "" : " 처음부터");
-    return "다음 시작점 · " + name + where + (pickleTakes() ? "" : " · PC 냥AI 실행 대기 중");
+    var where = hasId(s.next_no) ? " · 다음 " + fmt(s.next_no) + "번" : (hasId(s.cell_id) ? "" : " · 처음부터");
+    return "여기부터 · " + name + where + (pickleTakes() ? "" : " · PC 냥AI 실행 대기 중");
   }
 
   function topSubText() {
@@ -4732,7 +4694,7 @@
       var c = top.counts || {};
       var open = queue.loaded ? queueCounts().open : Number(c.open);   // 대기열 화면과 같은 셈
       var head = Number(c.work) ? "진행 " + fmt(c.work) + "건" : "진행 중";
-      return (liveMode() === "pc" ? "PC 냥AI 에서 작업 중 · " : "") + head + (open ? " · 미완료 " + fmt(open) + "건" : "")
+      return (liveMode() === "pc" ? "PC 냥AI 에서 작업 중 · " : "") + head + (open ? " · 할 곳 " + fmt(open) + "건" : "")
         + (top.more > 0 ? " · 외 " + fmt(top.more) + "건 더" : "");
     }
     if (state === "rest") return "다음 세트를 기다리는 중";
@@ -4761,8 +4723,9 @@
   // 지금 상태 — 머리 칩·패널·[지금 시작]이 모두 이 함수 하나를 본다
   function workState() {
     var mode = liveMode();
+    if (mode === "lost") return mode;                    // 카드가 «끊겼어요»인데 칩만 «진행 중»이면 서로 어긋난다
     if (mode === "run" || mode === "pc" || top.state === "running" || loop.running) return "run";
-    if (mode === "ask" || mode === "lost") return mode;
+    if (mode === "ask") return mode;
     if (loop.resting) return "rest";
     if (top.state === "start") return "start";
     if (settings.sets > 0 && setsDoneToday() >= settings.sets) return "done";
@@ -4771,8 +4734,9 @@
 
   // 칩 옆 짧은 숫자 — 진행 중이면 첫 항목 «3/20», 쉬는 중이면 다음 세트까지 «8분»(좁은 화면은 CSS 가 접는다)
   function chipMore(state) {
-    if (state === "run") {
-      var r = liveMode() === "run" && live.data.run;
+    if (state === "run" || state === "lost") {
+      var r = liveMode() !== "pc" && live.data && live.data.run;      // 카드와 같은 수(저장까지 끝난 상품) — 대기열 칸의 수는 «전송»이라 다르다
+      if (r && r.state === "ended") r = null;
       var c = r ? [r.done, r.total] : rowCount(top.live[0]);
       return c ? " · " + fmt(c[0]) + "/" + fmt(c[1]) : "";
     }
@@ -4798,6 +4762,7 @@
     var bits = [];
     var range = cellRange(row);
     if (range) bits.push(range);
+    if (hasId(row.next_no)) bits.push("다음 " + fmt(row.next_no) + "번");
     bits.push(clean(row.stage) || "진행 중");
     box.appendChild(el("span", "tps", bits.join(" · ")));
     var pct = rowPct(row);
@@ -4845,7 +4810,7 @@
       } else if (state === "start") {
         var box = el("div", "tpstart");
         box.appendChild(document.createTextNode(topStartLine()));
-        box.appendChild(el("em", null, "지금 도는 작업은 없어요. 다음 시작점만 정해 둔 상태예요 · " + startWho() + "여기부터"));
+        box.appendChild(el("em", null, "지금 도는 작업은 없어요. 시작할 곳만 정해 둔 상태예요 · " + startWho() + "여기부터"));
         now.appendChild(box);
       } else if (!sendOn()) {
         now.appendChild(el("p", "tpidle", top.loaded
@@ -4859,7 +4824,7 @@
     if (acts) {
       acts.innerHTML = "";
       if (!$("runBuy").hidden) acts.appendChild(topBtn("세트권 구매", function () { setTopOpen(false); openPay(); }, ""));
-      if (sendOn()) acts.appendChild(topBtn("전송 상세 보기", function () { setTopOpen(false); openSendDetail(); }, ""));
+      if (sendOn()) acts.appendChild(topBtn("전송 상세 보기", function () { setTopOpen(false); openSendDetail(true); }, ""));
       if (state === "run" && live.data && live.data.run) {
         acts.appendChild(topBtn("작업 화면 보기", openLive, ""));
       }
@@ -5366,14 +5331,6 @@
   var curation = { items: [], total: 0, hasMore: false, loading: false, error: "",
                    loaded: false, bizId: null, sel: {}, confirm: false, busy: false,
                    sentHidden: 0, sendTimer: 0, state: "wait", counts: {}, beforeAsked: {} };
-  // 마켓별 전송 뱃지 — 성공은 채움(누르면 판매자센터), 아직 안 간 마켓은 테두리(부분완료에서 [재전송] 대상)
-  // 상품관리 주소를 확인한 마켓만 그 화면으로, 나머지는 판매자센터 첫 화면으로 연다
-  var CUR_MARKETS = [["smartstore", "스스", "스마트스토어 상품관리", "sell.smartstore.naver.com/#/products/origin-list"],
-                     ["coupang", "쿠팡", "쿠팡 판매자센터", "wing.coupang.com/"],
-                     ["elevenst", "11번가", "11번가 판매자센터", "soffice.11st.co.kr/view/main"],
-                     ["gmkt", "G마켓", "G마켓 판매자센터(ESM PLUS)", "signin.esmplus.com/login"],
-                     ["iac", "옥션", "옥션 판매자센터(ESM PLUS)", "signin.esmplus.com/login"],
-                     ["lotteon", "롯데ON", "롯데ON 판매자센터", "store.lotteon.com/"]];
   var CUR_STATES = { wait: "Wait", failed: "Failed", partial: "Partial", done: "Done" };
   var CUR_SEND_POLL_MS = 15000;
 
@@ -5758,34 +5715,28 @@
     $("curFWait").setAttribute("aria-label", ["대기 " + $("curCntWait").textContent + "건", sendWord()].filter(Boolean).join(" · "));
   }
 
-  function curMarkRow(mk) {
-    mk = mk || {};
-    if (!Object.keys(mk).length) return null;
-    var mrow = el("span", "curmkts");
-    CUR_MARKETS.forEach(function (m) {
-      if (!(m[0] in mk)) return;
-      var on = !!mk[m[0]], b = el("span", "curmk" + (on ? " on" : ""), m[1] + (on ? " ›" : "")), box = b;
-      if (on) {
-        box = el("a", "curgo");
-        box.setAttribute("href", "https://" + m[3]);
-        box.setAttribute("target", "_blank");
-        box.setAttribute("rel", "noopener");
-        box.setAttribute("aria-label", m[2] + " 열기");
-        box.appendChild(b);
-      }
-      box.setAttribute("title", on ? m[2] + " 열기" : m[1] + " 미전송");
-      mrow.appendChild(box);
+  // 안 간 마켓과 이유 한 줄 — «롯데ON 실패 · 등록 제한». 같은 사유는 묶고, 마켓별 사유가 없는 옛 기록은 합쳐 둔 글에서 찾는다
+  function curWhyText(x) {
+    var notes = x.market_notes || {}, went = x.sent_markets || {}, note = clean(x.send_note, 120), names = {}, whys = [];
+    CLEAN_MARKETS.forEach(function (m) {
+      var old = note.split(";").map(function (t) { return t.trim(); }).filter(function (t) { return t.toLowerCase().indexOf(m) === 0; })[0];
+      if (went[m] || !(m in went || notes[m] || old)) return;
+      var why = clean(notes[m] || old, 80).replace(new RegExp(m, "ig"), "").split(CLEAN_SHORT[m]).join("").replace(/전송\s*실패|\berror\b/ig, " ")
+        .replace(/[()\[\]]/g, " ").replace(/\s+/g, " ").replace(/^[\s:;,.—-]+|[\s:;,.—-]+$/g, "");
+      why = curMarketWords(why);
+      if (!names[why]) { names[why] = []; whys.push(why); }
+      names[why].push(CLEAN_SHORT[m]);
     });
-    return mrow;
+    return whys.map(function (why) { return names[why].join("·") + " 실패" + (why ? " · " + why : ""); }).join(" / ") || curMarketWords(note);
   }
 
-  // 안 간 마켓과 이유 — 마켓별 사유가 없는 옛 기록은 합쳐 둔 한 줄로
+  function curMarketWords(text) {
+    return CLEAN_MARKETS.reduce(function (t, m) { return t.replace(new RegExp(m, "ig"), CLEAN_SHORT[m]); }, text);
+  }
+
   function curWhy(box, x, cls) {
-    if (x.send_state !== "failed" && x.send_state !== "partial") return;
-    var notes = x.market_notes || {}, lines = CUR_MARKETS.filter(function (m) { return notes[m[0]]; })
-      .map(function (m) { return m[1] + " — " + clean(notes[m[0]], 60); });
-    if (!lines.length && x.send_note) lines = [clean(x.send_note, 80)];
-    lines.forEach(function (t) { box.appendChild(el("span", cls, t)); });
+    var text = x.send_state === "failed" || x.send_state === "partial" ? curWhyText(x) : "";
+    if (text) box.appendChild(el("span", cls, text));
   }
 
   // [선택 전송] — 확인 시트 없이 바로 전송 대기에 넣고, 이 버튼(HTML 고정 prompt 링크)이 그대로 피클을 부른다.
@@ -5867,14 +5818,17 @@
     paintCurFilters();
   }
 
-  function openSendDetail() {
+  function openSendDetail(full) {
     showTab("today");
+    if (full) curation.sendOpen = true;
+    renderCurSend();
     $(curation.batch ? "curSendBox" : "curationBox").scrollIntoView({ block: "start" });
   }
 
   function closeSendDetail() {
     api("api/curation/send-status/close", { method: "POST", body: {} }).then(function (data) {
       if (!(data && data.ok)) { toast(clean(data && (data.hint || data.error)) || "닫지 못했어요. 다시 눌러 주세요."); return; }
+      curation.sendOpen = false;
       loadSendStatus();
     });
   }
@@ -5900,11 +5854,10 @@
     var b = curation.batch, box = $("curSendBox");
     box.hidden = !b;
     if (!b) return;
-    var n = { queued: 0, sending: 0, sent: 0, partial: 0, failed: 0 }, newest = 0, went = false;
+    var n = { queued: 0, sending: 0, sent: 0, partial: 0, failed: 0 }, newest = 0;
     b.list.forEach(function (x) {
       n[x.send_state]++;
       newest = Math.max(newest, x.act_at || 0);
-      went = went || Object.keys(x.sent_markets || {}).some(function (m) { return x.sent_markets[m]; });
     });
     var total = b.list.length, done = n.sent + n.partial + n.failed, moving = curSendMoving(), stuck = n.sending > 0 && !sendOn();
     $("curSendFoot").classList.toggle("fin", done === total);
@@ -5922,10 +5875,14 @@
       : !n.sending && !done && quiet >= LIVE_QUIET_MIN ? "아직 시작 신호가 없어요 · 피클 대화창을 확인해 주세요"
       : "피클이 스피드고로 보내는 중" + (quiet >= LIVE_QUIET_MIN ? " · 마지막 소식 " + fmt(quiet) + "분 전" : "");
     if ($("curSendSay").textContent !== say) $("curSendSay").textContent = say;
-    $("curSendHint").hidden = !went;
     $("curSendDone").hidden = moving;
+    box.classList.toggle("open", !!curation.sendOpen);
+    $("curSendFull").hidden = !curation.sendOpen;
+    $("curSendMore").textContent = curation.sendOpen ? "접기" : "자세히";
+    $("curSendMore").setAttribute("aria-expanded", curation.sendOpen ? "true" : "false");
     var ul = $("curSendItems");
     ul.innerHTML = "";
+    if (!curation.sendOpen) return;
     b.list.forEach(function (x) {
       var li = el("li", "litem" + (x.send_state === "failed" ? " fail" : ""));
       var im = liveImg(x.img);
@@ -5936,8 +5893,6 @@
       }
       var txt = el("span", "li-txt");
       txt.appendChild(el("span", "li-name", clean(x.title, 120) || "상품 " + clean(x.item_no, 20)));
-      var mrow = curMarkRow(x.sent_markets);
-      if (mrow) txt.appendChild(mrow);
       curWhy(txt, x, "li-raw");
       li.appendChild(txt);
       var st = curStatus(x);
@@ -6052,8 +6007,6 @@
         });
         card.appendChild(again);
       }
-      var mrow = curMarkRow(item.sent_markets);      // 링크라서 여는 버튼 안에 넣지 않는다
-      if (mrow) card.appendChild(mrow);
       list.appendChild(card);
     });
 
@@ -7262,7 +7215,11 @@
     if (!item || typeof item !== "object" || !hasId(item.id)) return false;
     var items = queue.items || [];
     for (var i = 0; i < items.length; i++) {
-      if (sameId(items[i].id, item.id)) { items[i] = item; return true; }
+      if (sameId(items[i].id, item.id)) {
+        if (item.next_no === undefined) item.next_no = items[i].next_no;      // 한 항목만 온 답엔 시작점이 없어 세지 않는다
+        items[i] = item;
+        return true;
+      }
     }
     return false;
   }
@@ -7285,99 +7242,9 @@
         : (clean(it.item_no) ? "상품 " + clean(it.item_no) : "항목"));
   }
 
-  // ---------- 지금 오류(error_now) ----------
-  // 서버가 내려주는 `error_now` 만 쓴다(`last_error` 는 옛 기록이라 내려오지 않는다).
-  //   카드: ⚠ 짧은 1줄 요약(넘치면 …)   ·   누르면 원문 전문이 카드 안에서 열린다
-  //   [×] : 이 항목의 «그때 문구» 를 닫음으로 저장 — 같은 문구는 다시 안 뜨고, 문구가 바뀌면 다시 뜼다.
-  var QERR_STORE = "nyangamo.queue_err_dismiss.";      // + 항목 id → 닫은 error_now 문구
-  var QERR_SUMMARY = [
-    [/용량|R2 ?업로드|저장 공간/i, "이미지 저장 용량 초과"],
-    [/매크로냥|확장이? ?꺼져|응답 없음/i, "매크로냥 확장 꺼짐"],
-    [/Flow ?차단|비정상 활동/i, "Flow 차단 의심"],
-    [/HTTP ?429|요청 ?한도|too ?many/i, "도매꾹 요청 한도 초과"],
-    [/도매매 ?ID|로그인 ?정보|작업 크롬/i, "도매매 로그인 정보 없음"],
-    [/구독 ?AI/i, "AI 상품명 실패"],
-    [/목록 받기/i, "목록 받기 실패"],
-    [/HTTP ?(401|403)/i, "로그인이 만료됨"],
-    [/HTTP ?5\d\d/i, "도매꾹 서버 오류"]
-  ];
-
+  // 지금 오류(error_now) — 항목 상세에만 보인다(`last_error` 는 옛 기록이라 내려오지 않는다)
   function queueError(it) {
     return clean(it && it.error_now);
-  }
-
-  // 오류 문구 → 한 줄 요약. 아는 문구는 정해진 짧은 말, 모르는 문구는 머리말을 떼고 앞부분만.
-  function queueErrorSummary(text) {
-    var s = clean(text);
-    if (!s) return "";
-    for (var i = 0; i < QERR_SUMMARY.length; i++) {
-      if (QERR_SUMMARY[i][0].test(s)) return QERR_SUMMARY[i][1];
-    }
-    var t = s.replace(/^[\s·•\-–—⛔⚠❗🚫]+/, "").split(/[:：]|\s—\s|—|\(|（/)[0].trim();
-    if (!t) t = s;
-    return t.length > 18 ? t.slice(0, 18) + "…" : t;
-  }
-
-  // 닫음 기록의 열쇠 — 항목 id. id 가 없는 옛 응답은 공급사로 대신한다.
-  function queueErrorKey(it) {
-    var key = sid(it && it.id);
-    if (key) return key;
-    key = clean(it && it.supplier_id) || clean(it && it.supplier_name);
-    return key ? "s:" + key : "";
-  }
-
-  function queueErrorHidden(it) {
-    var text = queueError(it);
-    if (!text) return true;
-    var key = queueErrorKey(it);
-    if (!key) return false;
-    return device.get(QERR_STORE + key) === text;
-  }
-
-  function dismissQueueError(it) {
-    var text = queueError(it), key = queueErrorKey(it);
-    if (!text || !key) return;
-    device.set(QERR_STORE + key, text);      // 저장이 막혀도 이번 화면은 닫는다
-    if (queue.errOpen === key) queue.errOpen = "";
-    renderQueue();
-  }
-
-  function toggleQueueError(it) {
-    var key = queueErrorKey(it);
-    if (!key) return;
-    queue.errOpen = (queue.errOpen === key) ? "" : key;
-    renderQueue();
-  }
-
-  // 카드 한 장의 오류 줄 — 보여 줄 오류가 없거나 닫힌 오류면 null(그 줄 자체를 안 그린다).
-  function queueErrorRow(it) {
-    if (queueErrorHidden(it)) return null;
-    var key = queueErrorKey(it), text = queueError(it), open = queue.errOpen === key;
-    var box = el("div", "qerrbox");
-    var row = el("div", "qerr");
-    var line = el("button", "qerrline");
-    line.type = "button";
-    line.setAttribute("aria-expanded", open ? "true" : "false");
-    line.setAttribute("title", text);
-    line.appendChild(el("span", "qerrsum", queueErrorSummary(text)));
-    line.appendChild(el("span", "qerrmore", open ? "접기" : "원문"));
-    line.addEventListener("click", function (ev) {
-      if (ev && ev.stopPropagation) ev.stopPropagation();      // 카드 펼치기로 번지지 않는다
-      toggleQueueError(it);
-    });
-    row.appendChild(line);
-    var x = el("button", "qerrx", "×");
-    x.type = "button";
-    x.setAttribute("aria-label", "이 오류 줄 닫기");
-    x.setAttribute("title", "이 오류 줄 닫기 — 문구가 바뀌면 다시 보입니다");
-    x.addEventListener("click", function (ev) {
-      if (ev && ev.stopPropagation) ev.stopPropagation();      // 탭이 카드 펼치기로 번지지 않는다
-      dismissQueueError(it);
-    });
-    row.appendChild(x);
-    box.appendChild(row);
-    if (open) box.appendChild(el("p", "qerrfull", text));       // 원문 전문
-    return box;
   }
 
   function queueItem(id) {
@@ -7386,33 +7253,41 @@
     return null;
   }
 
-  function findCell(item, cellId) {
-    if (!item || !item.cells) return null;
-    for (var i = 0; i < item.cells.length; i++) if (sameId(item.cells[i].id, cellId)) return item.cells[i];
+  // 실제로 다음에 받을 칸 — 앱 서버가 시작점·다시 가공 우선까지 보고 센 번호(next_no). 시작점 값은 이미 끝난 칸일 수 있다
+  function nextCell(it) {
+    var cells = (it && it.cells) || [];
+    for (var i = 0; i < cells.length; i++) if (sameId(cells[i].no, it.next_no)) return cells[i];
     return null;
   }
 
-  // 시작점 배지 — «다음 시작점 (#N번 칸)». 칸을 모르면 «처음부터», 아예 모르면 «다음 시작점».
+  function runCell(it) {
+    return ((it && it.cells) || []).filter(function (c) { return cellLook(c) === "run"; })[0] || null;
+  }
+
+  // «지금 11번 · 다음 12번» — 카드 배지·배너·«다음 순서»가 모두 이 글자를 쓴다(모르면 "")
+  function nowNextText(it) {
+    var run = runCell(it), bits = [];
+    if (run && hasId(run.no)) bits.push("지금 " + fmt(run.no) + "번");
+    if (it && hasId(it.next_no)) bits.push("다음 " + fmt(it.next_no) + "번");
+    return bits.join(" · ");
+  }
+
   function startBadge(it) {
-    var s = queue.start || {};
-    var where = "";
-    if (hasId(s.cell_id)) {
-      var cell = findCell(it, s.cell_id);
-      if (cell && hasId(cell.no)) where = " (#" + fmt(cell.no) + "번 칸)";
-    } else if (isStartItem(it)) {
-      where = " (처음부터)";
-    }
-    return "다음 시작점" + where;
+    var text = nowNextText(it);
+    if (runCell(it)) return text;
+    return "여기부터" + (text ? " · " + text : "");
   }
 
   // ---------- 냥허브 대기열 — 슬림 카드 ----------
   // 큰 칸 네모·▲▼ 버튼을 없애고, 앞쪽 ⋮⋮ 손잡이를 끌어 옮긴다(터치·마우스 모두 Pointer Events).
   //   칸 상태는 한 줄짜리 미니 막대로 줄이고, 카드를 누르면 «다음에 할 칸»이 자동으로 열린다.
-  var QFILTERS = [["new", "신규"], ["open", "미완료"], ["work", "진행중"], ["done", "완료"], ["off", "꺼짐"]];
+  var QFILTERS = [["open", "할 곳"], ["new", "신규"], ["work", "진행중"], ["done", "완료"], ["off", "꺼짐"]];
   // [시트, 대기열 탭] — 두 곳이 같은 선택을 보여 준다
   var QFILTER_IDS = { "new": ["qFilterNew", "hubFilterNew"], open: ["qFilterOpen", "hubFilterOpen"],
                       work: ["qFilterWork", "hubFilterWork"], done: ["qFilterDone", "hubFilterDone"],
                       off: ["qFilterOff", "hubFilterOff"] };
+  var QEMPTY = { open: "할 곳이 없어요 · 모두 끝났거나 꺼져 있어요.", "new": "새로 담은 공급사가 없어요.", work: "지금 작업 중인 공급사가 없어요.",
+                 done: "아직 끝난 공급사가 없어요.", off: "꺼 둔 공급사가 없어요." };
   var QSEG_MAX = 14;                 // 미니 막대에 그리는 칸 수(넘으면 +N)
 
   // 처리 순서 — 조작이 켜져 있으면 서버가 준 position 순서가 곧 처리 순서다
@@ -7450,7 +7325,7 @@
     return cells[idx];
   }
 
-  // 작업 중인가 — «지금 실제로 도는 칸»이 있거나, 항목이 running 인데 첫 미완료 칸이 대기(또는 목록 받기 전).
+  // 작업 중인가 — «지금 실제로 도는 칸»이 있거나, 항목이 running 인데 첫 안 끝난 칸이 대기(또는 목록 받기 전).
   // 항목 status 만 running 으로 남고 칸이 전부 멈춤·실패인 «좀비» 는 작업 중으로 보지 않는다
   // (상단 알약과 카드가 같은 말을 하도록. 서버 activity_live 와 같은 규칙)
   function queueLive(it) {
@@ -7473,9 +7348,13 @@
     return isFinite(n) && n > 0 ? n : 0;
   }
 
+  // 다시 켜기·멈춘 칸 다시 하기·다시 가공을 아는 서버인가(finished 를 준다) — 아니면 그 버튼을 숨기고 예전처럼 보인다
+  function queueNew(it) { return !!it && it.finished !== undefined; }
+
   // 이번 회차에 남은 칸이 없는가 — 칸 방식에서 서버는 항목 status 를 done 으로 바꾸지 않으므로 칸으로 본다.
   // ⛔ 하나라도 빼지 말 것 — 받은 칸이 모두 완료 + cell_done·cell_total 도 다 참 + 받은 칸이 전체를 덮음, 셋이 다 맞을 때만(어긋나면 안 끝난 것).
   function queueAllDone(it) {
+    if (queueNew(it)) return !!it.finished;            // 새 서버는 끝났는지를 직접 준다
     var cells = (it && it.cells) || [];
     for (var i = 0; i < cells.length; i++) if (cellLook(cells[i]) !== "done") return false;
     if (queueState(it) === "done") return true;        // 옛 방식 — 서버가 끝났다고 준 항목
@@ -7523,12 +7402,6 @@
     return queuePhase(it) === f;
   }
 
-  function queueFilterOn() {
-    var out = [];
-    for (var i = 0; i < QFILTERS.length; i++) if (queue.filters[QFILTERS[i][0]]) out.push(QFILTERS[i][0]);
-    return out;
-  }
-
   function queueCounts() {
     var items = queue.items || [];
     var c = { "new": 0, open: 0, work: 0, done: 0, off: 0, failed: 0, total: items.length };
@@ -7542,16 +7415,19 @@
   }
 
   function queueFiltered() {
-    var on = queueFilterOn();
-    var list = queueOrdered();
-    if (!on.length) return list;                 // 하나도 안 고르면 전체
-    return list.filter(function (it) {
-      for (var i = 0; i < on.length; i++) if (queueMatch(it, on[i])) return true;
-      return false;
-    });
+    return queueOrdered().filter(function (it) { return queueMatch(it, queue.filter); });
+  }
+
+  // «완료»는 마지막 작업이 오래된 것부터 — 다시 켤 만한 곳이 위로(옛 서버는 그 시각을 모른다)
+  function queueByLastDone() {
+    return queue.filter === "done" && (queue.items || []).some(queueNew);
   }
 
   function queueSorted(list) {
+    if (queueByLastDone()) {
+      var at = function (it) { return clean(it.last_done_at) || "9"; };
+      return list.slice().sort(function (a, b) { return at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0; });
+    }
     if (queue.sort === "age") {                  // 오래된순 — age.hours 내림차순
       var rows = list.map(function (it, i) { return { it: it, i: i }; });
       rows.sort(function (a, b) {
@@ -7585,14 +7461,18 @@
     return queue.loaded ? "" : (queue.error || "대기열을 불러오는 중…");
   }
 
-  // 지금 도는 항목 → 시작점 → 대기열 첫 미완료, 그 뒤 두 개. 도는 항목은 더 새로 받은 쪽(상단 알약·목록)을 믿는다
+  // 지금 도는 항목 → 시작점 → 대기열 첫 할 곳, 그 뒤 두 개. 도는 항목은 더 새로 받은 쪽(상단 알약·목록)을 믿는다
   function queueNext() {
     var open = queueOrdered().filter(queueUnfinished);
     var pick = null, why = "지금 작업 중";
     if (top.loaded && !top.silent && !top.error && top.at > queue.at) pick = top.live[0] ? queueItem(top.live[0].queue_id) : null;
     else pick = open.filter(queueLive)[0] || null;
+    if (!pick) {                                   // [이 칸 다시 가공]은 시작점보다 먼저 한 번
+      why = "다시 가공";
+      pick = open.filter(function (it) { var c = nextCell(it); return !!(c && c.redo_first); })[0] || null;
+    }
     if (!pick && queue.start) {
-      why = "다음 시작점";
+      why = "여기부터";
       pick = open.filter(isStartItem)[0] || null;
     }
     if (!pick) { why = "대기열 순서"; pick = open[0] || null; }
@@ -7622,7 +7502,7 @@
 
   // 줄 블록이 없는 이유별 다음 행동 — [버튼 글, 열 곳]
   var PEEK_ACT = { queue_empty: ["대기열 채우기", "best"], all_done: ["대기열 채우기", "best"], tag_limit: ["다른 공급사 담기", "best"],
-                   all_paused: ["공급사 켜기", "queue"], all_stopped: ["대기열에서 초기화", "queue"], no_api_key: ["연결 확인하기", "set"], fetch_failed: ["이유 보기", "queue"],
+                   all_paused: ["공급사 켜기", "queue"], all_stopped: ["멈춘 칸 보기", "queue"], no_api_key: ["연결 확인하기", "set"], fetch_failed: ["이유 보기", "queue"],
                    all_busy: ["대기열 보기", "queue"] };
 
   // [지금 시작]이 실제로 할 일 — null = 모름(옛 서버·확인 전) · need = 첫 블록에 드는 개수
@@ -7674,7 +7554,7 @@
     } else if (plan) {
       note = plan.note;
     } else if (next.pick) {
-      box.appendChild(nextRow(next.pick, next.why, true));
+      box.appendChild(nextRow(next.pick, nowNextText(next.pick) || next.why, true));
       next.rest.forEach(function (it) { box.appendChild(nextRow(it, "", false)); });
       note = "냥허브 대기열에 놓인 순서예요" + (pickleTakes() ? "" : " · 시작점은 PC 냥AI가 따라요");
       if (queue.error) note = "새로 불러오지 못해 앞서 받은 목록이에요";
@@ -7701,7 +7581,7 @@
     var rows = note ? [] : queueSorted(queueFiltered());
     if (!note && !queue.items.length) note = "대기열이 비었어요. 아래에서 공급사를 담아 보세요.";
     else if (!note && queue.error) note = queue.error;
-    else if (!note && !rows.length) note = "고른 상태에 맞는 공급사가 없어요.";
+    else if (!note && !rows.length) note = QEMPTY[queue.filter];
     msg.hidden = !note;
     msg.textContent = note;
     rows.forEach(function (it) { list.appendChild(queueCard(it, true)); });
@@ -7719,11 +7599,11 @@
     var text = "";
     if (queue.error) text = queue.error;
     else if (items.length) {
-      text = "냥허브 대기열 " + fmt(queue.total || items.length) + "건 · 미완료 " + fmt(counts.open)
+      text = "냥허브 대기열 " + fmt(queue.total || items.length) + "건 · 할 곳 " + fmt(counts.open)
         + " · 진행중 " + fmt(counts.work)
         + (counts.off ? " · 꺼짐 " + fmt(counts.off) : "")
         + (counts.failed ? " · 실패 " + fmt(counts.failed) : "")
-        + (queue.edit ? " — ⋮⋮ 를 끌어 순서를 바꾸고, 깃발로 다음 시작점을 정합니다."
+        + (queue.edit ? " — ⋮⋮ 를 끌어 순서를 바꾸고, ▶ 로 먼저 할 곳을 정해요."
                       : " — 여기서는 보기만 합니다.");
     }
     msg.hidden = !text;
@@ -7746,9 +7626,11 @@
     var matched = queueSorted(queueFiltered());
     matched.slice(0, queue.shown).forEach(function (it) { list.appendChild(queueCard(it, false)); });
     if (!matched.length) {
-      list.appendChild(el("p", "empty", "고른 상태에 맞는 항목이 없습니다. 필터를 바꾸거나 하나도 고르지 않아 보세요."));
+      list.appendChild(el("p", "empty", QEMPTY[queue.filter]));
     }
     paintQueueMore(Math.min(queue.shown, matched.length), matched.length);
+    var at = list.querySelector(".qpick.on");            // 칸이 많으면 번호판 안에서 스크롤 — 고른 칸이 보이게
+    if (at) at.parentNode.scrollTop = at.offsetTop - 54;
   }
 
   // 상단 시작점 배너 — 어느 항목/칸부터 시작하는지와 [해제]
@@ -7759,13 +7641,8 @@
     if (!queue.edit || !s || !hasId(s.queue_id)) { box.hidden = true; return; }
     var item = queueItem(s.queue_id);
     var name = item ? queueName(item) : "항목 " + s.queue_id;
-    var where = " · 처음부터";
-    if (hasId(s.cell_id)) {
-      var cell = findCell(item, s.cell_id);
-      where = (cell && cell.no !== null && cell.no !== undefined)
-        ? " · " + cell.no + "번째 칸부터" : " · 칸 " + s.cell_id + "부터";
-    }
-    txt.textContent = "다음 시작점: " + name + where + " · " + startWho() + "여기부터"
+    var where = (item && nowNextText(item)) || (hasId(s.cell_id) ? "" : "처음부터");
+    txt.textContent = "여기부터: " + name + (where ? " · " + where : "") + (pickleTakes() ? "" : " · PC 냥AI가 돌 때")
       + (s.at ? " (" + hhmm(s.at) + " 설정)" : "");
     box.hidden = false;
   }
@@ -7905,7 +7782,7 @@
     if (!queue.edit || !hasId(it.id)) return;
     queueWrite("api/sourcing/queue/start",
       { queue_id: it.id, cell_id: hasId(cellId) ? cellId : null },
-      "다음 시작점으로 정했어요 · " + startWho() + "여기부터");
+      startWho() + "여기부터 해요");
   }
 
   function queueStartClear() {
@@ -7913,14 +7790,14 @@
     queueWrite("api/sourcing/queue/start", { queue_id: null }, "시작점을 해제했습니다");
   }
 
-  // 다음에 할 칸 — 진행 중(run) → 대기(wait) → 멈춤(stop) → 첫 미완료 칸 순, 없으면 없음
+  // 다음에 할 칸 — 진행 중(run) → 대기(wait) → 멈춤(stop) → 첫 안 끝난 칸 순, 없으면 없음
   function queuePickCell(it) {
     var cells = (it && it.cells) || [];
     var pick = function (want) {
       for (var i = 0; i < cells.length; i++) if (cellLook(cells[i]) === want) return cells[i];
       return null;
     };
-    return pick("run") || pick("wait") || pick("stop")
+    return pick("run") || nextCell(it) || pick("wait") || pick("stop")
       || pick("fail") || pick("stale")
       || cells.filter(function (c) { return cellLook(c) !== "done"; })[0]
       || null;
@@ -7929,8 +7806,76 @@
   // 깃발 — 카드를 열었을 때 자동 선택되는 그 칸(미생성 칸이면 처음부터)
   function queueQuickStart(it) {
     if (!queue.edit || !hasId(it.id)) return;
-    var cell = queuePickCell(it);
+    var cell = nextCell(it) || queuePickCell(it);      // 작업 중인 카드라도 그다음에 받을 칸부터
     queueStart(it, (cell && hasId(cell.id)) ? cell.id : null);
+  }
+
+  // ---------- 확인 시트 — 세트권이 다시 드는 일은 한 번 묻는다 ----------
+  var qask = null;
+  function queueAsk(title, lines, yes, run) {
+    qask = run;
+    $("qaTitle").textContent = title;
+    $("qaList").innerHTML = "";
+    lines.filter(Boolean).forEach(function (t) { $("qaList").appendChild(el("li", null, t)); });
+    $("qaYes").textContent = yes;
+    $("qaSheet").classList.add("open");
+  }
+  function closeQueueAsk() { $("qaSheet").classList.remove("open"); qask = null; }
+  function queueAskYes() {
+    var run = qask;
+    closeQueueAsk();
+    if (run) run();
+  }
+
+  function askRestart(it) {
+    queueAsk("«" + queueName(it) + "» 다시 켤까요?", [
+      clean(it.last_done_at) && "마지막 작업은 " + daysAgo(it.last_done_at) + "이에요.",
+      "상품 목록을 새로 받고 대기열 맨 뒤에 들어가요.",
+      "전에 보낸 상품도 다시 가공해요.",
+      "켤 때는 안 쓰이고, 세트를 돌릴 때 세트권이 쓰여요."
+    ], "다시 켜기", function () {
+      queueWrite("api/sourcing/queue/restart", { queue_id: it.id, expected_round: it.round }, "다시 켰어요 · 대기열 맨 뒤에 있어요");
+    });
+  }
+
+  function askRedo(it, cell) {
+    queueAsk(fmt(cell.no) + "번 칸을 다시 가공할까요?", [
+      clean(cell.last_sent_at) && "마지막 전송은 " + daysAgo(cell.last_sent_at) + "이에요.",
+      "이 칸 상품 " + fmt(cell.n || 0) + "개를 보낸 것까지 처음부터 다시 만들어요.",
+      "다음 세트가 이 칸을 먼저 하고, 원래 순서로 돌아가요.",
+      "세트를 돌릴 때 세트권이 다시 쓰여요.",
+      queueState(it) === "paused" && "꺼 둔 공급사라 켜야 돌아요."
+    ], "다시 가공", function () { queueCellWrite("cell-redo", cell, "다음 세트에 " + fmt(cell.no) + "번 칸부터 해요"); });
+  }
+
+  // 펼친 상세에만 둔다 — 접힌 카드에는 «멈춘 칸 N개» 글자만
+  function resumeBtn(it, acts) {
+    if (queue.edit && queue.cellMode && queueNew(it) && it.stopped_cells > 0) {
+      acts.appendChild(qbtn("멈춘 칸 다시 하기", function () { queueResume(it); }, "primary"));
+    }
+  }
+
+  function queueResume(it) {
+    queueWrite("api/sourcing/queue/resume", { queue_id: it.id }, queueState(it) === "paused" ? "대기로 돌렸어요 · 켜야 돌아요"
+      : stoppedAbove(it) ? "시작점보다 앞이라 [이 칸부터 하기]를 눌러야 돌아요" : "대기로 돌렸어요 · 차례가 되면 돌아요");
+  }
+
+  // 멈춘 칸이 모두 시작점보다 앞인가 — 세트는 시작점 위로 돌아가지 않는다
+  function stoppedAbove(it) {
+    var order = queueOrdered(), at = order.map(isStartItem).indexOf(true), mine = order.indexOf(queueItem(it.id));
+    if (at < 0 || mine !== at) return mine < at;
+    var from = it.cells.map(function (c) { return isStartCell(it, c); }).indexOf(true);
+    return it.cells.every(function (c, i) { return i < from || ["stop", "fail"].indexOf(cellLook(c)) < 0; });
+  }
+
+  function queueCellWrite(path, cell, okText) {
+    if (!queue.edit || !hasId(cell.id)) return;
+    queue.confirm = "";
+    queueWrite("api/sourcing/queue/" + path,
+      { cell_id: cell.id,
+        version: (cell.version === undefined ? null : cell.version),
+        owner: clean(cell.owner_id) },
+      okText);
   }
 
   function resetKind(cell) {
@@ -7940,18 +7885,8 @@
     return "plain";
   }
 
-  function queueResetCell(it, cell) {
-    if (!queue.edit || !hasId(cell.id)) return;
-    queue.confirm = "";
-    queueWrite("api/sourcing/queue/cell-reset",
-      { cell_id: cell.id,
-        version: (cell.version === undefined ? null : cell.version),
-        owner: clean(cell.owner_id) },
-      "칸을 초기화했습니다");
-  }
-
   function askReset(it, cell) {
-    if (resetKind(cell) === "plain") { queueResetCell(it, cell); return; }
+    if (resetKind(cell) === "plain") { queueCellWrite("cell-reset", cell, "칸을 초기화했습니다"); return; }
     queue.confirm = queueKey(it.id, cellIndex(it, cell));   // 완료·신호없음 칸은 2단계 확인
     renderQueue();
   }
@@ -8176,17 +8111,25 @@
     return { text: (cell ? "칸 " : "진행 ") + fmt(done) + "/" + fmt(total), total: Number(total), left: Math.max(0, total - done) };
   }
 
+  // 서버 시각(«2026-12-19 05:10:00») → «오늘» · «3일 전»(서버 시각끼리 뺀다)
+  function daysAgo(at) {
+    var day = function (v) { return Date.parse(String(v || "").slice(0, 10) + "T00:00:00Z"); };
+    var n = Math.round((day(queue.now) - day(at)) / 86400000);
+    return !isFinite(n) ? String(at).slice(5, 10) : n > 0 ? fmt(n) + "일 전" : "오늘";
+  }
+
   function queueSubText(it) {
     var bits = [];
-    if (queueAllDone(it)) bits.push("다 끝남");
+    if (queueAllDone(it)) bits.push(clean(it.last_done_at) ? "마지막 작업 " + daysAgo(it.last_done_at) : "다 끝남");
     var waiting = queuePendingText(it);
-    if (waiting) bits.push(waiting);
+    if (it.stopped_cells > 0) bits.push("멈춘 칸 " + fmt(it.stopped_cells) + "개");      // 대기 수 자리에 — 줄이 늘지 않게
+    else if (waiting) bits.push(waiting);
     var expect = queueExpectedCells(it);
     if (expect.length) bits.unshift("목록 받기 전 · 예상 " + fmt(expect.length) + "칸");
+    else if (queueNew(it) && queue.cellMode && !(it.cells && it.cells.length)) bits.unshift("차례가 되면 상품을 새로 받아요");
     var prog = queueProgress(it);
     if (prog) bits.push(prog.text);
     // 공급사 요약(평균단가·상품수·출고일·묶음·등급)은 카드 아래 픽토그램 1줄로 따로 보여 준다
-    // 지금 오류(error_now)는 카드 아래 오류 줄이 따로 그린다 — 여기 섞으면 두 번 나온다
     if (clean(it.last_run_at)) bits.push("최근 " + String(it.last_run_at).slice(5, 16));
     return bits.join(" · ");
   }
@@ -8305,7 +8248,7 @@
   // ---------- 목록 받기 전 ----------
   // 칸이 아직 없고 `expected_cells`(앞으로 생길 칸별 상품 수)만 오는 항목.
   // 화면은 그 개수만큼 점선 빈 칸을 그리고, 누르면 «블록 #i · 약 n개 · 목록 받기 전» 만 보여 준다.
-  // 진짜 칸 서버 행이 없으므로 [여기를 시작점으로]는 `cell_id: null`(처음부터), 초기화는 숨김.
+  // 진짜 칸 서버 행이 없으므로 [처음부터 하기]는 `cell_id: null`(처음부터), 초기화는 숨김.
   function queueExpectedCells(it) {
     if (!it || (it.cells && it.cells.length)) return [];
     var raw = it.expected_cells;
@@ -8347,17 +8290,19 @@
       + (pickleTakes() ? "이 항목 차례가 되면" : "PC 냥AI가 이 항목을 돌릴 때") + " 목록부터 받습니다."));
     var acts = el("div", "qdacts");
     if (queue.edit) {
-      acts.appendChild(qbtn(isStartItem(it) ? "시작점으로 정함" : "여기를 시작점으로",
+      acts.appendChild(qbtn(isStartItem(it) ? "여기부터 하기로 정함" : "처음부터 하기",
         function () { queueStart(it, null); }, isStartItem(it) ? "on" : "primary"));
     }
     box.appendChild(acts);
     return box;
   }
 
-  // 한 줄 미니 막대 — 칸 상태 색을 그대로 줄인 것. 목록 받기 전이면 점선 빈 칸.
+  // 한 줄 미니 막대 — 칸 상태 색을 그대로 줄인 것. 길면 지금(없으면 다음) 칸이 들어오게 잘라 양쪽에 +N. 목록 받기 전이면 점선 빈 칸.
   function queueStrip(it, preview) {
     var wrap = el("span", "qstrip");
-    var cells = (it.cells || []).slice(0, QSEG_MAX);
+    var all = it.cells || [], focus = runCell(it) || nextCell(it);
+    var from = Math.max(0, Math.min(all.indexOf(focus) - QSEG_MAX / 2, all.length - QSEG_MAX));
+    var cells = all.slice(from, from + QSEG_MAX);
     if (!cells.length) {
       // 목록 받기 전 — 예상 칸(점선 빈 칸)만. 누르면 그 블록 안내가 열린다.
       var want = queueExpectedCells(it);
@@ -8378,15 +8323,16 @@
       if (more > 0) wrap.appendChild(el("span", "qmore", "+" + more));
       return wrap;
     }
+    if (from > 0) wrap.appendChild(el("span", "qmore", "+" + from));
     cells.forEach(function (cell) {
       var seg = el("span", "qseg " + cellLook(cell));
       var tip = cellTip(cell);
       var no = (cell.no === null || cell.no === undefined) ? "" : cell.no + "번째";
       seg.setAttribute("title", (no ? no + " · " : "") + (tip || ""));
-      if (isStartCell(it, cell)) seg.className = seg.className + " is-start";
+      if (cell === focus) seg.className += " is-now";
       wrap.appendChild(seg);
     });
-    var rest = (it.cells || []).length - cells.length;
+    var rest = all.length - from - cells.length;
     if (rest > 0) wrap.appendChild(el("span", "qmore", "+" + rest));
     return wrap;
   }
@@ -8401,12 +8347,12 @@
     b.setAttribute("title", "공급사 상품 보기");
     b.addEventListener("click", function (ev) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      openSupplier(clean(it.supplier_id), queueName(it), it.supplier_summary || it);
+      openSupplier(it);
     });
     return b;
   }
 
-  // ---------- 공급사 사은품 (api/gift/suppliers · 사업자마다) — 사용자는 켜기·가격대만, 사은품은 상품마다 AI 가 고른다 ----------
+  // ---------- 사은품 (api/gift/suppliers · 사업자마다) — 켜기는 [연결·설정] 하나, 사은품은 상품마다 AI 가 고른다 ----------
   function loadGiftSuppliers(force) {
     var id = bizId();
     if (!id || gifts.supLoading) return Promise.resolve();
@@ -8419,13 +8365,8 @@
         gifts.sup = {};
         (data.suppliers || []).forEach(function (s) { gifts.sup[s.supplier_id] = s; });
         if (typeof data.default_max === "number") { gifts.defMax = data.default_max; gifts.defKnown = true; }
-        gifts.supError = "";
-      } else {
-        gifts.supError = clean(data && data.error) || "공급사 사은품을 읽지 못했습니다.";
       }
       renderQueue();
-      if (gifts.cur && !gifts.touched) sgDraft();
-      if (gifts.cur) renderSupGift();
       if (gifts.item) renderCurGift();
       return loadGiftSettings();
     });
@@ -8493,30 +8434,10 @@
       renderGiftCard();
     });
   }
-  // 이 공급사에 사은품을 붙이나 — 통합이면 공급사별은 «끄기» 예외 · 묶음배송 불가·«후보 없음(자동)»은 빠진다
+  // 이 공급사에 사은품을 붙이나 — 켜기/끄기는 전체 설정 하나 · 묶음배송 불가·«후보 없음(자동)»은 저절로 빠진다
   function giftOnFor(supplierId) {
     var g = gifts.sup[clean(supplierId, 64)];
-    if (gifts.gset) return !!gifts.gset.active && !(g && (g.active === false || g.mergeable === false || g.fit_none));
-    return !!(g && g.active && !g.fit_none);
-  }
-
-  function giftRange(g) {
-    return fmt(g.min_price || 0) + "~" + fmt(g.max_price != null ? g.max_price : gifts.defMax) + "원";
-  }
-
-  // 지금 사은품이 실리는 상품 수 — 옛 서버면 picked_count(꺼진 것도 센 값)로 대신
-  function giftAttached(g) { return (g && (g.active_items != null ? g.active_items : g.picked_count)) || 0; }
-
-  // 카드 줄 배지 — 켠 공급사만 «사은품 자동 · 0~1,000원»
-  function queueGiftBadge(it) {
-    var g = gifts.sup[clean(it && it.supplier_id, 64)];
-    if (g && g.mergeable === false) return el("span", "qgiftb off", "묶음배송 불가");
-    if (g && g.fit_none) return el("span", "qgiftb off", "사은품 후보 없음(자동)");
-    if (gifts.gset) return g && g.active === false && gifts.gset.active ? el("span", "qgiftb off", "사은품 끔") : null;
-    if (!g || !g.active) return null;
-    var b = el("span", "qgiftb", "사은품 자동 · " + giftRange(g));
-    b.setAttribute("title", "상품 " + fmt(giftAttached(g)) + "개에 붙음");
-    return b;
+    return !!(gifts.gset && gifts.gset.active) && !(g && (g.mergeable === false || g.fit_none));
   }
 
   function giftSay(id, text, kind) {
@@ -8526,81 +8447,12 @@
     m.textContent = text || "";
   }
 
-  // 저장된 값(없으면 꺼짐 · 0 ~ 스피드고 추가금액)으로 채운다 — 사용자가 손대기 전까지만 새로 읽은 값으로 다시 채운다
-  function sgDraft() {
-    var g = gifts.sup[gifts.cur.id];
-    gifts.on = !!(g && g.active);
-    $("sgMin").value = String(g ? g.min_price || 0 : 0);
-    $("sgMax").value = String(g && g.max_price != null ? g.max_price : gifts.defMax);
-  }
-
-  function openSupGift(sup) {
-    gifts.cur = sup;
-    gifts.touched = false;
-    giftSay("sgMsg", "");
-    sgDraft();
-    renderSupGift();
-    $("sgSheet").classList.add("open");
-    loadGiftSuppliers(false);
-  }
-  function closeSupGift() { $("sgSheet").classList.remove("open"); gifts.cur = null; }
-
   function sgThumb(url, cls) {
     var img = document.createElement("img");
     img.className = cls;
     img.alt = "";
     if (url) img.src = "api/sourcing/thumb?url=" + encodeURIComponent(url);
     return img;
-  }
-
-  function renderSupGift() {
-    var sup = gifts.cur;
-    if (!sup) return;
-    var g = gifts.sup[sup.id];
-    $("sgFor").textContent = sup.name + (sup.name !== sup.id ? " (" + sup.id + ")" : "");
-    var box = $("sgCur");
-    box.innerHTML = "";
-    var row = el("div", "sgcur");
-    var sw = el("button", "sgsw js-lock", gifts.on ? "켜짐" : "꺼짐");
-    sw.type = "button";
-    sw.setAttribute("role", "switch");
-    sw.setAttribute("aria-checked", gifts.on ? "true" : "false");
-    sw.setAttribute("aria-label", "이 공급사 상품에 사은품 자동");
-    sw.disabled = gifts.busy || !bizId();
-    sw.addEventListener("click", function () { gifts.on = !gifts.on; gifts.touched = true; renderSupGift(); });
-    row.appendChild(sw);
-    var name = el("span", "sgname", "사은품 자동");
-    name.appendChild(el("small", null, !bizId() ? "사업자를 먼저 고르면 정할 수 있어요."
-      : gifts.supError || (g && g.active ? "상품 " + fmt(giftAttached(g)) + "개에 붙음"
-      : (gifts.on ? "[저장]하면 켜져요" : "꺼져 있어요" + (giftAttached(g) ? " · 이미 붙은 " + fmt(giftAttached(g)) + "개는 그대로" : "")))));
-    row.appendChild(name);
-    box.appendChild(row);
-    $("sgSave").disabled = gifts.busy || !bizId();
-  }
-
-  function saveSupGift() {
-    var sup = gifts.cur, id = bizId();
-    if (!sup || !id || gifts.busy) return;
-    var low = String($("sgMin").value).trim(), high = String($("sgMax").value).trim();
-    var lo = Number(low), hi = Number(high);
-    if (low === "" || high === "" || lo !== Math.round(lo) || hi !== Math.round(hi) || lo < 0 || hi < lo || hi > 10000000) {
-      return giftSay("sgMsg", "가격대(최소 ≤ 최대, 0~10,000,000원)를 넣어 주세요.", "bad");
-    }
-    gifts.busy = true;
-    giftSay("sgMsg", "저장 중…");
-    renderSupGift();
-    api("api/gift/suppliers/save", { method: "POST", body: { biz_id: id, supplier_id: sup.id, supplier_name: sup.name,
-      active: gifts.on, min_price: lo, max_price: hi } }).then(function (data) {
-      gifts.busy = false;
-      if (data && data.ok) {
-        gifts.touched = false;
-        giftSay("sgMsg", gifts.on ? "켰어요 — 다음 가공부터 상품마다 AI 가 골라요" : "껐어요 — 새로 올리는 상품부터예요 · 이미 붙은 것은 그대로", "ok");
-        loadGiftSuppliers(true);
-      } else {
-        giftSay("sgMsg", clean(data && data.error) || "저장하지 못했습니다.", "bad");
-      }
-      renderSupGift();
-    });
   }
 
   // 전후 비교의 사은품 줄 — AI 가 고른 사은품(이름 · 가격 · 이유) · 켠 공급사면 [바꾸기]
@@ -8651,8 +8503,7 @@
     if (why) return "없음 · " + why;
     if (g && g.mergeable === false) return "없음 · 묶음배송 불가";
     if (g && g.fit_none) return "없음 · 후보 없음(자동)";
-    if (gifts.gset ? !gifts.gset.active : (gifts.supAt && !gifts.supError && !(g && g.active))) return "꺼짐(설정)";
-    if (gifts.gset && g && g.active === false) return "꺼짐(이 공급사 제외)";
+    if (gifts.gset && !gifts.gset.active) return "꺼짐(설정)";
     return on ? "없음 · 어울리는 후보 없음" : "없음";
   }
 
@@ -8661,7 +8512,7 @@
     if (!item) return;
     gifts.cands = [];
     $("gpSent").hidden = !(curSent(item) || item.send_state === "partial" || item.send_state === "sending");
-    $("gpFor").textContent = gifts.gset ? "같은 공급사에서 허용 금액 안의 것만 보여요" : "같은 공급사 가격대 안에서 골라요 · " + giftRange(gifts.sup[clean(item.supplier_id, 64)] || {});
+    $("gpFor").textContent = "같은 공급사에서 허용 금액 안의 것만 보여요";
     giftSay("gpMsg", "후보 불러오는 중…");
     renderGiftPick();
     $("gpSheet").classList.add("open");
@@ -8671,7 +8522,7 @@
       if (gifts.item !== item) return;
       if (data && data.ok) {
         gifts.cands = data.items || [];
-        giftSay("gpMsg", gifts.cands.length ? "" : "가격대 안에 고를 상품이 없어요.");
+        giftSay("gpMsg", gifts.cands.length ? "" : "허용 금액 안에 고를 상품이 없어요.");
       } else {
         giftSay("gpMsg", clean(data && data.error) || "후보를 읽지 못했습니다.", "bad");
       }
@@ -8740,64 +8591,6 @@
       item_no: clean(item.item_no, 20), manual: true } }).then(function (data) { giftPickDone(item, data, "사은품을 뺐어요"); });
   }
 
-  // 그 공급사의 사은품 시트를 여는 버튼(공급사 ID 가 있는 항목만)
-  var GIFT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="17" height="4" rx=".8"/>'
-    + '<path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-3.5-5-1.2C7 8 9.5 8 12 8zm0 0c1.5-3 5-3.5 5-1.2C17 8 14.5 8 12 8z"/></svg>';
-  function queueGiftBtn(it) {
-    var id = clean(it && it.supplier_id, 40);
-    if (!id) return null;
-    var b = el("button", "qprod qgift");
-    b.type = "button";
-    b.innerHTML = GIFT_ICON;
-    b.setAttribute("aria-label", "공급사 사은품");
-    b.setAttribute("title", "공급사 사은품");
-    var name = clean(it.supplier_nick, 40) || clean(it.supplier_name, 40) || id;
-    var g = gifts.sup[id], merge = !(g && g.mergeable === false);
-    if (g && g.fit_none) b.className += " off";
-    if (gifts.gset) {
-      var off = !!(g && (g.active === false || g.fit_none));
-      b.className = "qprod qgift js-lock" + (!merge || off ? " off" : "");
-      var label = !merge ? "묶음배송 불가 — 사은품을 붙일 수 없어요"
-        : g && g.fit_none ? "사은품 후보 없음(자동) — 눌러서 다시 켜기" : off ? "이 공급사 사은품 켜기" : "이 공급사 사은품 끄기";
-      b.setAttribute("aria-label", label);
-      b.setAttribute("title", label);
-      if (!merge) b.setAttribute("aria-disabled", "true");
-      b.setAttribute("aria-pressed", merge && !off ? "true" : "false");
-      b.disabled = !!gifts.flip[id];
-      b.addEventListener("click", function (ev) {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (!merge) return toast("묶음배송이 안 되는 공급사라 사은품을 붙일 수 없어요");
-        flipSupGift(id, name, off);
-      });
-      return b;
-    }
-    if (g && g.fit_none) b.setAttribute("title", "사은품 후보 없음(자동) — 열어서 [저장]하면 다시 봐요");
-    b.addEventListener("click", function (ev) {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      openSupGift({ id: id, name: name });
-    });
-    return b;
-  }
-  // 통합 설정의 공급사 예외 — 같은 api/gift/suppliers/save 로 active 만 바꾼다(가격대는 통합 상한을 쓴다 · 저장하면 «후보 없음(자동)»도 풀린다)
-  function flipSupGift(id, name, on) {
-    var biz = bizId(), g = gifts.sup[id];
-    if (!biz || gifts.flip[id]) return;
-    gifts.flip[id] = true;
-    renderQueue();
-    api("api/gift/suppliers/save", { method: "POST", body: { biz_id: biz, supplier_id: id, supplier_name: name, active: on,
-      min_price: (g && g.min_price) || 0, max_price: g && g.max_price != null ? g.max_price : gifts.defMax } }).then(function (data) {
-      delete gifts.flip[id];
-      if (data && data.ok) {
-        gifts.sup[id] = Object.assign({}, g || { supplier_id: id, supplier_name: name, min_price: 0, max_price: gifts.defMax },
-          { active: on, fit_none: false });
-        toast(on ? "이 공급사 사은품을 다시 켰어요" : "새로 올리는 상품부터 사은품 없이 가공해요 · 이미 붙은 것은 그대로");
-      } else {
-        toast(clean(data && data.error) || "바꾸지 못했습니다.");
-      }
-      renderQueue();
-    });
-  }
-
   // preview = 대기열 탭 앞부분 — 끌기·상세 없이, 누르면 시트에서 그 카드를 연다
   function queueCard(it, preview) {
     it = it || {};
@@ -8808,7 +8601,7 @@
     var head = el("div", "qhead");
 
     // 앞쪽 ⋮⋮ — 대기열순에서만(다른 정렬에서는 순서를 바꿀 수 없다)
-    if (!preview && queue.edit && queue.sort === "queue" && hasId(it.id)) {
+    if (!preview && queue.edit && queue.sort === "queue" && !queueByLastDone() && hasId(it.id)) {
       var grip = el("span", "qgrip js-lock", "⋮⋮");
       grip.setAttribute("role", "button");
       grip.setAttribute("tabindex", "0");
@@ -8829,11 +8622,9 @@
       l1.appendChild(age);
     }
     if (queueLive(it)) l1.appendChild(el("span", "qlive", "작업 중"));
-    var giftBadge = queueGiftBadge(it);
-    if (giftBadge) l1.appendChild(giftBadge);
     if (it.blocked) l1.appendChild(el("span", "badge bad", "블랙"));
     body.appendChild(l1);
-    if (isStartItem(it)) {                  // 아랫줄에 — 좁은 폭에서 공급사 이름을 밀어내지 않게
+    if (isStartItem(it) || runCell(it)) {   // 아랫줄에 — 좁은 폭에서 공급사 이름을 밀어내지 않게
       var ls = el("span", "ql2");
       ls.appendChild(el("span", "qstartmark", startBadge(it)));
       body.appendChild(ls);
@@ -8856,14 +8647,18 @@
     });
     head.appendChild(body);
 
-    // 오른쪽 — 다음 시작점 지정 · 끄기/켜기
+    // 오른쪽 — 여기부터 하기 · 끄기/켜기
     var right = el("div", "qright");
-    if (queue.edit && hasId(it.id)) {
+    if (queue.edit && queueNew(it) && queuePhase(it) === "done") {
+      var view = queueProdBtn(it);
+      if (view) right.appendChild(view);
+      right.appendChild(qbtn("다시 켜기", function () { askRestart(it); }, "primary"));
+    } else if (queue.edit && hasId(it.id)) {
       var go = el("button", "qgo js-lock" + (isStartItem(it) ? " on" : ""));
       go.innerHTML = PLAY_ICON;
       go.type = "button";
-      go.setAttribute("aria-label", "여기부터 시작점으로");
-      go.setAttribute("title", isStartItem(it) ? "지금 시작점" : "여기부터 시작점으로");
+      go.setAttribute("aria-label", "여기부터 하기");
+      go.setAttribute("title", isStartItem(it) ? "여기부터 하기로 정함" : "여기부터 하기");
       if (queue.busy) go.disabled = true;
       go.addEventListener("click", function (ev) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -8873,8 +8668,6 @@
       right.appendChild(go);
       var prod = queueProdBtn(it);
       if (prod) right.appendChild(prod);
-      var giftBtn = queueGiftBtn(it);
-      if (giftBtn) right.appendChild(giftBtn);
       var off = queueState(it) === "paused";
       var flipping = !!queue.flip[sid(it.id)];
       var sw = el("button", "qsw js-lock" + (off ? " off" : ""), off ? "켜기" : "끄기");
@@ -8893,8 +8686,6 @@
       if (st) right.appendChild(el("span", "badge " + statusTone(st), queueStatusLabel(st)));
       var prod2 = queueProdBtn(it);
       if (prod2) right.appendChild(prod2);
-      var giftBtn2 = queueGiftBtn(it);
-      if (giftBtn2) right.appendChild(giftBtn2);
     }
     head.appendChild(right);
     row.appendChild(head);
@@ -8902,10 +8693,6 @@
     // 끄기/켜기 실패·확인 중 한 줄 — 몇 초 뒤 저절로 사라진다
     var flipNote = queue.flipMsg[sid(it.id)];
     if (flipNote) row.appendChild(el("p", "qflip" + (flipNote.kind === "warn" ? " warn" : ""), flipNote.text));
-
-    // 지금 오류 한 줄 — 있을 때만(닫은 오류면 아예 안 그린다)
-    var errRow = queueErrorRow(it);
-    if (errRow) row.appendChild(errRow);
 
     // 아래 — 펼친 상세는 헤더 행 밑으로 카드 전체 너비 한 칸
     // (카드 안에서 확인까지 한다 — 이 화면의 확인 대화상자는 늘 «아니오»)
@@ -8986,17 +8773,24 @@
     if (cell.stale) {
       box.appendChild(el("span", "qdline qdwarn", "10분 넘게 신호가 없습니다 — 초기화 전에 다른 PC 화면을 먼저 확인하세요."));
     }
-    var acts = el("div", "qdacts");
-    if (hasId(cell.id)) {
-      acts.appendChild(qbtn(isStartCell(it, cell) ? "시작점으로 정함" : "여기를 시작점으로",
-        function () { queueStart(it, cell.id); }, isStartCell(it, cell) ? "on" : "primary"));
-    } else {
-      acts.appendChild(qbtn("처음부터를 시작점으로", function () { queueStart(it, null); }, "primary"));
-    }
-    // id·version 이 없는 칸은 아직 서버 행이 없다 → 초기화 불가(버튼 숨김)
-    if (hasId(cell.id) && cell.version !== null && cell.version !== undefined) {
+    var acts = el("div", "qdacts"), fresh = queueNew(it) && queue.cellMode, known = hasId(cell.id) && hasValue(cell.version);
+    if (look === "wait") {
+      if (cell.redo_first) box.appendChild(el("span", "qdline", "다시 가공할 칸이에요 — 다음 세트가 먼저 해요."));
+      var ahead = it.cells.slice(0, cellIndex(it, cell)).filter(function (c) { return cellLook(c) === "wait"; }).length;
+      var first = !hasId(cell.id);               // 아직 서버 행이 없는 칸은 콕 집을 수 없다 — 이 공급사 처음부터
+      var mine = isStartItem(it) && (first ? !hasId(queue.start.cell_id) : isStartCell(it, cell));
+      if (ahead && !first && !mine) box.appendChild(el("span", "qdline", "앞에 안 한 칸 " + fmt(ahead) + "개는 건너뛰어요."));
+      acts.appendChild(qbtn(mine ? "여기부터 하기로 정함" : first ? "처음부터 하기" : "이 칸부터 하기",
+        function () { queueStart(it, first ? null : cell.id); }, mine ? "on" : "primary"));
+    } else if (look === "done" && fresh && known) {
+      if (clean(cell.last_sent_at)) box.appendChild(el("span", "qdline", "마지막 전송 " + daysAgo(cell.last_sent_at)));
+      acts.appendChild(qbtn("이 칸 다시 가공", function () { askRedo(it, cell); }, "primary"));
+    } else if ((look === "stop" || look === "fail") && fresh) {
+      if (it.stopped_cells > 1) box.appendChild(el("span", "qdline", "이 공급사의 멈춘 칸 " + fmt(it.stopped_cells) + "개를 함께 대기로 돌려요."));
+    } else if (look !== "run" && known) {        // 신호 끊긴 칸 · 옛 서버의 완료·멈춤 칸
       acts.appendChild(qbtn("칸 초기화", function () { askReset(it, cell); }, "danger"));
     }
+    resumeBtn(it, acts);
     box.appendChild(acts);
     if (queue.confirm === queueKey(it.id, cellIndex(it, cell))) box.appendChild(resetConfirm(it, cell));
     return box;
@@ -9024,13 +8818,16 @@
       box.appendChild(el("span", "qdline qdwarn", queueError(it)));
     }
     var acts = el("div", "qdacts");
-    if (queue.edit) {
+    if (queue.edit && queueNew(it) && queuePhase(it) === "done") {
+      acts.appendChild(qbtn("다시 켜기", function () { askRestart(it); }, "primary"));
+    } else if (queue.edit) {
       if (isStartItem(it)) acts.appendChild(qbtn("시작점 해제", function () { queueStartClear(); }, "on"));
-      else acts.appendChild(qbtn("처음부터를 시작점으로", function () { queueStart(it, null); }, "primary"));
+      else acts.appendChild(qbtn("처음부터 하기", function () { queueStart(it, null); }, "primary"));
+      resumeBtn(it, acts);
     }
     if (clean(it.supplier_id)) {
       acts.appendChild(qbtn("공급사 상품 보기", function () {
-        openSupplier(clean(it.supplier_id), queueName(it), it.supplier_summary || it);
+        openSupplier(it);
       }, ""));
     }
     box.appendChild(acts);
@@ -9045,7 +8842,7 @@
       : "완료 칸을 초기화하면 다시 돌릴 때 세트권이 새로 쓰입니다. 정말 초기화할까요?";
     box.appendChild(el("p", null, (stale ? "신호 없음 칸 — " : "") + text));
     var acts = el("div", "qdacts");
-    acts.appendChild(qbtn("정말 초기화", function () { queueResetCell(it, cell); }, "danger"));
+    acts.appendChild(qbtn("정말 초기화", function () { queueCellWrite("cell-reset", cell, "칸을 초기화했습니다"); }, "danger"));
     acts.appendChild(qbtn("취소", function () { queue.confirm = ""; renderQueue(); }, ""));
     box.appendChild(acts);
     return box;
@@ -9103,10 +8900,9 @@
     return 0;
   }
 
-  // 필터 칩 — 여러 개를 동시에 켜고 끈다(하나도 안 고르면 전체)
-  function toggleQueueFilter(key) {
-    if (!Object.prototype.hasOwnProperty.call(queue.filters, key)) return;
-    queue.filters[key] = !queue.filters[key];
+  // 상태 칩 — 하나만. 고른 칩을 다시 누르면 «할 곳»으로 돌아간다
+  function setQueueFilter(key) {
+    queue.filter = key === queue.filter ? "open" : key;
     queue.shown = QUEUE_PAGE;
     queue.panel = "";
     renderQueue();
@@ -9130,14 +8926,12 @@
       var key = QFILTERS[i][0];
       for (var n = 0; n < QFILTER_IDS[key].length; n++) {
         var node = $(QFILTER_IDS[key][n]);
-        node.setAttribute("aria-pressed", queue.filters[key] ? "true" : "false");
+        node.setAttribute("aria-pressed", queue.filter === key ? "true" : "false");
         var num = node.querySelector ? node.querySelector("b") : null;
         if (num) num.textContent = fmt(counts[key] || 0);
         else node.textContent = QFILTERS[i][1] + " " + fmt(counts[key] || 0);
       }
     }
-    var note = $("queueFilterNote");
-    if (note) note.hidden = queueFilterOn().length > 0;
   }
 
   function paintQueueSort() {
@@ -9783,15 +9577,18 @@
   // page·offset = 다음에 받을 자리(서버가 next_page·next_offset 으로 알려 준다 — 서버 쪽 200건 한 장을 앱이 192KB 안으로 나눠 준다)
   // seq = 지금 기다리는 요청 번호 — 공급사를 바꾸면 늘려서 앞 요청의 늦은 답을 버린다
   // at = 지금 이어받는 장을 서버가 받은 시각(같은 장 offset 이어받기에 싣는다 — 장이 바뀌었으면 RESTART)
-  var sup = { id: "", nick: "", items: [], total: 0, page: 1, offset: 0, at: 0, hasMore: false,
+  // queue = 대기열 항목 id(그 항목이 돌 상품만) · counts = 상태별 전체 수(옛 서버면 null → 칩을 숨긴다) · filter = all·left·over
+  var sup = { id: "", queue: "", counts: null, filter: "all", nick: "", items: [], total: 0, page: 1, offset: 0, at: 0, hasMore: false,
               loading: false, error: "", pending: false, seq: 0, restarts: 0 };
 
-  function openSupplier(supplierId, nick, summary) {
-    supplierId = clean(supplierId, 64);
-    if (!supplierId) { toast("공급사 ID가 없습니다"); return; }
-    sup.id = supplierId;
-    sup.nick = clean(nick, 60) || supplierId;
-    sup.summary = (summary && typeof summary === "object") ? summary : null;
+  function openSupplier(it) {
+    sup.id = clean(it.supplier_id, 64);
+    sup.queue = sid(it.id);
+    sup.nick = clean(queueName(it), 60) || sup.id;
+    sup.summary = it.supplier_summary || it;
+    sup.counts = null;
+    sup.filter = "all";
+    $("supQ").value = "";
     sup.items = [];
     sup.total = 0;
     sup.page = 1;
@@ -9829,7 +9626,7 @@
     supMsg("", "");
     renderSup();
     api("api/sourcing/supplier-items?supplier_id=" + encodeURIComponent(sup.id)
-        + "&page=" + sup.page
+        + (sup.queue ? "&queue_id=" + encodeURIComponent(sup.queue) : "") + "&page=" + sup.page
         + (sup.offset > 0 ? "&offset=" + sup.offset + "&at=" + encodeURIComponent(String(sup.at || 0)) : ""))
       .then(function (data) {
       if (seq !== sup.seq || askedId !== sup.id) return;   // 다른 공급사로 바뀐 뒤 늦게 온 답
@@ -9844,6 +9641,7 @@
         var items = data.items || [];
         sup.items = more ? sup.items.concat(items) : items;
         sup.total = Number(data.total) || sup.items.length;
+        sup.counts = data.state_counts || null;
         sup.hasMore = !!data.has_more;
         // 다음 자리 — 서버가 알려 주면 그대로, 옛 서버(next_* 없음)면 다음 쪽 처음부터
         if (data.fetched_at) sup.at = data.fetched_at;
@@ -9870,6 +9668,35 @@
     });
   }
 
+  var SUP_STATE = { pending: ["대기", ""], added: ["가공함", "good"], sent: ["보냄", "good"], excluded: ["제외", ""], failed: ["실패", "bad"] };
+  var SUP_FILTERS = { all: "supAll", left: "supLeft", over: "supOver" };
+
+  function supShown() {
+    var words = String($("supQ").value || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return sup.items.filter(function (it) {
+      if (sup.filter !== "all" && (it.state === "pending") !== (sup.filter === "left")) return false;
+      var title = String(it.title || "").toLowerCase();
+      return words.every(function (w) { return title.indexOf(w) >= 0; });
+    });
+  }
+
+  function renderSupTools(shown) {
+    var left = Number(sup.counts && sup.counts.pending) || 0;
+    var n = { all: sup.total, left: left, over: Math.max(0, sup.total - left) };
+    $("supFind").hidden = !sup.items.length;
+    $("supFilters").hidden = !sup.counts;
+    Object.keys(SUP_FILTERS).forEach(function (key) {
+      $(SUP_FILTERS[key]).setAttribute("aria-pressed", sup.filter === key ? "true" : "false");
+      $(SUP_FILTERS[key] + "N").textContent = fmt(n[key]);
+    });
+    // 200개씩 받는다 — 아직 안 받은 상품은 찾기에서 빠진다는 것을 숨기지 않는다
+    var narrowed = sup.filter !== "all" || !!String($("supQ").value || "").trim(), rest = Math.max(0, sup.total - sup.items.length);
+    $("supNote").hidden = !narrowed || !sup.items.length;
+    $("supNote").textContent = "받은 " + fmt(sup.items.length) + "개 중 " + fmt(shown) + "개"
+      + (sup.hasMore ? " · 아직 안 받은 " + fmt(rest) + "개는 여기 없어요" : "");
+    $("supMoreBtn").textContent = sup.loading ? "받는 중…" : "더 받기 (남은 " + fmt(rest) + "개)";
+  }
+
   function renderSup() {
     var title = $("supTitle"), sub = $("supSub"), list = $("supList");
     if (!list) return;
@@ -9886,12 +9713,15 @@
       sub.textContent = bits.join(" · ");
     }
     list.innerHTML = "";
+    var rows = supShown();
+    renderSupTools(rows.length);
     if (sup.loading && !sup.items.length) {
       list.appendChild(el("p", "empty", "불러오는 중…"));
     } else if (!sup.items.length) {
       list.appendChild(el("p", "empty", sup.error || "대기열에 넣으면 상품이 모입니다."));
     } else {
-      sup.items.forEach(function (it) {
+      if (!rows.length) list.appendChild(el("p", "empty", sup.hasMore ? "받은 것 중에는 없어요 · 아래 [더 받기]를 눌러 보세요." : "맞는 상품이 없어요."));
+      rows.forEach(function (it) {
         var card = el("div", "sitem");
         var top = el("div", "top");
         var thumb = clean(it.thumb, 300);
@@ -9914,6 +9744,9 @@
         var meta = el("div", "meta");
         meta.appendChild(el("span", "pr mono",
           (it.price === null || it.price === undefined) ? "가격 미표시" : fmt(it.price) + "원"));
+        var st = SUP_STATE[it.state];
+        if (st) meta.appendChild(el("span", "jbadge" + (st[1] ? " " + st[1] : ""), st[0]));
+        if (it.cell_no) meta.appendChild(el("span", "sup", fmt(it.cell_no) + "번 칸"));
         if (it.collected_at) meta.appendChild(el("span", "sup", "담은 날 " + String(it.collected_at).slice(5, 16)));
         card.appendChild(meta);
         list.appendChild(card);
@@ -10115,6 +9948,10 @@
   $("supRetry").addEventListener("click", function () { loadSupplier(false); });
   $("supClose").addEventListener("click", closeSupplier);
   $("supScrim").addEventListener("click", closeSupplier);
+  $("supQ").addEventListener("input", renderSup);
+  Object.keys(SUP_FILTERS).forEach(function (key) {
+    $(SUP_FILTERS[key]).addEventListener("click", function () { sup.filter = key; renderSup(); });
+  });
   $("supMoreBtn").addEventListener("click", function () {
     if (!sup.hasMore || sup.loading) return;
     loadSupplier(true);
@@ -10132,15 +9969,13 @@
     stepPrice(src, "srcSortSel", "srcPrice", function () { if ($("srcSheetQ").value.trim()) doSearch(); });
   });
   $("bestPrice").addEventListener("click", function () { stepPrice(best, "bestSoSel", "bestPrice", loadBestAgain); });
-  $("sgSave").addEventListener("click", saveSupGift);
   $("gsSave").addEventListener("click", saveGiftSettings);
   $("gsOn").addEventListener("click", function () { if (gifts.gdraft) { gifts.gdraft.active = !gifts.gdraft.active; renderGiftCard(); } });
   $("gsRatio").addEventListener("input", giftDraftInput);
   $("gsMax").addEventListener("input", giftDraftInput);
-  $("sgMin").addEventListener("input", function () { gifts.touched = true; });
-  $("sgMax").addEventListener("input", function () { gifts.touched = true; });
-  $("sgClose").addEventListener("click", closeSupGift);
-  $("sgScrim").addEventListener("click", closeSupGift);
+  $("qaYes").addEventListener("click", queueAskYes);
+  $("qaNo").addEventListener("click", closeQueueAsk);
+  $("qaScrim").addEventListener("click", closeQueueAsk);
   $("gpClear").addEventListener("click", clearGift);
   $("gpClose").addEventListener("click", closeGiftPick);
   $("gpScrim").addEventListener("click", closeGiftPick);
@@ -10149,7 +9984,7 @@
     for (var i = 0; i < QFILTERS.length; i++) {
       (function (key) {
         QFILTER_IDS[key].forEach(function (id) {
-          $(id).addEventListener("click", function () { toggleQueueFilter(key); });
+          $(id).addEventListener("click", function () { setQueueFilter(key); });
         });
       })(QFILTERS[i][0]);
     }
@@ -10173,7 +10008,8 @@
   $("cleanScrim").addEventListener("click", closeCleanSheet);
   $("curSend").addEventListener("click", curSendNow);
   $("curSendDone").addEventListener("click", closeSendDetail);
-  $("sendCard").addEventListener("click", openSendDetail);
+  $("curSendMore").addEventListener("click", function () { curation.sendOpen = !curation.sendOpen; renderCurSend(); });
+  $("sendCard").addEventListener("click", function () { openSendDetail(true); });
   $("curFWait").addEventListener("click", function () { if (sendOn()) openSendDetail(); });
   Object.keys(CUR_STATES).forEach(function (k) {
     $("curF" + CUR_STATES[k]).addEventListener("click", function () {
@@ -10233,7 +10069,7 @@
   $("buildId").textContent = "빌드 " + (boot.build || "—");
   render();
   // 옛 판이 동기화되는 저장소에 두던 기기 임시값 — 남아 있을 때만 한 번 지운다(없으면 아무것도 안 쓴다)
-  [LS.me, LS.liveSeen, LS.liveAsk, LS.sourceQuery, TAB_KEY, INVITE_LATE_KEY].concat(synced.keys(QERR_STORE))
+  [LS.me, LS.liveSeen, LS.liveAsk, LS.sourceQuery, TAB_KEY, INVITE_LATE_KEY].concat(synced.keys("nyangamo.queue_err_dismiss."))
     .forEach(function (k) { synced.set(k, null); });
   showTab(device.get(TAB_KEY) || "today");
   loadMe(false).then(function () {
