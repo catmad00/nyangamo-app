@@ -26,7 +26,8 @@ THEMES = {"basic": ("circle", 10, WHITE, RED), "square": ("square", 10, WHITE, R
           "ring": ("circle", 18, RED, RED), "black": ("circle", 10, BLACK, BLACK)}
 CORNER = 0.16                                                    # 둥근 네모의 모서리 반지름(사진 크기의 비율)
 DEFAULTS = {"size": "large", "pos": "tr", "theme": "basic"}
-MARK = b"nyangamo-thumb-gift"
+MARK = b"nyangamo-thumb-gift"                                     # 완성본 표시 — 사은품을 얹었거나 여백을 잘랐다
+ZOOM = 1.15                                                      # 여백을 두고 만든 그림을 이만큼 키운다(폭의 13% 를 자른다 · 15% 를 넘기지 않는다)
 HOSTS = ("domeggook.com", "domemedb.com", "domeme.com")
 MAX_BYTES = 15 * 1024 * 1024
 
@@ -36,7 +37,7 @@ class ThumbError(Exception):
 
 
 def is_composed(path: str) -> bool:
-    """이미 사은품을 얹은 그림인가(이 스크립트가 만든 JPG)."""
+    """이미 사은품을 얹었거나 여백을 자른 그림인가(이 스크립트가 만든 JPG) — 그 위에 또 하지 않고 원본에서 다시 만든다."""
     try:
         with open(path, "rb") as fh:
             return MARK in fh.read(4096)
@@ -76,14 +77,20 @@ def _pil():
     return Image, ImageDraw, ImageFilter, ImageOps
 
 
-def square(src, size, what):
-    """찌그러뜨리지 않고 가운데를 정사각으로 · 투명한 곳은 흰색."""
+def square(src, size, what, at=None):
+    """찌그러뜨리지 않고 가운데를 정사각으로 · 투명한 곳은 흰색. at=(가로, 세로 0~1) 이면 그 정사각 안에서 1/ZOOM 창을 at 쪽에 두고 자른다."""
     Image, _, _, ImageOps = _pil()
     try:
         im = ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         raise ThumbError(f"{what} 그림 파일이 아닙니다") from None
-    return ImageOps.fit(Image.alpha_composite(Image.new("RGBA", im.size, WHITE), im), (size, size), Image.Resampling.LANCZOS)
+    im = Image.alpha_composite(Image.new("RGBA", im.size, WHITE), im)
+    if at is None:
+        return ImageOps.fit(im, (size, size), Image.Resampling.LANCZOS)
+    side = min(im.size)
+    cut = side / ZOOM
+    left, top = ((full - side) / 2 + (side - cut) * a for full, a in zip(im.size, at))
+    return im.resize((size, size), Image.Resampling.LANCZOS, box=(left, top, left + cut, top + cut))
 
 
 def _save_jpg(canvas, out: str, comment: bytes = b"") -> str:
@@ -94,21 +101,23 @@ def _save_jpg(canvas, out: str, comment: bytes = b"") -> str:
     return out
 
 
-def plain(base: str, out: str) -> str:
-    """사은품 없이 올릴 그림 — base(Flow PNG 등)를 1000×1000 JPG 로만 바꾼다(표시 없음 · 원본은 그대로)."""
+def plain(base: str, out: str, room: bool = False) -> str:
+    """사은품 없이 올릴 그림 — base(Flow PNG 등)를 1000×1000 JPG 로만 바꾼다(표시 없음 · 원본은 그대로). room 이면 둘레 여백을 잘라 꽉 채우고 표시를 남긴다."""
     if is_composed(base):
-        raise ThumbError(f"{base} 는 사은품을 얹은 그림입니다 — 원본을 주세요")
-    return _save_jpg(square(base, SIZE, f"대표이미지({base})가"), out)
+        raise ThumbError(f"{base} 는 이미 사은품을 얹었거나 여백을 자른 그림입니다 — 원본을 주세요")
+    return _save_jpg(square(base, SIZE, f"대표이미지({base})가", (0.5, 0.5) if room else None), out, MARK if room else b"")
 
 
 def _look(table: dict, value, default: str):
     return table[value if isinstance(value, str) and value in table else default]
 
 
-def compose(base: str, gift: str, out: str, size=None, pos=None, theme=None) -> str:
-    """base 위에 gift 를 얹어 out(JPG)에 쓴다 → out. 모르는 크기·자리·테마는 기본값."""
+def compose(base: str, gift: str, out: str, size=None, pos=None, theme=None, room: bool = False) -> str:
+    """base 위에 gift 를 얹어 out(JPG)에 쓴다 → out. 모르는 크기·자리·테마는 기본값.
+
+    room(여백을 두고 만든 그림)이면 사은품이 놓일 귀퉁이 쪽을 남기고 잘라 본품을 반대쪽으로 옮긴다."""
     if is_composed(base):
-        raise ThumbError(f"{base} 는 이미 사은품을 얹은 그림입니다 — 원본을 주세요")
+        raise ThumbError(f"{base} 는 이미 사은품을 얹었거나 여백을 자른 그림입니다 — 원본을 주세요")
     Image, ImageDraw, ImageFilter, _ = _pil()
 
     wide = _look(SIZES, size, DEFAULTS["size"])
@@ -116,7 +125,7 @@ def compose(base: str, gift: str, out: str, size=None, pos=None, theme=None) -> 
     shape, border, edge, badge = _look(THEMES, theme, DEFAULTS["theme"])
     k = wide / UNIT                                              # 여백·테두리·«+»·그림자는 사진 크기에 비례
     photo = square(io.BytesIO(read_gift(gift)), wide * SCALE, f"사은품 사진({gift})이")
-    canvas = square(base, SIZE, f"대표이미지({base})가")
+    canvas = square(base, SIZE, f"대표이미지({base})가", (right, low) if room else None)
     margin, border, inset, plus = MARGIN * k, border * k, INSET * k, PLUS * k
     left, top = SIZE - margin - wide if right else margin, SIZE - margin - wide if low else margin
     px = left + inset if right else left + wide - inset          # «+» 는 늘 그림 한가운데를 향한 귀퉁이

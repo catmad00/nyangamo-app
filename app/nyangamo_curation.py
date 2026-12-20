@@ -411,13 +411,25 @@ def _before_pick(items, item_no):
     return "", ""
 
 
-def _before_supplier(conn, x_user, item_no):
-    """도매매에서 이 상품번호를 찾아 (원본명, 썸네일) — 못 찾으면 빈 값."""
-    message = second_call(conn, x_user, ("sourcing",), "domea_sourcing", {"q": item_no, "page": 1},
-                          deadline=time.time() + BEST100_BUDGET, read_timeout=BEST100_BUDGET)
-    res = message["res"] if message.get("ok") else {}
-    raw = res.get("items") if isinstance(res.get("items"), list) else res.get("results")
-    return _before_pick([sourcing_view(r) for r in raw or []], item_no)
+def _before_supplier(conn, x_user, item_no, supplier_id="", title=""):
+    """이 상품번호의 (원본명, 썸네일) — 대기열에 담은 그 공급사의 상품 목록, 없으면 원본명 검색에서 번호가 같은 것.
+
+    ⛔ 검색어에 상품번호를 넣지 말 것 — 도매매 검색은 상품명만 찾아 번호로는 늘 0건이다."""
+    until = time.time() + BEST100_BUDGET
+
+    def ask(action, body):
+        left = until - time.time()
+        message = second_call(conn, x_user, ("sourcing",), action, body, deadline=until, read_timeout=left) if left > 1 else {}
+        return message["res"] if message.get("ok") else {}
+
+    found, page, more = ("", ""), 1, bool(supplier_id)
+    while more and not found[1]:
+        res = ask("supplier_items", {"supplier_id": supplier_id, "page": page})
+        found, page = _before_pick(res.get("items"), item_no), page + 1
+        more = bool(res.get("items")) and (page - 1) * SUPPLIER_ITEMS_MAX < (_int_or_none(res.get("total")) or 0)
+    if not found[1] and title:
+        found = _before_pick(ask("domea_sourcing", {"q": title[:50].strip(), "page": 1}).get("items"), item_no)
+    return found
 
 
 def _before_fill(conn, x_user, row, guess=None):
@@ -530,10 +542,10 @@ def curation_writer(conn):
 
 @app.post("/api/curation/before")
 def curation_before():
-    """전/후 시트가 원본이 빈 기록을 열 때 — 이 사람 신호·캐시, 그래도 없으면 도매매 검색(상품번호)으로
+    """전/후 시트가 원본이 빈 기록을 열 때 — 이 사람 신호·캐시, 그래도 없으면 공급사 상품 목록·도매매 검색으로
     원본명·썸네일을 찾아 기록에 채운다(한 번 채우면 다음부터 목록에 실려 온다).
     스크립트는 {missing:true} 로 원본 사진이 빈 번호를 묻고, 기억해 둔 주소를 {item_no, before_image} 로 하나씩 채운다(빈칸만).
-    {item_no, fix:true} = 잘못 들어간 «전» 사진 바로잡기 — 서버가 도매매에서 그 번호의 원본을 직접 찾았을 때만 바꾼다."""
+    {item_no, fix:true, supplier_id?} = 잘못 들어간 «전» 사진 바로잡기 — 서버가 그 번호의 원본을 직접 찾았을 때만 바꾼다."""
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     x_user = user_key()
@@ -548,7 +560,10 @@ def curation_before():
         if item_no and data.get("fix") is True:
             if not rate_ok(conn, x_user, "curation_before", 20, 60):
                 return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
-            image = _before_guess(conn, x_user, item_no, signals=False)[1] or _before_supplier(conn, x_user, item_no)[1]
+            row = conn.execute("SELECT supplier_id, before_title FROM curation_logs WHERE x_user=? AND item_no=? ORDER BY supplier_id='', id DESC",
+                               (x_user, item_no)).fetchone()
+            image = row and (_before_guess(conn, x_user, item_no, signals=False)[1] or _before_supplier(
+                conn, x_user, item_no, _text(data.get("supplier_id"), 64).strip() or row["supplier_id"], row["before_title"])[1])
             done = conn.execute("UPDATE curation_logs SET before_image=? WHERE x_user=? AND item_no=?",
                                 (image, x_user, item_no)).rowcount if image else 0
             conn.commit()
@@ -567,7 +582,7 @@ def curation_before():
         guess = _before_guess(conn, x_user, row["item_no"])
         if not ((row["before_title"] or guess[0]) and (row["before_image"] or guess[1])) \
                 and rate_ok(conn, x_user, "curation_before", 20, 60):
-            found = _before_supplier(conn, x_user, row["item_no"])
+            found = _before_supplier(conn, x_user, row["item_no"], row["supplier_id"], row["before_title"] or guess[0])
             guess = (guess[0] or found[0], guess[1] or found[1])
         row = _before_fill(conn, x_user, row, guess)
         return jsonify(ok=True, before_title=row["before_title"], before_image=row["before_image"])
@@ -1150,6 +1165,7 @@ def curation_send_queue_ack():
             why = _market_notes({m: v.get("note") for m, v in raw_markets.items()
                                  if isinstance(v, dict) and not markets.get(m)})
             notes = "; ".join("%s %s" % (m, why[m]) for m in raw_markets if m in why)
+            cleanup_full_seen(conn, x_user, {m: raw_markets[m].get("note") for m in why})
             count, all_sent = 0, []
             for row in conn.execute("SELECT id, item_no, sent_markets, market_notes FROM curation_logs WHERE " + where, args).fetchall():
                 merged = _market_dict(_json(row["sent_markets"]))

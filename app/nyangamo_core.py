@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "33f74f9c404e"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "bad730445a2b"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -343,6 +343,7 @@ CREATE TABLE IF NOT EXISTS cleanup_plan (
     confirmed       INTEGER NOT NULL DEFAULT 0,      -- 사용자가 미리보기를 보고 [이대로 지우기 시작]
     last_json       TEXT NOT NULL DEFAULT '',
     registered_json TEXT NOT NULL DEFAULT '',
+    limits_json     TEXT NOT NULL DEFAULT '',        -- 마켓이 막아서 알게 된 «실제 한도» {마켓: {n, since, full}}
     updated_at      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (x_user, biz)
 );
@@ -722,6 +723,10 @@ def migrate(conn):
     setup_cols = [row["name"] for row in conn.execute("PRAGMA table_info(speedgo_setup)").fetchall()]
     if setup_cols and "contact_json" not in setup_cols:
         conn.execute("ALTER TABLE speedgo_setup ADD COLUMN contact_json TEXT NOT NULL DEFAULT ''")
+        conn.commit()
+    clean_cols = [row["name"] for row in conn.execute("PRAGMA table_info(cleanup_plan)").fetchall()]
+    if clean_cols and "limits_json" not in clean_cols:
+        conn.execute("ALTER TABLE cleanup_plan ADD COLUMN limits_json TEXT NOT NULL DEFAULT ''")
         conn.commit()
     run_cols = [row["name"] for row in conn.execute("PRAGMA table_info(schedule_runs)").fetchall()]
     for name, ddl in (("beat_at", "INTEGER NOT NULL DEFAULT 0"), ("stop_at", "INTEGER NOT NULL DEFAULT 0"),

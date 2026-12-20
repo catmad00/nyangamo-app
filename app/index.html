@@ -1228,6 +1228,7 @@
   .cb-num{font-size:10.5px; font-weight:700; color:var(--muted); white-space:nowrap; min-width:12.5ch; text-align:right}
   .cbar.full .cb-num{color:var(--bad-ink)}
   .cb-trim{font-size:9.5px; font-weight:800; color:var(--warn-ink); text-align:right; white-space:nowrap}
+  .cb-auto{grid-column:2 / -1; font-size:10.5px; font-weight:700; color:var(--muted); text-align:right}
   .cleanlast{margin:8px 0 0; font-size:11.5px; font-weight:700; color:var(--muted); line-height:1.5}
   .asklist{margin:10px 0 0; padding:0; list-style:none; font-size:var(--fs-sub); font-weight:700; line-height:1.9}
   .asknote{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px; margin:8px 0 0; font-size:var(--fs-sub); color:var(--muted)}
@@ -2287,6 +2288,10 @@
       <input id="cCount" aria-labelledby="cCountLbl" type="number" inputmode="numeric" min="10" max="500" step="10">
       <span class="unit">개</span>
     </div>
+    <div class="field">
+      <span class="lbl2" id="cAutoLbl">한도 자동 맞춤<span>마켓이 막으면 한도를 스스로 낮추고, 괜찮으면 다시 올려요</span></span>
+      <button class="switch" id="cAuto" type="button" role="switch" aria-checked="false" aria-labelledby="cAutoLbl"></button>
+    </div>
     <p class="sublbl">마켓별 — 켜면 오래된 상품도 지워요</p>
     <div id="cMks">
     <div class="field cmk" id="cMk_smartstore">
@@ -2340,6 +2345,10 @@
     <h3 id="cleanAskTitle">세트마다 오래되고 안 팔린 상품을 지울까요?</h3>
     <p class="desc" id="cleanAskText"></p>
     <ul class="asklist" id="cleanAskList"></ul>
+    <div class="field">
+      <span class="lbl2" id="cleanAskAutoLbl">한도 자동 맞춤<span>마켓이 막으면 한도를 스스로 낮춰 더 지울 수 있어요</span></span>
+      <button class="switch" id="cleanAskAuto" type="button" role="switch" aria-checked="false" aria-labelledby="cleanAskAutoLbl"></button>
+    </div>
     <p class="asknote" id="cleanAskNote"><span>한도가 다르면 먼저 고쳐 주세요.</span><button class="btn ghost small" id="cleanAskFix" type="button">한도 고치기</button></p>
     <p class="msg warn">지운 상품은 되돌릴 수 없어요.</p>
     <div class="actions"><button class="btn ghost" id="cleanAskNo" type="button">취소</button><button class="btn" id="cleanAskYes" type="button">켜기</button></div>
@@ -2605,7 +2614,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "33f74f9c404e";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "bad730445a2b";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3128,7 +3137,7 @@
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend"
     + " spShop spPhone spAs setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate guideAsk guideRun guideGo guideSkip"
-    + " cMode cPct cMax cCount cleanSave").split(" ");
+    + " cMode cPct cMax cCount cAuto cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
   var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
   // 마켓 전송 중에 잠깐 막는 것 — 피클이 같은 스피드고 로그인으로 하는 일들
@@ -5422,11 +5431,11 @@
   // ---------- ④-0b 공간 확보 (api/cleanup) ----------
   var CLEAN_MARKETS = ["smartstore", "coupang", "elevenst", "lotteon", "iac", "gmkt"];
   var CLEAN_SHORT = { smartstore: "스스", coupang: "쿠팡", elevenst: "11번가", lotteon: "롯데ON", iac: "옥션", gmkt: "G마켓" };
-  var space = { data: null, busy: false, n: 0, draft: {}, touched: {}, ask: null, back: false, wait: null, timer: 0 };
+  var space = { data: null, busy: false, n: 0, draft: {}, touched: {}, auto: false, ask: null, bars: null, back: false, wait: null, timer: 0 };
   var CLEAN_WAIT_MS = 15000;
 
   function spaceAdopt(d) {
-    if (d && d.ok && d.plan) space.data = d;
+    if (d && d.ok && d.user_plan) space.data = d;
     var last = space.data && space.data.last;
     if (space.wait && last && Number(last.at) !== space.wait.at) {      // 피클이 지우고 report 를 올렸다
       space.wait = null;
@@ -5468,12 +5477,13 @@
 
   function cleanOnList(plan) { return CLEAN_MARKETS.filter(function (m) { return (plan.markets[m] || {}).on; }); }
   function cleanPlanText(d) {
-    var on = cleanOnList(d.plan);
+    var on = cleanOnList(d.user_plan);
     return (d.on ? "" : "켜면 ") + "판매중지 · 전송실패" + (!on.length ? "만 지워요"
       : " + 오래된 상품: " + on.map(function (m) { return CLEAN_SHORT[m]; }).join("·")
-        + (d.plan.mode === "count" ? ", " + fmt(d.plan.count) + "개씩" : ", " + d.plan.pct + "%부터"));
+        + (d.user_plan.mode === "count" ? ", " + fmt(d.user_plan.count) + "개씩" : ", " + d.user_plan.pct + "%부터"));
   }
 
+  var CLEAN_AUTO = "실제 한도(자동)";
   function cleanBarRow(b, use) {
     var limit = Math.max(1, Number(b.limit) || 1), reg = b.registered;
     var row = el("div", "cbar" + (reg == null ? "" : reg >= limit ? " full" : reg > limit * 0.9 ? " near" : ""));
@@ -5490,6 +5500,7 @@
     row.appendChild(track);
     row.appendChild(el("span", "cb-num mono", (reg == null ? "—" : fmt(reg)) + " / " + fmt(b.limit)));
     row.appendChild(el("span", "cb-trim mono", !use || !b.on ? "" : Number(b.trim) > 0 ? "−" + fmt(b.trim) : "삭제"));   // 칸은 늘 둬서 막대 길이를 맞춘다
+    if (b.auto) row.appendChild(el("span", "cb-auto", CLEAN_AUTO));
     return row;
   }
 
@@ -5526,7 +5537,7 @@
       space.busy = false;
       if (data && data.ok) { spaceAdopt(data); if (done) done(data); return; }
       renderCleanup();
-      if (data && data.code === "NEED_AGREE") { openCleanAsk(data.plan, data.bars, true); return; }
+      if (data && data.code === "NEED_AGREE") { openCleanAsk(data.plan, data.bars_both, true); return; }
       toast(clean(data && (data.hint || data.error)) || "저장하지 못했습니다.");
     });
   }
@@ -5539,26 +5550,32 @@
   }
   function askCleanup() {
     loadCleanup().then(function (ok) {
-      if (ok) openCleanAsk(space.data.plan, space.data.bars, false);
+      if (ok) openCleanAsk(space.data.user_plan, space.data.bars_both, false);
       else toast("지금 설정을 읽지 못했어요 — 잠시 뒤 다시 눌러 주세요.");
     });
   }
+  // 묻는 계획은 사용자가 적은 값(실제 한도가 아니다) — 그대로 되보내 저장하므로
   function openCleanAsk(plan, bars, wider) {
-    var on = cleanOnList(plan), list = $("cleanAskList");
-    space.ask = plan;
+    space.ask = JSON.parse(JSON.stringify(plan));
+    space.bars = bars;
+    paintCleanAsk();
+    $("cleanAskYes").textContent = wider ? "이대로 저장" : "켜기";
+    $("cleanAskSheet").classList.add("open");
+    $("cleanAskNo").focus();
+  }
+  function paintCleanAsk() {
+    var plan = space.ask, on = cleanOnList(plan), list = $("cleanAskList");
+    $("cleanAskAuto").setAttribute("aria-checked", plan.auto ? "true" : "false");
     $("cleanAskText").textContent = "판매중지(주문 없는 것)와 전송실패는 모든 마켓에서 지워요. " + (!on.length ? "오래된 상품은 켠 마켓이 없어 지우지 않아요."
       : plan.mode === "count" ? "오래된 상품(주문 없는 것)은 아래 마켓에서 세트마다 " + fmt(plan.count) + "개씩 지워요."
         : "오래된 상품(주문 없는 것)은 아래 마켓에서 등록 한도의 " + plan.pct + "%를 넘은 만큼, 한 번에 마켓당 최대 " + fmt(plan.max) + "개까지 지워요.");
     list.innerHTML = "";
-    bars.forEach(function (b) {
+    space.bars[plan.auto ? "auto" : "manual"].forEach(function (b) {
       if (!b.on) return;
       list.appendChild(el("li", null, CLEAN_SHORT[b.market] + " " + (b.registered == null ? "한도 " + fmt(b.limit) + " → 세트 때 세요"
-        : fmt(b.registered) + " / " + fmt(b.limit) + " → " + (b.trim > 0 ? "최대 " + fmt(b.trim) + "개" : "이번엔 없음"))));
+        : fmt(b.registered) + " / " + fmt(b.limit) + (b.auto ? " · " + CLEAN_AUTO : "") + " → " + (b.trim > 0 ? "최대 " + fmt(b.trim) + "개" : "이번엔 없음"))));
     });
     $("cleanAskNote").hidden = !on.length;
-    $("cleanAskYes").textContent = wider ? "이대로 저장" : "켜기";
-    $("cleanAskSheet").classList.add("open");
-    $("cleanAskNo").focus();
   }
   function closeCleanAsk() { $("cleanAskSheet").classList.remove("open"); }
   function agreeCleanup() {
@@ -5594,31 +5611,40 @@
     $("cMaxRow").hidden = !ratio;
     $("cCountRow").hidden = ratio;
   }
+  function paintCleanAuto() {
+    $("cAuto").setAttribute("aria-checked", space.auto ? "true" : "false");
+    space.data.bars_both[space.auto ? "auto" : "manual"].forEach(function (b) {
+      var off = $("cMk_" + b.market).classList.contains("nolink"), at = b.auto && new Date(b.auto.at * 1000);
+      $("cUse_" + b.market).textContent = off ? "연결 안 됨" : !at ? "등록 한도"
+        : CLEAN_AUTO + " " + fmt(b.limit) + " · 스피드고 밖 약 " + fmt(b.auto.outside) + "개 · " + (at.getMonth() + 1) + "/" + at.getDate() + " 맞춤";
+    });
+  }
   function paintCleanMarket(m) {
     $("cOn_" + m).setAttribute("aria-checked", space.draft[m] ? "true" : "false");
   }
 
   function openCleanSheet() {
     if (!space.data) return;
-    var plan = space.data.plan;
+    var plan = space.data.user_plan;
     $("cMode").value = plan.mode;
     $("cPct").value = String(plan.pct);
     $("cMax").value = String(plan.max);
     $("cCount").value = String(plan.count);
     space.back = false;
     space.touched = {};
+    space.auto = plan.auto;
     var used = space.data.used || [];
     CLEAN_MARKETS.forEach(function (m) {
       var mk = plan.markets[m] || {}, off = used.length && used.indexOf(m) < 0;      // 어느 마켓을 쓰는지 모르면 흐리게 하지 않는다
       space.draft[m] = !!mk.on;
       $("cLim_" + m).value = String(mk.limit || "");
       $("cMk_" + m).classList.toggle("nolink", !!off);
-      $("cUse_" + m).textContent = off ? "연결 안 됨" : "등록 한도";
       paintCleanMarket(m);
     });
     CLEAN_MARKETS.slice().sort(function (a, b) { return (used.indexOf(b) >= 0) - (used.indexOf(a) >= 0); })
       .forEach(function (m) { $("cMks").appendChild($("cMk_" + m)); });
     paintCleanMode();
+    paintCleanAuto();
     $("cleanMsg").hidden = true;
     $("cleanSheet").classList.add("open");
   }
@@ -5632,7 +5658,7 @@
   function saveCleanSheet() {
     var msg = $("cleanMsg");
     function bad(text) { msg.hidden = false; msg.className = "msg bad"; msg.textContent = text; }
-    var plan = { mode: $("cMode").value === "count" ? "count" : "ratio", markets: {} };
+    var plan = { mode: $("cMode").value === "count" ? "count" : "ratio", auto: space.auto, markets: {} };
     plan.pct = cleanInt("cPct", 50, 100);
     plan.max = cleanInt("cMax", 1, 5000);
     plan.count = cleanInt("cCount", 10, 500, 10);
@@ -10555,6 +10581,8 @@
   $("cleanNow").addEventListener("click", cleanNow);
   $("cleanSet").addEventListener("click", openCleanSheet);
   $("cMode").addEventListener("change", paintCleanMode);
+  $("cAuto").addEventListener("click", function () { space.auto = !space.auto; paintCleanAuto(); });
+  $("cleanAskAuto").addEventListener("click", function () { space.ask.auto = !space.ask.auto; paintCleanAsk(); });
   CLEAN_MARKETS.forEach(function (m) {
     $("cOn_" + m).addEventListener("click", function () { space.touched[m] = true; space.draft[m] = !space.draft[m]; paintCleanMarket(m); });
   });

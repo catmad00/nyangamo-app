@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import filecmp
 import glob
 import json
 import os
@@ -635,17 +636,28 @@ def gift_waiting(work: Work, state: dict, no: str = "") -> str:
 
 
 def original_image(no: str) -> str:
-    """사은품을 얹지 않은 원본 — 지금 세트, 없으면 앞 세트 폴더 중 최근 것. 없으면 빈 글."""
+    """사은품을 얹거나 여백을 자르지 않은 원본 — 지금 세트, 없으면 앞 세트 폴더 중 최근 것. 없으면 빈 글."""
     from make_thumb_gift import is_composed
     work = current()
     found = sorted(glob.glob(os.path.join(glob.escape(ROOT), "*", LAYOUT["image"].format(no=no))), key=os.path.getmtime, reverse=True)
     return next((f for f in ([work.path("image", no)] if work else []) + found if whole_image(f) and not is_composed(f)), "")
 
 
+def has_room(no: str, path: str, work: Work | None) -> bool:
+    """여백을 두고 새로 만든 그림인가 — 그 그림이 있는 세트의 기록. 기록이 없으면 아니다(예전 그림을 자르면 본품이 잘린다)."""
+    folder = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    home = Work(folder)
+    if os.path.abspath(path) != os.path.abspath(home.path("image", no)):          # 폴더 밖 파일은 지금 세트에 넣은 그림과 같을 때만
+        if not work or not all(map(os.path.isfile, (path, work.path("image", no)))) or not filecmp.cmp(path, work.path("image", no), shallow=False):
+            return False
+        home = work
+    return (home.load().get("room") or {}).get(no) is True
+
+
 def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[str, dict]:
     """올릴 대표이미지 → (파일, 가공 기록). 고른 사은품이 있으면 원본에 얹은 새 파일, 없으면 원본을 1000×1000 JPG 로만 바꾼 새 파일.
 
-    path 가 비었거나 이미 얹은 그림이면 원본을 찾는다. 얹지 못하면 멈춘다 — 원본을 대신 올리지 않는다.
+    path 가 비었거나 이미 얹은(여백을 자른) 그림이면 원본을 찾는다. 여백을 두고 만든 그림이면 둘레를 잘라 꽉 채운다. 얹지 못하면 멈춘다 — 원본을 대신 올리지 않는다.
     """
     from make_thumb_gift import ThumbError, compose, is_composed, plain
     if not path or is_composed(path):
@@ -655,21 +667,22 @@ def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[
     row = _app_record(no, app)
     photo = photo or gift_photo(no, row, app)
     work = current(app)
+    room = has_room(no, path, work)
     if work and no in (work.load().get("nos") or []) and whole_image(path) and not os.path.exists(work.path("image", no)):
-        add_image(work, no, path)                        # 폴더 밖에서 바로 온 그림 — 원본을 남기고 «기록 없음»으로 센다
+        add_image(work, no, path, room=room)             # 폴더 밖에서 바로 온 그림 — 원본을 남기고 «기록 없음»으로 센다
     folder, name = os.path.split(os.path.abspath(path))
     out = os.path.join(os.path.dirname(folder), LAYOUT["thumb"].format(no=no)) if os.path.basename(folder) == "final" \
         else os.path.join(folder, f"{os.path.splitext(name)[0]}.{'gift' if photo else 'up'}.jpg")
     try:
         if photo:
             look = app("GET", "api/settings").get("settings") or {}          # 못 읽으면 기본 모양으로
-            return compose(path, photo, out, **{k: look.get(f"gift_photo_{k}") for k in ("size", "pos", "theme")}), row
+            return compose(path, photo, out, **{k: look.get(f"gift_photo_{k}") for k in ("size", "pos", "theme")}, room=room), row
     except ThumbError as exc:
         raise Halt(EXIT_USAGE, f"{no} 사은품 합성 실패 — {exc}") from None
-    if not os.path.isfile(path) or open(path, "rb").read(3) == b"\xff\xd8\xff":     # 없는 파일은 업로드가 알린다 · 이미 JPG 면 그대로
+    if not os.path.isfile(path) or (not room and open(path, "rb").read(3) == b"\xff\xd8\xff"):     # 없는 파일은 업로드가 알린다 · 이미 JPG 면 그대로
         return path, row
     try:        # 사은품이 없어도 JPG 로 — Flow 는 1024 PNG 를 준다(지침 §4.1 · 피클 시험). 못 바꾸면 예전처럼 그대로 올린다
-        return plain(path, out), row
+        return plain(path, out, room), row
     except ThumbError:
         return path, row
 
@@ -1028,6 +1041,14 @@ def _pay(work: Work, nos: list[str]) -> None:
 
 
 # ---- 이미지 · 상품명 -----------------------------------------------------------
+def room_on() -> bool:
+    """지금 만드는 대표이미지에 둘레 여백이 있나 — 지침(guides/set-next.md ## room)의 값. 없거나 모르는 값이면 아니다."""
+    try:
+        return next_guide().get("room") == ["on"]
+    except Halt:
+        return False
+
+
 def run_image(work: Work, no: str, out: str | None, cmd: list[str], sleep=time.sleep) -> int:
     """감싼 명령을 그대로 돌린다 — 종료코드도 그대로. 실패해도 상품 실패로 단정하지 않는다(다시 만들면 된다).
     자체 AI 는 장 사이 OWN_GAP 초(여러 개를 동시에 불러도 차례로 띄운다) · 쿨타임 문구로 실패하면 기다렸다 다시."""
@@ -1061,7 +1082,7 @@ def run_image(work: Work, no: str, out: str | None, cmd: list[str], sleep=time.s
     return code
 
 
-def add_image(work: Work, no: str, made: str, engine: str = "") -> None:
+def add_image(work: Work, no: str, made: str, engine: str = "", room: bool = False) -> None:
     to = work.path("image", no)
     if os.path.abspath(made) != os.path.abspath(to):
         os.makedirs(os.path.dirname(to), exist_ok=True)
@@ -1069,7 +1090,10 @@ def add_image(work: Work, no: str, made: str, engine: str = "") -> None:
         shutil.copyfile(made, tmp)
         os.replace(tmp, to)
 
+    room = room or engine in ("flow", "own") and room_on()             # 크롭·어디서 왔는지 모르는 그림엔 여백이 없다
+
     def change(state):
+        state.setdefault("room", {})[no] = room
         if engine:
             state.setdefault("engine", {})[no] = engine
             if no not in (state.get("arrived") or {}):         # Flow 가 내려받은 때가 그 상품 이미지의 끝이다

@@ -875,6 +875,7 @@ def setup_prefs():
 #   GET  api/cleanup               → 켜짐·확인·계획·등록 수·마지막 결과·막대(bars)
 #   POST api/cleanup/prefs         {on?, plan?, agreed?}  범위 검사 · 확인 창에서 [켜기](on+agreed)를 눌러야 confirmed=true —
 #                                  그 전엔 켜져 있어도 지우지 않는다. 확인한 계획을 넓히려면 다시 확인(409 NEED_AGREE)
+#   plan 의 limit = 계산에 쓰는 값(한도 자동 맞춤이 켜져 있으면 실제 한도) · user_plan 의 limit = 사용자가 적은 값
 #   POST api/cleanup/report        스크립트 출력 JSON 그대로(16KB) — registered·last 를 화이트리스트로 다시 짠다
 #   흐름은 guides/speedgo-curation-rules.md «세트 시작 전 공간 확보»
 # --------------------------------------------------------------------------
@@ -901,12 +902,20 @@ CLEANUP_PLAN_FIELDS = {
     "max": (lambda v: _cleanup_int(v, 1, 5000), "마켓당 최대는 1~5000 정수입니다."),
     "count": (lambda v: _cleanup_int(v, 10, 500, 10), "개수는 10~500, 10 단위입니다."),
 }
+# 마켓이 «등록 개수가 찼다»고 거절한 글(숫자·계정명은 바뀐다) — 여기 없는 마켓·문구는 개수 한도인지 몰라 배우지 않는다
+_ESM_FULL = r"최대\s*판매수량\s*정책을\s*위반"
+CLEANUP_FULL_RE = {"smartstore": re.compile(r"^\s*limit_full\b|상품\s*등록\s*한도를\s*초과"),
+                   "elevenst": re.compile(r"^\s*limit_full\b|판매\s*중인\s*상품은\s*최대\s*[\d,]+\s*개까지"),
+                   "iac": re.compile(r"^\s*limit_full\b|" + _ESM_FULL), "gmkt": re.compile(r"^\s*limit_full\b|" + _ESM_FULL)}
+CLEANUP_FULL_FRESH = 2 * 3600       # 거절 뒤 이 안에 센 수만 «막힌 그때의 등록 수»로 본다
+CLEANUP_CLOCK_SLACK = 60            # 세는 기기와 이 서버의 시계 차이
+CLEANUP_GROW_SEC = 7 * 86400        # 이만큼 거절이 없으면 한도의 2%씩 다시 올려 본다
 
 
-def cleanup_plan_from(raw, used=()):
-    """저장된 계획 → 기본값을 채운 모양(틀린 칸은 기본값). used = 스위치를 한 번도 안 만졌을 때 켠 것으로 보여 줄 마켓."""
+def cleanup_plan_from(raw, used=(), auto=False):
+    """저장된 계획 → 기본값을 채운 모양(틀린 칸은 기본값). used·auto = 스위치를 한 번도 안 만졌을 때 켠 것으로 보여 줄 마켓·한도 자동 맞춤."""
     raw = raw if isinstance(raw, dict) else {}
-    plan = {}
+    plan = {"auto": raw["auto"] if isinstance(raw.get("auto"), bool) else auto}
     for name, (check, _msg) in CLEANUP_PLAN_FIELDS.items():
         value = check(raw.get(name)) if name in raw else None
         plan[name] = CLEANUP_PLAN_DEFAULT[name] if value is None else value
@@ -920,11 +929,74 @@ def cleanup_plan_from(raw, used=()):
     return plan
 
 
-def _cleanup_plan_input(raw, current):
-    """POST 로 받은 계획(보낸 칸만)을 current 위에 얹는다 — (계획, 오류문)."""
-    if not isinstance(raw, dict) or set(raw) - (set(CLEANUP_PLAN_FIELDS) | {"markets"}):
-        return None, "plan 은 {mode, pct, max, count, markets} 만 받습니다."
+def cleanup_learned(limits, market, limit, ts):
+    """이 마켓의 실제 한도 (값, 맞춘 때) — 거절 없이 7일이 지날 때마다 한도의 2%씩 올려 보고, 사용자 한도에 닿으면 None."""
+    rec = limits.get(market) or {}
+    if not rec.get("n"):
+        return None
+    steps = max(0, ts - rec["since"]) // CLEANUP_GROW_SEC
+    value = rec["n"] + steps * -(-limit // 50)
+    return (value, rec["since"] + steps * CLEANUP_GROW_SEC) if value < limit else None
+
+
+def cleanup_effective(plan, limits, ts):
+    """계산에 쓰는 계획(스크립트에 주는 모양) — 한도 자동 맞춤이 켜져 있으면 limit 자리에 실제 한도를 넣는다."""
+    out = {k: v for k, v in plan.items() if k != "auto"}
+    out["markets"] = {}
+    for key, m in plan["markets"].items():
+        got = cleanup_learned(limits, key, m["limit"], ts) if plan["auto"] else None
+        out["markets"][key] = dict(m, limit=got[0] if got else m["limit"])
+    return out
+
+
+def _cleanup_limits(row):
+    """저장된 {마켓: {n 실제 한도, since 맞춘 때, full 마지막 개수 거절}}."""
+    raw = _json(row["limits_json"]) if row else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def cleanup_full_seen(conn, x_user, notes):
+    """전송 결과 {마켓: 거절 글} — 개수 한도로 막힌 마켓을 적어 둔다. 실제 한도는 그 뒤에 센 등록 수로 정한다(cleanup_learn)."""
+    full = [m for m, note in notes.items() if m in CLEANUP_FULL_RE and CLEANUP_FULL_RE[m].search(_text(note, 300))]
+    if not full:
+        return
+    row, ts = _cleanup_row(conn, x_user), now()
+    limits, plan = _cleanup_limits(row), cleanup_plan_from(_json(row["plan_json"]) if row else None)
+    for m in full:
+        got = cleanup_learned(limits, m, plan["markets"][m]["limit"], ts)
+        limits[m] = dict({"n": got[0]} if got else {}, since=ts, full=ts)      # 막혔으니 7일을 다시 센다
+    _cleanup_write(conn, x_user, limits_json=json.dumps(limits))
+
+
+def cleanup_learn(limits, plan, counts, gone, counted, ts):
+    """새로 센 등록 수로 실제 한도를 맞춘다 — 거절 바로 뒤에 센 수면 그 수로, 알던 것보다 많이 올라가 있으면 올린다.
+
+    gone = 이번 보고에서 지운 마켓(거절 때의 수가 아니다) · counted = 센 때."""
+    out = {m: dict(rec) for m, rec in limits.items()}
+    for m, rec in out.items():
+        if m in gone:
+            rec.pop("full", None)
+        limit, reg, full = plan["markets"][m]["limit"], counts.get(m), rec.get("full")
+        got = cleanup_learned(limits, m, limit, ts)
+        if not reg or counted < (full or rec["since"]) - CLEANUP_CLOCK_SLACK:
+            continue
+        if full and counted - full <= CLEANUP_FULL_FRESH and reg * 2 >= limit:
+            rec.update(n=reg, since=ts)
+            del rec["full"]
+        elif got and reg > got[0]:
+            rec.update(n=reg, since=ts)
+    return out
+
+
+def _cleanup_plan_input(raw, current, using):
+    """POST 로 받은 계획(보낸 칸만)을 current 위에 얹는다 — (계획, 오류문). using = 지금 계산에 쓰는 계획."""
+    if not isinstance(raw, dict) or set(raw) - (set(CLEANUP_PLAN_FIELDS) | {"markets", "auto"}):
+        return None, "plan 은 {mode, pct, max, count, auto, markets} 만 받습니다."
     plan = json.loads(json.dumps(current))
+    if "auto" in raw:
+        if not isinstance(raw["auto"], bool):
+            return None, "한도 자동 맞춤은 true/false 입니다."
+        plan["auto"] = raw["auto"]
     for name, (check, msg) in CLEANUP_PLAN_FIELDS.items():
         if name in raw:
             value = check(raw[name])
@@ -946,7 +1018,9 @@ def _cleanup_plan_input(raw, current):
                 limit = _cleanup_int(m["limit"], 1, 100000)
                 if limit is None:
                     return None, "%s 한도는 1~100000 정수입니다." % CLEANUP_LABELS[key]
-                plan["markets"][key]["limit"] = limit
+                # 앞 판 화면은 plan 을 그대로 되보낸다(auto 를 모른다) — 실제 한도가 사용자 한도로 저장되지 않게
+                if "auto" in raw or limit != using["markets"][key]["limit"]:
+                    plan["markets"][key]["limit"] = limit
     return plan, None
 
 
@@ -979,10 +1053,11 @@ def cleanup_last_from(report, ts):
             "failed": failed}
 
 
-def cleanup_bars(plan, registered):
-    out = []
+def cleanup_bars(user_plan, registered, limits=None):
+    out, ts = [], now()
+    plan = cleanup_effective(user_plan, limits or {}, ts)
     for key in CLEANUP_MARKETS:
-        m = plan["markets"][key]
+        m, user = plan["markets"][key], user_plan["markets"][key]["limit"]
         reg = registered.get(key)
         # 스크립트와 같은 셈 — 남길 수 = ceil(한도 × pct / 100)
         keep = -(-m["limit"] * plan["pct"] // 100) if plan["mode"] == "ratio" else None
@@ -993,8 +1068,15 @@ def cleanup_bars(plan, registered):
         # 공간 확보를 쓰면 한도 근처가 평상시다 — 등록이 막히는 한도 이상(full)만 경고, 지울 게 있으면 trim
         state = ("unknown" if reg is None else "full" if reg >= m["limit"] else "trim" if trim else "ok")
         out.append({"market": key, "label": CLEANUP_LABELS[key], "on": m["on"], "registered": reg,
-                    "limit": m["limit"], "keep": keep, "trim": trim, "state": state})
+                    "limit": m["limit"], "keep": keep, "trim": trim, "state": state,
+                    # 실제 한도를 쓰는 마켓만 — 스피드고가 모르는 상품 수 · 맞춘 때
+                    "auto": {"outside": user - m["limit"], "at": cleanup_learned(limits, key, user, ts)[1]} if m["limit"] < user else None})
     return out
+
+
+def _cleanup_bars_both(plan, registered, limits):
+    """확인 창의 «한도 자동 맞춤» 스위치를 켰을 때·껐을 때의 막대."""
+    return {name: cleanup_bars(dict(plan, auto=auto), registered, limits) for name, auto in (("auto", True), ("manual", False))}
 
 
 def _cleanup_stored(plan, given, stored, agreed):
@@ -1004,14 +1086,18 @@ def _cleanup_stored(plan, given, stored, agreed):
         told = ((given.get("markets") or {}).get(key) or {}).get("on")
         if not (isinstance((had.get(key) or {}).get("on"), bool) or (m["on"] if agreed else isinstance(told, bool))):
             del m["on"]
+    if agreed and "auto" not in given:             # 이 스위치를 못 본 확인(앞 판 화면)은 자동 맞춤에 동의한 게 아니다
+        plan["auto"] = False
+    elif "auto" not in given and "auto" not in (stored or {}):
+        del plan["auto"]
     return json.dumps(plan, ensure_ascii=False)
 
 
 def _cleanup_wider(old, new):
-    """새 계획이 더 많이 지울 수 있나 — 마켓을 더 켬 · 한도·비율을 낮춤 · 한 번에 지울 수를 늘림 · 방식을 바꿈."""
+    """새 계획이 더 많이 지울 수 있나 — 한도 자동 맞춤을 켬 · 마켓을 더 켬 · 한도·비율을 낮춤 · 한 번에 지울 수를 늘림 · 방식을 바꿈."""
     on = [k for k in CLEANUP_MARKETS if new["markets"][k]["on"]]
     more = ("count",) if new["mode"] == "count" else ("max",)
-    return any(not old["markets"][k]["on"] or new["markets"][k]["limit"] < old["markets"][k]["limit"] for k in on) or bool(on) and (
+    return new["auto"] and not old["auto"] or any(not old["markets"][k]["on"] or new["markets"][k]["limit"] < old["markets"][k]["limit"] for k in on) or bool(on) and (
         new["mode"] != old["mode"] or new["mode"] == "ratio" and new["pct"] < old["pct"] or any(new[k] > old[k] for k in more))
 
 
@@ -1029,7 +1115,7 @@ def _cleanup_row(conn, x_user):
 def cleanup_summary(row):
     """예약 실행(api/load · api/schedule · 내보내기)이 읽는 요약."""
     return {"on": bool(row and row["enabled"]), "confirmed": bool(row and row["enabled"] and row["confirmed"]),
-            "plan": cleanup_plan_from(_json(row["plan_json"]) if row else None)}
+            "plan": cleanup_effective(cleanup_plan_from(_json(row["plan_json"]) if row else None), _cleanup_limits(row), now())}
 
 
 def cleanup_view(conn, x_user):
@@ -1038,11 +1124,13 @@ def cleanup_view(conn, x_user):
     reg = (_json(row["registered_json"]) if row else None) or {}
     registered = _cleanup_counts(reg.get("counts"))
     used = cleanup_used(conn, x_user, registered)
-    if not out["confirmed"]:                       # 확인 창에 보일 기본값 — 이미 확인한 계획은 저절로 넓히지 않는다
-        out["plan"] = cleanup_plan_from(_json(row["plan_json"]) if row else None, used)
-    out.update(ok=True, used=used, registered=registered, registered_at=int(reg.get("at") or 0),
+    raw, limits = _json(row["plan_json"]) if row else None, _cleanup_limits(row)
+    # 확인 창에 보일 기본값(쓰는 마켓·자동 맞춤 켬) — 이미 확인한 계획은 저절로 넓히지 않는다
+    plan = cleanup_plan_from(raw) if out["confirmed"] else cleanup_plan_from(raw, used, True)
+    out.update(ok=True, used=used, plan=cleanup_effective(plan, limits, now()), user_plan=plan,
+               bars_both=_cleanup_bars_both(plan, registered, limits), registered=registered, registered_at=int(reg.get("at") or 0),
                last=(_json(row["last_json"]) if row else None) or None,
-               bars=cleanup_bars(out["plan"], registered),
+               bars=cleanup_bars(plan, registered, limits),
                updated_at=int(row["updated_at"] or 0) if row else 0)
     return out
 
@@ -1086,12 +1174,17 @@ def cleanup_prefs():
         agreed = data.get("agreed") is True and data.get("on") is True          # 확인 창에서 본 계획 그대로 켠다
         if "plan" in data or agreed:
             given = data.get("plan", {})
-            plan, err = _cleanup_plan_input(given, view["plan"])
+            plan, err = _cleanup_plan_input(given, view["user_plan"], view["plan"])
             if err:
                 return jsonify(ok=False, code="BAD_REQUEST", field="plan", error=err), 400
-            if view["confirmed"] and not agreed and data.get("on") is not False and _cleanup_wider(view["plan"], plan):
-                return jsonify(ok=False, code="NEED_AGREE", plan=plan, bars=cleanup_bars(plan, view["registered"]),
+            # 한도를 직접 고친 마켓은 실제 한도를 새로 배운다
+            limits = {m: rec for m, rec in _cleanup_limits(row).items()
+                      if plan["markets"][m]["limit"] == view["user_plan"]["markets"][m]["limit"]}
+            if view["confirmed"] and not agreed and data.get("on") is not False and _cleanup_wider(view["user_plan"], plan):
+                return jsonify(ok=False, code="NEED_AGREE", plan=plan, bars=cleanup_bars(plan, view["registered"], limits),
+                               bars_both=_cleanup_bars_both(plan, view["registered"], limits),
                                error="지울 범위가 넓어져요 — 앱을 다시 열어 확인한 뒤 저장해 주세요."), 409
+            cols["limits_json"] = json.dumps(limits)
             cols["plan_json"] = _cleanup_stored(plan, given, _json(row["plan_json"]) if row else None, agreed)
         if "on" in data:
             cols["enabled"] = data["on"]
@@ -1119,13 +1212,17 @@ def cleanup_report():
         if not rate_ok(conn, x_user, "cleanup_report", 30, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
         ts, cols = now(), {}
-        if isinstance(data.get("registered"), dict):
-            counts = _cleanup_counts(data["registered"])
-            if counts:                             # 못 읽은 마켓(로그인 실패 등)은 앞선 값을 둔다
-                row = _cleanup_row(conn, x_user)
-                prev = _cleanup_counts(((_json(row["registered_json"]) if row else None) or {}).get("counts"))
-                counts = dict(prev, **counts)
-                cols["registered_json"] = json.dumps({"counts": counts, "at": ts})
+        row, counts = _cleanup_row(conn, x_user), _cleanup_counts(data.get("registered"))
+        limits = _cleanup_limits(row)
+        if limits:
+            result = cleanup_last_from(data, ts)["result"] if data.get("dry_run") is False else {}
+            counted = _epoch(data.get("checked_at") or data.get("at"))
+            cols["limits_json"] = json.dumps(cleanup_learn(
+                limits, cleanup_plan_from(_json(row["plan_json"])), counts,
+                {m for kind in result.values() for m, n in kind.items() if n}, min(ts, counted or ts), ts))
+        if counts:                                 # 못 읽은 마켓(로그인 실패 등)은 앞선 값을 둔다
+            prev = _cleanup_counts(((_json(row["registered_json"]) if row else None) or {}).get("counts"))
+            cols["registered_json"] = json.dumps({"counts": dict(prev, **counts), "at": ts})
         run = _open_run(conn, x_user)
         if "result" in data and run and run["clean"] == "run":       # 세트 안에서 돈 정리 — 라이브 «삭제» 단계도 끝낸다
             last = cleanup_last_from(data, ts)
