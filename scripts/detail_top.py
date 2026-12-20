@@ -238,7 +238,7 @@ def thumbnail(url: str):
     return Image.alpha_composite(Image.new("RGBA", im.size, (255, 255, 255, 255)), im).convert("RGB")
 
 
-def draw_sheet(tiles: list[tuple[int, object]], path: str) -> None:
+def draw_sheet(tiles: list[tuple[int, object]], path: str, wide: int = TILE, cols: int = COLS) -> None:
     """번호 붙인 축소본을 한 장으로."""
     from PIL import Image, ImageDraw, ImageFont
     from make_top_banner import font_dir
@@ -246,14 +246,14 @@ def draw_sheet(tiles: list[tuple[int, object]], path: str) -> None:
         font = ImageFont.truetype(os.path.join(font_dir(), "Pretendard-Bold.otf"), 24)
     except OSError:
         font = ImageFont.load_default(24)                # 번호만 쓰므로 한글 글꼴이 없어도 된다
-    rows = [tiles[i:i + COLS] for i in range(0, len(tiles), COLS)]
+    rows = [tiles[i:i + cols] for i in range(0, len(tiles), cols)]
     heights = [CAPTION + max(im.height for _, im in row) + GAP for row in rows]
-    sheet = Image.new("RGB", (GAP + min(COLS, len(tiles)) * (TILE + GAP), GAP + sum(heights)), "#cbd5e1")
+    sheet = Image.new("RGB", (GAP + min(cols, len(tiles)) * (wide + GAP), GAP + sum(heights)), "#cbd5e1")
     draw, y = ImageDraw.Draw(sheet), GAP
     for row, height in zip(rows, heights):
         for i, (no, im) in enumerate(row):
-            x = GAP + i * (TILE + GAP)
-            draw.rectangle([x, y, x + TILE - 1, y + CAPTION - 1], fill="#111827")
+            x = GAP + i * (wide + GAP)
+            draw.rectangle([x, y, x + wide - 1, y + CAPTION - 1], fill="#111827")
             draw.text((x + 10, y + 3), str(no), font=font, fill="#ffffff")
             sheet.paste(im, (x, y + CAPTION))
         y += height

@@ -20,6 +20,10 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
     flow-watch --dir 폴더 [--max 280]   Flow 도구가 그림을 내려받는 폴더를 보며 도착할 때마다 · 안 바뀌어도 30초마다(다 온 뒤에도) 작업 화면에 알리고
                     상품마다 도착 시각을 적는다. 올 그림이 남은 동안 공간 확보(켜고 확인한 때만)도 한 조각씩 한다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
     image-done --item-no N --file F [--from crop]   받은 Flow 그림(또는 상세 컷 크롭)을 폴더에 넣고 보고한다
+    goods [--file F]    본품이 있는 자리 적기 — 그림이 다 온 뒤, 이미지를 저장하기 전에 한 번. 눈금 시트를 내고, {"1":[왼쪽,위,오른쪽,아래], …}(0~100)를
+                    넣으면 끝. 사은품이 있으면 본품을 반대쪽으로 조금 옮겨 덜 가리고, 없으면 살짝 확대한다(안 적으면 그대로 쓴다)
+    photos --dir 폴더   그리기에 넣을 사진 만들기 — 폴더의 원본(<번호>.jpg·<번호>__<영어 명칭>.jpg)마다 둘레에 여백을 둔 사본을 작업 폴더에 같은 이름으로
+                    둔다(못 만들면 원본 그대로). Flow 에 올리는 것도, 자체 AI 에 넣는 것도 이 사본이다. 원본은 바뀌지 않는다
     flow-fail --item-no N | --all --reason quota|policy|timeout|login|error|no_tool --note "Flow 가 띄운 문구"
                     Flow 가 막힌 기록 — 이것이 있어야 자체 AI 가 돈다. --all 은 계정이 막힌 때(quota·login)·도구 주소를 못 받은 때(no_tool)만
     image-prompt --item-no N --type "<영어 일반 명칭>" [--size "<크기>"]
@@ -37,7 +41,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import filecmp
 import glob
 import json
 import os
@@ -69,6 +72,8 @@ LAYOUT = {
     "detail_meta": "detail_meta.json",  # 공급사 상세 맨 위 홍보 판정(detail_top.py — 그 칸만 쓴다)
     "detail": "detail/{no}.html",       # 공급사 원본 상세 사본
     "detail_sheet": "detail/sheet_{no}.jpg",
+    "photos": "photos/{no}",            # 그리기에 넣을 여백 둔 사본(photos 명령)
+    "goods_sheet": "goods_{no}.jpg",    # 본품 자리를 적을 시트(goods_box.py)
     "clean": "clean.json",              # 공간 확보 조각들의 기록(speedgo_cleanup.py --progress)
     "clean_plan": "clean_plan.json",
     "clean_stop": "CLEAN_STOP",         # 저장이 시작됐다 — 이 세트에서는 더 지우지 않는다
@@ -636,30 +641,20 @@ def gift_waiting(work: Work, state: dict, no: str = "") -> str:
 
 
 def original_image(no: str) -> str:
-    """사은품을 얹거나 여백을 자르지 않은 원본 — 지금 세트, 없으면 앞 세트 폴더 중 최근 것. 없으면 빈 글."""
+    """사은품을 얹지 않은 원본 — 지금 세트, 없으면 앞 세트 폴더 중 최근 것. 없으면 빈 글."""
     from make_thumb_gift import is_composed
     work = current()
     found = sorted(glob.glob(os.path.join(glob.escape(ROOT), "*", LAYOUT["image"].format(no=no))), key=os.path.getmtime, reverse=True)
     return next((f for f in ([work.path("image", no)] if work else []) + found if whole_image(f) and not is_composed(f)), "")
 
 
-def has_room(no: str, path: str, work: Work | None) -> bool:
-    """여백을 두고 새로 만든 그림인가 — 그 그림이 있는 세트의 기록. 기록이 없으면 아니다(예전 그림을 자르면 본품이 잘린다)."""
-    folder = os.path.dirname(os.path.dirname(os.path.abspath(path)))
-    home = Work(folder)
-    if os.path.abspath(path) != os.path.abspath(home.path("image", no)):          # 폴더 밖 파일은 지금 세트에 넣은 그림과 같을 때만
-        if not work or not all(map(os.path.isfile, (path, work.path("image", no)))) or not filecmp.cmp(path, work.path("image", no), shallow=False):
-            return False
-        home = work
-    return (home.load().get("room") or {}).get(no) is True
-
-
 def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[str, dict]:
-    """올릴 대표이미지 → (파일, 가공 기록). 고른 사은품이 있으면 원본에 얹은 새 파일, 없으면 원본을 1000×1000 JPG 로만 바꾼 새 파일.
+    """올릴 대표이미지 → (파일, 가공 기록). 고른 사은품이 있으면 원본에 얹은 새 파일, 없으면 원본을 1000×1000 JPG 로 바꾼 새 파일(본품 자리를 알면 살짝 확대).
 
-    path 가 비었거나 이미 얹은(여백을 자른) 그림이면 원본을 찾는다. 여백을 두고 만든 그림이면 둘레를 잘라 꽉 채운다. 얹지 못하면 멈춘다 — 원본을 대신 올리지 않는다.
+    path 가 비었거나 이미 얹은(확대한) 그림이면 원본을 찾는다. 얹지 못하면 멈춘다 — 원본을 대신 올리지 않는다.
     """
-    from make_thumb_gift import ThumbError, compose, is_composed, plain
+    from goods_box import box_of, digest
+    from make_thumb_gift import ThumbError, close_up, compose, is_composed, plain
     if not path or is_composed(path):
         path = original_image(no)
         if not path:
@@ -667,22 +662,26 @@ def thumb_file(no: str, path: str = "", photo: str = "", app=app_call) -> tuple[
     row = _app_record(no, app)
     photo = photo or gift_photo(no, row, app)
     work = current(app)
-    room = has_room(no, path, work)
+    goods = box_of(no, path, work)
+    part = [v / 100 for v in goods] if goods else None
     if work and no in (work.load().get("nos") or []) and whole_image(path) and not os.path.exists(work.path("image", no)):
-        add_image(work, no, path, room=room)             # 폴더 밖에서 바로 온 그림 — 원본을 남기고 «기록 없음»으로 센다
+        add_image(work, no, path)                        # 폴더 밖에서 바로 온 그림 — 원본을 남기고 «기록 없음»으로 센다
+        if goods:                                        # 앞 세트 그림이면 본품 자리도 따라온다
+            work.update(lambda state: state.setdefault("goods", {}).update({no: {"sha": digest(path), "box": goods}}))
     folder, name = os.path.split(os.path.abspath(path))
     out = os.path.join(os.path.dirname(folder), LAYOUT["thumb"].format(no=no)) if os.path.basename(folder) == "final" \
         else os.path.join(folder, f"{os.path.splitext(name)[0]}.{'gift' if photo else 'up'}.jpg")
     try:
         if photo:
             look = app("GET", "api/settings").get("settings") or {}          # 못 읽으면 기본 모양으로
-            return compose(path, photo, out, **{k: look.get(f"gift_photo_{k}") for k in ("size", "pos", "theme")}, room=room), row
+            return compose(path, photo, out, **{k: look.get(f"gift_photo_{k}") for k in ("size", "pos", "theme")},
+                           goods=part), row
     except ThumbError as exc:
         raise Halt(EXIT_USAGE, f"{no} 사은품 합성 실패 — {exc}") from None
-    if not os.path.isfile(path) or (not room and open(path, "rb").read(3) == b"\xff\xd8\xff"):     # 없는 파일은 업로드가 알린다 · 이미 JPG 면 그대로
+    if not os.path.isfile(path) or not (part and close_up(part)) and open(path, "rb").read(3) == b"\xff\xd8\xff":     # 없는 파일은 업로드가 알린다 · 확대할 것 없는 JPG 면 그대로
         return path, row
     try:        # 사은품이 없어도 JPG 로 — Flow 는 1024 PNG 를 준다(지침 §4.1 · 피클 시험). 못 바꾸면 예전처럼 그대로 올린다
-        return plain(path, out, room), row
+        return plain(path, out, part), row
     except ThumbError:
         return path, row
 
@@ -1041,14 +1040,6 @@ def _pay(work: Work, nos: list[str]) -> None:
 
 
 # ---- 이미지 · 상품명 -----------------------------------------------------------
-def room_on() -> bool:
-    """지금 만드는 대표이미지에 둘레 여백이 있나 — 지침(guides/set-next.md ## room)의 값. 없거나 모르는 값이면 아니다."""
-    try:
-        return next_guide().get("room") == ["on"]
-    except Halt:
-        return False
-
-
 def run_image(work: Work, no: str, out: str | None, cmd: list[str], sleep=time.sleep) -> int:
     """감싼 명령을 그대로 돌린다 — 종료코드도 그대로. 실패해도 상품 실패로 단정하지 않는다(다시 만들면 된다).
     자체 AI 는 장 사이 OWN_GAP 초(여러 개를 동시에 불러도 차례로 띄운다) · 쿨타임 문구로 실패하면 기다렸다 다시."""
@@ -1082,7 +1073,7 @@ def run_image(work: Work, no: str, out: str | None, cmd: list[str], sleep=time.s
     return code
 
 
-def add_image(work: Work, no: str, made: str, engine: str = "", room: bool = False) -> None:
+def add_image(work: Work, no: str, made: str, engine: str = "") -> None:
     to = work.path("image", no)
     if os.path.abspath(made) != os.path.abspath(to):
         os.makedirs(os.path.dirname(to), exist_ok=True)
@@ -1090,10 +1081,7 @@ def add_image(work: Work, no: str, made: str, engine: str = "", room: bool = Fal
         shutil.copyfile(made, tmp)
         os.replace(tmp, to)
 
-    room = room or engine in ("flow", "own") and room_on()             # 크롭·어디서 왔는지 모르는 그림엔 여백이 없다
-
     def change(state):
-        state.setdefault("room", {})[no] = room
         if engine:
             state.setdefault("engine", {})[no] = engine
             if no not in (state.get("arrived") or {}):         # Flow 가 내려받은 때가 그 상품 이미지의 끝이다
@@ -1313,6 +1301,40 @@ def times_text(state: dict) -> str:
 PROMPT_TYPE_MAX, PROMPT_SIZE_MAX = 80, 40
 
 
+def make_photos(work: Work, folder: str) -> str:
+    """원본 폴더 → 둘레에 여백을 둔 사본(그리는 쪽이 입력 사진의 구도를 따라가서 본품 둘레가 비게 나온다). 못 만든 것은 원본 그대로 넣는다."""
+    from make_thumb_gift import ThumbError, roomy
+    to, nos = os.path.dirname(work.path("photos")), work.load().get("nos") or []
+    if os.path.realpath(folder) == os.path.realpath(to):
+        raise Halt(EXIT_USAGE, "--dir 에는 원본이 있는 폴더를 주세요 — 이 폴더는 이미 여백을 둔 사본입니다.")
+    try:
+        names = sorted(os.listdir(folder), key=lambda n: ("__" not in n, n))            # 영어 명칭이 붙은 파일이 먼저
+    except OSError as exc:
+        raise Halt(EXIT_USAGE, f"{folder} 를 열지 못했습니다: {exc}") from None
+    done, notes = [], []
+    os.makedirs(to, exist_ok=True)
+    for name in names:
+        m, src = FLOW_FILE.match(name), os.path.join(folder, name)
+        no = m.group(1) if m else ""
+        if no not in nos or no in done or not whole_image(src):
+            continue
+        for old in photos_of(work, no):                          # 이름을 바꿔 다시 만들면 앞 사본이 함께 올라가지 않게
+            os.remove(old)
+        try:
+            roomy(src, os.path.join(to, os.path.splitext(name)[0] + ".jpg"))
+        except (ThumbError, OSError, ValueError, MemoryError) as exc:
+            shutil.copyfile(src, os.path.join(to, name))
+            notes.append(f"! {no} 여백을 두지 못해 원본 그대로 넣었습니다({exc})")
+        done.append(no)
+    left = [no for no in nos if no not in done and not photos_of(work, no)]
+    return "\n".join([f"그리기에 넣을 사진 {len(done)}장 — {to} (이 폴더의 사진을 올린다)", *notes]
+                     + ([f"원본이 없는 상품: {', '.join(left)} — {folder} 에 받아 두고 다시 실행하거나 원본을 그대로 올린다."] if left else []))
+
+
+def photos_of(work: Work, no: str) -> list[str]:
+    return [p for p in glob.glob(glob.escape(work.path("photos", no)) + "*") if (m := FLOW_FILE.match(os.path.basename(p))) and m.group(1) == no]
+
+
 def image_prompt(work: Work, no: str, kind: str, size: str = "") -> str:
     """자체 AI 대표이미지 프롬프트 — Flow 도구와 같은 앞 한 줄([PRODUCT TYPE]·[SIZE]) + 냥AI 마켓 원문(미니앱이 받아 준다). 파일 경로."""
     kind, size = " ".join(kind.split()), " ".join(size.split())
@@ -1370,6 +1392,7 @@ def _parser() -> argparse.ArgumentParser:
     for flag in ("--scheduled", "--skip-clean", "--new"):
         p.add_argument(flag, action="store_true")
     sub.add_parser("sync")
+    sub.add_parser("photos").add_argument("--dir", required=True)
     sub.add_parser("status").add_argument("--full", action="store_true")
     sub.add_parser("names").add_argument("--file", required=True)
     p = sub.add_parser("banner")
@@ -1381,7 +1404,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--color", default="")
     p.add_argument("--gift-label", default="")
     p.add_argument("--set-dir", default="", help="지난 세트 폴더(배너를 다시 만들 때) — 없으면 지금 세트")
-    sub.add_parser("detail-check").add_argument("--file")
+    for name in ("detail-check", "goods"):
+        sub.add_parser(name).add_argument("--file")
     p = sub.add_parser("image-prompt")
     p.add_argument("--item-no", required=True)
     p.add_argument("--type", dest="kind", required=True)
@@ -1457,20 +1481,33 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
             code = run_image(work, args.item_no, args.out, wrapped, sleep)
         print(summary(work))
         return code
+    if args.cmd == "photos":
+        print(make_photos(work, args.dir))
+        return EXIT_OK
     if args.cmd == "image-prompt":
         path = image_prompt(work, args.item_no, args.kind, args.size)
-        print(f"프롬프트 파일: {path} — 이 내용 그대로(앞뒤를 고치지 않는다) 자체 AI 이미지 명령에 넣는다.")
+        print(f"프롬프트 파일: {path} — 이 내용 그대로(앞뒤를 고치지 않는다) 자체 AI 이미지 명령에 넣는다."
+              + "".join(f" 입력 사진: {p}" for p in photos_of(work, args.item_no)))
         return EXIT_OK
-    if args.cmd == "detail-check":
-        from detail_top import check                     # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
-        speedgo_turn(work)
+    if args.cmd in ("detail-check", "goods"):
         reply = None
         if args.file:
             try:
                 reply = entries_of(json.loads(sys.stdin.read() if args.file == "-" else _read(args.file)))
             except (OSError, ValueError) as exc:
                 raise Halt(EXIT_USAGE, f"판정 파일을 읽지 못했습니다: {exc}") from None
+        if args.cmd == "goods":
+            try:
+                import goods_box                         # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+                print(goods_box.sheets(work) if reply is None else goods_box.save(work, reply))
+            except Halt:
+                raise
+            except Exception as exc:                     # 곁 정리가 세트를 멈추지 않는다 — 상자가 없으면 옮기지 않는다
+                print(f"! 본품 자리 적기를 건너뜁니다({type(exc).__name__}: {str(exc)[:120]}) — 그대로 저장하면 됩니다.")
+            return EXIT_OK
+        speedgo_turn(work)
         try:
+            from detail_top import check
             print(check(work, reply))
         except Halt:
             raise
