@@ -1,15 +1,15 @@
 {
- "build": "d44e083f4582",
+ "build": "cea6829dcdfd",
  "files": {
   "app/app.py": "7fddb75be903a1bb385a2f688e496648b9e00f0f0c248ef06cd1fda4887b7702",
-  "app/index.html": "79838d9cf15b61cb024d6607779c79c0a8c6d77cbe3262431fe5791efc26c2c2",
+  "app/index.html": "3a21922db1ff8e2e53aa229edf90d9ff6e6fa506619fe85ce6969d0d7bcb9dea",
   "app/nyangamo-logo.png": "39e4a65195b4c6d5ab130b62db9a5c4f9f7e2eafe8494f7e5991504a77a03910",
   "app/nyangamo_biz.py": "f26193d1205cc0e89036f13eac172f6b0f1dab3e9c048ec2edf107f5ef939ae7",
-  "app/nyangamo_core.py": "cc0875ab8735c6068c0415ad097c448a7ce7f2383f38748ff4c37803923b446f",
+  "app/nyangamo_core.py": "49f33907314e0ccda29d0c1fb3f86bf8e1cc7a910d50715a45870c96716f39d0",
   "app/nyangamo_curation.py": "5a2d6de4156b30e8fcfc361a9cdc4974e2d810d5b525408088e781601a453b8e",
   "app/nyangamo_gift.py": "d6a3f8919f830e822a4a9276c43e80effa23e9e831d939da3986cb3fd86f0b87",
   "app/nyangamo_hub.py": "84c1095a5d6b1416763d46c1fcdf2b3edbe02fcefd3d226524e90b46dbb64ec0",
-  "app/nyangamo_sets.py": "c909a0826622c77e5a241a3755b9c7df5cc7d7625b4b0f106c250e88596a4a33",
+  "app/nyangamo_sets.py": "01cf84407042b11da35e7eb7a21411d09ef689fcdc4348b0bff2492ff73da30d",
   "app/nyangamo_setup.py": "25636f10640b0e788a5bff98ac340f8fda5385189c190c3a7d3d2082daea75fa",
   "app/nyangamo_start.py": "a38f027c8edb127951669a3357214273b014eaf28de55950b8c40920d8c0eb2c",
   "scripts/detail_top.py": "196c6dd632f852d36cef803bd4474e36d0ac87abf1e5837cbd143e11eb78f6ce",
@@ -20,8 +20,8 @@
   "scripts/make_thumb_gift.py": "42cfde1626718a798afb076e97503c432a7a89156551b08acff5ce28239ddd10",
   "scripts/make_top_banner.py": "df9553e2c62b65f6983faac36af129c1270ed738ddb3417aa88b743c1b28fede",
   "scripts/naver_shop_parse.py": "b96fad709d16fd3d9a81d056663165a0a7d8a5508c3716ae42dd338d519faa7b",
-  "scripts/nyangamo_api_client.py": "189d24575f06d43eb90cbad57f5922441d87c44b21ce7feebdc14cbef3ffcb2f",
-  "scripts/nyangamo_next.py": "75f69328dd0660cd79c67008f07fc5540fbe16bb28388ba24f17b9b43a33e703",
+  "scripts/nyangamo_api_client.py": "b5c5ba86b0ed30eef2ffca8f861dd8ff67b5436a5d1d61aa5e3832da5c4e58e7",
+  "scripts/nyangamo_next.py": "447b731a3003c71054026e7ed72a82eaa9f6b6156e5a769eab71b3ceeb3a74e0",
   "scripts/nyangamo_set.py": "e552c4ea1b03707faaeb9f567fb97464d97f7eb6a74038be5cbbdf2a74638ed4",
   "scripts/nyangamo_update.py": "3dbd39384ac9ec198c5ca0fac7b216d70a6da83672c1bed74c1700049e78e28b",
   "scripts/speedgo_batch_apply.py": "e7a9a5290c81bb111f994df210bb744968d44f881da40d602c86d63256770c20",
@@ -30,7 +30,7 @@
   "scripts/speedgo_mybox_add.py": "8f0c8f3b47e3a1e73b6d9d469f001ca11c4183fe27698b6cf5cef73951ed9569",
   "scripts/speedgo_mybox_delete.py": "e5c9461db7ac365309048a32a4f0e59f8cc5dee221f264425363522cadbbfad5",
   "scripts/speedgo_mybox_edit.py": "65be59fc59962d6db920e7f096d86a21d59725c10d3c7f262c51c5228ae51670",
-  "scripts/speedgo_setup_apply.py": "8d0c9ecbc904bb2512e449c33966cf9e5373adfef2c177ad18e6b163efeb0206",
-  "scripts/speedgo_setup_status.py": "91ce9049dae86cce6697b16a415093ed9f297f88b90d71a852b8719562a38ab0"
+  "scripts/speedgo_setup_apply.py": "29c3bbbfe3c6063611cebb99bb139d83edd8f0e32e9d90bcba98a1bfb6ac2e95",
+  "scripts/speedgo_setup_status.py": "31fd6f577e6f441167b511c5cb3fa8227757dc13a5894a57f656937090de1f95"
  }
 }

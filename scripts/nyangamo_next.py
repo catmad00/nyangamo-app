@@ -225,11 +225,8 @@ def run_invite(code: str, call=app_call) -> int:
         return passed()
     res = call("POST", "api/invite/redeem", {"code": code})
     if res.get("ok"):
-        sets, wallet = res.get("invite_sets"), call("GET", "api/sets")
-        head = "추천 코드를 넣었어요."
-        if sets:
-            size = wallet.get("set_items")
-            head += f" 첫 세트{f'(상품 {size}개)' if size else ''}를 끝내면 두 분 모두 {sets}장을 받아요."
+        sets = res.get("invite_sets")
+        head = "추천 코드를 넣었어요." + (f" 세팅을 마치면 두 분 모두 {sets}장을 받아요." if sets else "")
         return run_next(call, head=head)
     if res.get("code") == "INVITE_ALREADY":
         return passed("추천 코드는 이미 들어가 있어요.")

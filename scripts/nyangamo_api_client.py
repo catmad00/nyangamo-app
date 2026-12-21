@@ -4,7 +4,6 @@
 용도
 - 피클 AI 가 `냥아모` 100개 일괄 가공(20개 x 5세트, 세트 사이 10분 휴식)과
   30분 주기 주문 체크를 돌릴 때 쓰는 실행 클라이언트 + CLI.
-- 계약: `docs/nyangamo-api-contract.md` (1차) · `docs/pickle-api-spec.md` (2차 주문 연동)
 
 지키는 것
 1. 토큰은 `NYANGAMO_TOKEN_FILE` > 설치 폴더 `.nyangamo/app_token` > 환경변수 `NYANGAMO_AI_TOKEN` 순으로 하나만 쓴다(거절돼도 다음 것으로 넘어가지 않는다). 화면·로그·예외문에 남기지 않는다.

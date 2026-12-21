@@ -2035,7 +2035,7 @@
       <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M18 8v6M15 11h6"/></svg>친구 초대</h4>
       <div class="sg-box invbox">
         <p class="invlead" id="invLead">친구를 초대하면 서로 5세트씩 받아요</p>
-        <p class="invnote" id="invNote">친구가 첫 세트를 마치면 지급</p>
+        <p class="invnote" id="invNote">친구가 세팅을 마치면 지급돼요</p>
         <div class="invrow">
           <span class="invcode mono" id="invCode">—</span>
           <button class="copy" id="invCopy" type="button" aria-label="초대 코드 복사">
@@ -2652,7 +2652,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "d44e083f4582";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "cea6829dcdfd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3579,7 +3579,6 @@
     $("payOpen").hidden = !open;
     $("payOpen").textContent = open ? setsOpenText(open) : "";
     $("payUse").textContent = "냥아모 전용 · " + (byItems() ? "가공한 상품 수만큼 사용 · 한 블록 최대 1장" : "작업 1세트에 1장");
-    $("invNote").textContent = byItems() ? "친구가 상품 20개를 끝내면 지급" : "친구가 첫 세트를 마치면 지급";
     $("payPoints").textContent = ptsText;
     renderBeta();
     paintCharge();

@@ -1,12 +1,12 @@
 # nyangamo_sets.py — 냥아모 백엔드 조각(세트권 · 포인트로 세트권 구매 · 초대 코드 · 대기열 블록 받아가기). app.py 가 순서대로 같은 이름공간에 읽어 들인다 — 따로 import 하지 않는다.
-# 서버 pickle-api sets_status · sets_buy · set_start · set_finish · invite_redeem 을 X-User 별로 그대로 잇는다(docs/pricing-plan.md).
+# 서버 pickle-api sets_status · sets_buy · set_start · set_finish · invite_redeem 을 X-User 별로 그대로 잇는다.
 # 세트권과 포인트는 따로다 — 세트는 세트권만 쓰고(없으면 402 NO_SETS), 포인트는 세트권·프롬프트를 살 때만 빠진다.
 # 피클 AI 도 세트 시작·끝에 부르므로 화면(X-User) 또는 AI 토큰(curation_writer)을 받는다.
 
 SETS_FEATURE = ["sets"]
 QUEUE_FEATURE = ["queue_take"]
 QUEUE_SENT_FEATURE = ["queue_sent"]
-# 서버가 상품 목록을 직접 받는 동안(최대 36초쯤)까지 기다린다. 피클 미니앱은 요청을 10초에 끊으므로(docs/pickle-api-spec.md)
+# 서버가 상품 목록을 직접 받는 동안(최대 36초쯤)까지 기다린다. 피클 미니앱은 요청을 10초에 끊으므로
 # 그 전에 «다시 부르세요»로 답한다 — 같은 run_id 로 다시 부르면 받던 자리부터 잇는다
 QUEUE_NEXT_READ = 45.0 if os.environ.get("NYANGAMO_PLATFORM") in ("muse", "web") else 9.0
 QUEUE_BLOCK_MAX = 29               # 한 블록 최대 상품 수(서버 PICKLE_SET_BLOCK_MAX)

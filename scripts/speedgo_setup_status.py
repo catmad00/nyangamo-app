@@ -3,11 +3,11 @@
 """스피드고 «처음 세팅» 1단계 — 읽기 전용 상태 스크립트.
 
 용도
-- 냥아모 «스피드고 처음 세팅» 화면(설계: docs/speedgo-setup-design.md §4)의 «연결 상태 카드»와
+- 냥아모 «스피드고 처음 세팅» 화면의 «연결 상태 카드»와
   «준비물 체크»에 그대로 실을 JSON 한 덩어리를 stdout 으로 낸다.
 - 스피드고에 아무것도 쓰지 않는다. 마켓계정 저장·템플릿 등록·스위치 변경은 다음 단계 스크립트의 몫이다.
 
-읽는 곳 (요청·칸 이름은 docs/speedgo-setup-screens.md §1·§3·§4)
+읽는 곳
 1. GET  /market/mkt_setConfig.php            스위치 6개(`*Switch` checked) · 마켓 칸이 채워졌나(값은 내보내지 않음)
                                               · 도매매 API 키(`api_key`) 등록 여부 · `autoDel`
 2. POST /ajax/ajax_sgoConnect.php            [상태체크] — 스위치가 켜지고 칸이 찬 마켓의 1번 계정만.

@@ -4,11 +4,11 @@
 
 🔴 미확인 → 첫 `--apply` 는 사용자 확인 뒤.
    저장 응답 모양 · 안 보낸 칸을 서버가 비우는지 · 대표 지정 시 기존 대표가 풀리는지 ·
-   쿠팡 `prepareCoupangTemplateIdentity()` hidden 값(docs/speedgo-setup-screens.md §7)은 아직 모른다.
+   쿠팡 `prepareCoupangTemplateIdentity()` hidden 값은 아직 모른다.
    그래서 추측으로 채우지 않는다: 응답이 예상 밖이거나 저장 뒤 다시 읽은 값이 보낸 값과 다르면
    `needs_ai` 로 멈추고, 쿠팡 템플릿은 항상 `needs_ai`(identity 규칙을 폼 JS 로 확인하기 전까지).
 
-하위 명령 (칸·요청: docs/speedgo-setup-screens.md §1·§3 · 기본값·배수: docs/speedgo-setup-design.md §2·§3)
+하위 명령
 - market-save      GET /market/mkt_setConfig.php 로 form#mkForm 전체를 브라우저가 보낼 모양 그대로 읽고,
                    입력으로 받은 칸만 고쳐 POST /market/mkt_marketIng.php 로 «전체» 재전송한다
                    (체크 안 된 스위치·범위 밖 마켓 칸까지 읽은 그대로). 바꾸는 마켓은 먼저
