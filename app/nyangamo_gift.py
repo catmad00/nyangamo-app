@@ -490,9 +490,10 @@ def gift_needs_check(row):
 
 
 def gift_send_hold(conn, x_user, log_id):
-    """사은품이 새로 정해진 기록이 자동 전송으로 이미 대기에 올라 있으면 내린다(확인 필요한 것만)."""
+    """사은품이 새로 정해진 기록이 자동 전송으로 이미 대기에 올라 있으면 내린다(확인 필요한 것만 · 사은품 바로 전송이 켜져 있으면 둔다)."""
     row = conn.execute("SELECT * FROM curation_logs WHERE id=?", (log_id,)).fetchone()
-    if row["send_state"] == "queued" and gift_needs_check(row) and _settings_values(_settings_row(conn, x_user))["auto_send"]:
+    look = _settings_values(_settings_row(conn, x_user))
+    if row["send_state"] == "queued" and gift_needs_check(row) and look["auto_send"] and not look["gift_auto_send"]:
         conn.execute("UPDATE curation_logs SET send_state='', send_queued_at=0 WHERE id=?", (log_id,))
 
 

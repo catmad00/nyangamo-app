@@ -30,8 +30,8 @@ CURATION_DELETE_MAX = 100            # 한 번에 지울 수 있는 건수
 SEND_QUIET_SEC = 3600                # 전송 중인데 이만큼 소식이 없으면 멈춘 것으로 보고 잠금·배지를 푼다(묶음 하나를 보내는 동안 ack 가 없다)
 SEND_RECENT_SEC = 86400              # 끝난 전송을 카드에 되살리는 기간
 SEND_NOTES_MAX = 20000               # 카드 응답에 싣는 마켓별 사유 합(글자) — 넘으면 한 줄 사유만(응답 192KB 상한)
-# 마켓 전송 필수값 — 스피드고 수정 폼의 itemName · brands · categoryVal(스마트스토어 카테고리 코드)
-SEND_REQUIRED = ("after_title", "brand", "ss_cate_code")
+# 마켓 전송 필수값 — 스피드고 수정 폼의 itemName · categoryVal(스마트스토어 카테고리 코드). 브랜드는 비어도 마켓이 받는다
+SEND_REQUIRED = ("after_title", "ss_cate_code")
 SS_CATE_RE = re.compile(r"^\d{6,10}$")
 # 마켓별 전송 기록 — 하나라도 성공이면 목록 «대기»에서 빠지고(sent·partial), 부분완료는 빠진 마켓만 [재전송]
 CURATION_MARKETS = ("smartstore", "coupang", "elevenst", "gmkt", "iac", "lotteon")
@@ -373,7 +373,7 @@ def curation_view(row):
         "gift_opt_code": row["gift_opt_code"],
         "gift_opt_name": row["gift_opt_name"],
         "gift_opt_count": int(row["gift_opt_count"] or 0),
-        "gift_check": not row["sent"] and not row["send_state"] and gift_needs_check(row),   # 자동 전송이면 «사은품 확인»
+        "gift_check": not row["sent"] and not row["send_state"] and gift_needs_check(row),   # 자동 전송(사은품 바로 전송 끔)이면 «사은품 확인»
         "banner_wait": bool(row["banner_wait"]),
         "note": row["note"],
         "created_at": int(row["created_at"] or 0),
@@ -604,9 +604,10 @@ def redo_in_set(conn, x_user, row):
 
 
 def auto_send_queue(conn, x_user, rows):
-    """자동 전송이 켜져 있으면 보낼 수 있는 기록을 전송 대기로 — 필수값이 빠졌거나 사은품을 확인할 상품은 남긴다. 올린 수."""
-    rows = [r for r in rows if not (r["sent"] or r["send_state"] or send_missing(r) or gift_needs_check(r))]
-    if not rows or not _settings_values(_settings_row(conn, x_user))["auto_send"]:
+    """자동 전송이 켜져 있으면 보낼 수 있는 기록을 전송 대기로 — 필수값이 빠졌거나 사은품을 확인할 상품(사은품 바로 전송이 꺼져 있으면)은 남긴다. 올린 수."""
+    look = _settings_values(_settings_row(conn, x_user))
+    rows = [r for r in rows if not (r["sent"] or r["send_state"] or send_missing(r) or (gift_needs_check(r) and not look["gift_auto_send"]))]
+    if not rows or not look["auto_send"]:
         return 0
     send_batch_open(conn, x_user)
     conn.executemany("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?",
@@ -747,7 +748,7 @@ def curation_log():
             item_id, created = row["id"], False
         saved = _before_fill(conn, x_user, conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone())
         # 자동 전송(맞춤설정 auto_send)이면 필수값이 다 찬 기록을 바로 전송 대기로 올린다
-        # (같은 타겟으로 고른 사은품은 남겨 둔다 — 화면 «사은품 확인» 배지, 사용자가 [선택 전송])
+        # (같은 타겟으로 고른 사은품은 gift_auto_send 가 꺼져 있으면 남겨 둔다 — 화면 «사은품 확인» 배지, 사용자가 [선택 전송])
         if row is not None and row["gift_item_no"] != saved["gift_item_no"]:
             gift_send_hold(conn, x_user, item_id)
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()

@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "7d95575778aa"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "5264e450590b"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -244,7 +244,8 @@ CREATE TABLE IF NOT EXISTS loop_schedule (
     updated_at   INTEGER NOT NULL DEFAULT 0,
     start_time   TEXT NOT NULL DEFAULT '',          -- '' = 아직 새 값 없음(옛 times 로 환산)
     goal_sets    INTEGER NOT NULL DEFAULT 0,        -- 0 = 아직 새 값 없음
-    rest_min     INTEGER NOT NULL DEFAULT -1        -- -1 = 아직 새 값 없음
+    rest_min     INTEGER NOT NULL DEFAULT -1,       -- -1 = 아직 새 값 없음
+    registered   TEXT NOT NULL DEFAULT ''           -- [피클에 예약 등록]을 누른 때의 값 «HH:MM|세트|휴식»('' = 아직) — 피클은 등록을 알려 주지 않는다
 );
 -- 세트 실행 기록 — 피클 AI 가 세트를 시작·끝낼 때 POST api/schedule/run 으로 남긴다(예약·수동 공통).
 -- «오늘 몇 세트 했나»·«지금 도는 중인가»의 근거. catmad run_status 에는 «도는 중»이 없다.
@@ -298,6 +299,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     banner_font    TEXT NOT NULL DEFAULT 'Pretendard',
     banner_color   TEXT NOT NULL DEFAULT 'auto',
     auto_send      INTEGER NOT NULL DEFAULT 0,
+    gift_auto_send INTEGER NOT NULL DEFAULT 0,
     strip_supplier_top_banner INTEGER NOT NULL DEFAULT 1,
     gift_photo_size  TEXT NOT NULL DEFAULT 'large',
     gift_photo_pos   TEXT NOT NULL DEFAULT 'tr',
@@ -693,7 +695,8 @@ def migrate(conn):
     sched_cols = [row["name"] for row in conn.execute("PRAGMA table_info(loop_schedule)").fetchall()]
     for name, ddl in (("start_time", "TEXT NOT NULL DEFAULT ''"),
                       ("goal_sets", "INTEGER NOT NULL DEFAULT 0"),
-                      ("rest_min", "INTEGER NOT NULL DEFAULT -1")):
+                      ("rest_min", "INTEGER NOT NULL DEFAULT -1"),
+                      ("registered", "TEXT NOT NULL DEFAULT ''")):
         if sched_cols and name not in sched_cols:
             conn.execute("ALTER TABLE loop_schedule ADD COLUMN %s %s" % (name, ddl))
             conn.commit()
@@ -705,6 +708,7 @@ def migrate(conn):
                       ("banner_font", "TEXT NOT NULL DEFAULT 'Pretendard'"),
                       ("banner_color", "TEXT NOT NULL DEFAULT 'auto'"),
                       ("auto_send", "INTEGER NOT NULL DEFAULT 0"),
+                      ("gift_auto_send", "INTEGER NOT NULL DEFAULT 0"),
                       ("strip_supplier_top_banner", "INTEGER NOT NULL DEFAULT 1"),
                       ("gift_photo_size", "TEXT NOT NULL DEFAULT 'large'"),
                       ("gift_photo_pos", "TEXT NOT NULL DEFAULT 'tr'"),

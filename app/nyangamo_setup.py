@@ -9,7 +9,8 @@
 # 세트 시작·끝은 POST api/schedule/run 으로 남긴다(수동 [지금 1세트 실행]도 같은 길).
 # ⛔ start_time 을 04:30 앞으로 열지 말 것 — 피클 하루 한도가 04:00 에 초기화된다.
 # --------------------------------------------------------------------------
-SCHEDULE_DEFAULTS = {"enabled": False, "start_time": "05:00", "goal_sets": 5, "rest_min": 10}
+SCHEDULE_DEFAULTS = {"enabled": False, "start_time": "05:00", "goal_sets": 5, "rest_min": 30}
+SCHEDULE_REST_OLD = 10                # 휴식을 따로 저장한 적 없는 옛 기록의 휴식(그때 기본값) — 기본값을 바꿔도 쓰던 사람의 휴식은 그대로
 SCHEDULE_START_MIN = "04:30"
 SCHEDULE_GOAL_SETS_MAX = 25          # 화면 GOAL_SETS_MAX 와 같다(1세트 = 대기열 1칸 = 20개)
 SCHEDULE_REST_MAX = 180
@@ -39,10 +40,14 @@ def schedule_view(row):
     """저장값 → 화면·피클이 읽는 모양. 옛 판 레코드(mode·times·interval_min)는 여기서 환산한다."""
     view = {"enabled": False, "start_time": SCHEDULE_DEFAULTS["start_time"],
             "goal_sets": SCHEDULE_DEFAULTS["goal_sets"], "rest_min": SCHEDULE_DEFAULTS["rest_min"],
-            "stored": False, "updated_at": 0}
+            "stored": False, "updated_at": 0, "registered": None}
     if row is not None:
         keys = row.keys()
         view["enabled"] = bool(row["enabled"])
+        view["rest_min"] = SCHEDULE_REST_OLD
+        reg = _text(row["registered"], 20).split("|") if "registered" in keys else []
+        if len(reg) == 3 and all(reg):
+            view["registered"] = {"start_time": reg[0], "goal_sets": _int_or_none(reg[1]), "rest_min": _int_or_none(reg[2])}
         view["updated_at"] = int(row["updated_at"] or 0)
         start = _text(row["start_time"], 5).strip() if "start_time" in keys else ""
         if not _start_time_ok(start):
@@ -85,7 +90,7 @@ def schedule_progress(conn, x_user, view=None):
     """
     ymd = workday_kst()
     ts = now()
-    runs = conn.execute("SELECT ended_at, stop_at, done_items FROM schedule_runs WHERE x_user=? AND ymd=?"
+    runs = conn.execute("SELECT ended_at, stop_at, done_items, results FROM schedule_runs WHERE x_user=? AND ymd=?"
                         " ORDER BY started_at, rowid", (x_user, ymd)).fetchall()
     ended = sorted((r for r in runs if r["ended_at"] and r["done_items"]), key=lambda r: r["ended_at"])
     counts = [SCHEDULE_SET_SIZE if r["done_items"] < 0 else r["done_items"] for r in ended]      # 개수를 안 보낸 옛 보고 = 꽉 찬 세트
@@ -114,7 +119,10 @@ def schedule_progress(conn, x_user, view=None):
         if full and not running and not stopped and not capped and items < int(view["goal_sets"]) * SCHEDULE_SET_SIZE:
             next_at = int(last_end) + int(view["rest_min"]) * 60
             resting = next_at > ts
+    told = [v for r in runs for v in (_json(r["results"]) or {}).values() if isinstance(v, list) and v]     # queue/finish 의 상품별 결과
     return {"date": ymd, "today_done_sets": items // SCHEDULE_SET_SIZE, "today_done_items": items,
+            "today_ban": sum(1 for v in told if len(v) > 1 and v[1] == "banned"),
+            "today_failed": sum(1 for v in told if v[0] == "failed"),
             "today_runs": len(runs), "capped": capped,
             "running": running, "resting": resting, "stopped": stopped, "next_at": next_at if resting else 0,
             "running_run_id": open_row["run_id"] if open_row is not None else None,
@@ -127,6 +135,7 @@ def _schedule_body(conn, x_user, row):
     view = schedule_view(row)
     prog = schedule_progress(conn, x_user, view)
     view.update(today_done_sets=prog["today_done_sets"], today_done_items=prog["today_done_items"],
+                today_ban=prog["today_ban"], today_failed=prog["today_failed"],
                 capped=prog["capped"], running=prog["running"],
                 resting=prog["resting"], next_at=prog["next_at"])
     return view, prog
@@ -204,6 +213,9 @@ def schedule_save():
                      else "rest_min" if "휴식" in err else None)
             return jsonify(ok=False, code="BAD_REQUEST", error=err, field=field), 400
         _schedule_write(conn, x_user, view, now())
+        if data.get("registered") is True:      # [피클에 예약 등록]을 눌렀다 — 그때 저장돼 있던 값을 남긴다(화면 «예약: … ✓»)
+            conn.execute("UPDATE loop_schedule SET registered=? WHERE x_user=?",
+                         ("%s|%d|%d" % (view["start_time"], int(view["goal_sets"]), int(view["rest_min"])), x_user))
         conn.commit()
         saved = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
         view, prog = _schedule_body(conn, x_user, saved)
@@ -299,6 +311,7 @@ def schedule_run_report():
 # banner_style · banner_font · banner_color: 상단 배너 테마·헤드라인 폰트·강조색(카피는 늘 AI 가 상품마다 쓴다)
 # auto_send: 가공 완료 후 마켓 자동 전송(기본 끔 = 사용자 검수 후 [선택 전송]) — 켜면 curation/log 가 필수값이
 #   다 찬 기록을 바로 전송 대기로 올린다
+# gift_auto_send: 자동 전송일 때 «같은 타겟» 사은품 상품도 확인 없이 보내기(기본 끔 = 남겨 두고 사용자가 [선택 전송])
 # gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
 # strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
@@ -316,7 +329,7 @@ GIFT_PHOTO_SPOTS = ("tr", "tl", "br", "bl")
 GIFT_PHOTO_THEMES = ("basic", "square", "ring", "black")
 SETTINGS_DEFAULTS = {"use_flow": True, "name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
-                     "banner_color": "auto", "auto_send": False, "strip_supplier_top_banner": True,
+                     "banner_color": "auto", "auto_send": False, "gift_auto_send": False, "strip_supplier_top_banner": True,
                      "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic"}
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
@@ -369,6 +382,7 @@ SETTINGS_FIELDS = {
     "banner_font": (lambda v: v if v in BANNER_FONTS else None, "배너 폰트를 목록에서 골라 주세요."),
     "banner_color": (banner_color_of, "강조 컬러는 auto(자동) 또는 #RRGGBB 입니다."),
     "auto_send": (_bool_or_none, "가공 완료 후 마켓 자동 전송은 켜기/끄기(true/false)입니다."),
+    "gift_auto_send": (_bool_or_none, "사은품 상품 바로 전송은 켜기/끄기(true/false)입니다."),
     "strip_supplier_top_banner": (_bool_or_none, "공급사 홍보 배너 빼기는 켜기/끄기(true/false)입니다."),
     "gift_photo_size": (lambda v: v if v in GIFT_PHOTO_SIZES else None, "추가 상품 사진 크기를 목록에서 골라 주세요."),
     "gift_photo_pos": (lambda v: v if v in GIFT_PHOTO_SPOTS else None, "추가 상품 사진 자리를 네 귀퉁이에서 골라 주세요."),
