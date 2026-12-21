@@ -1531,7 +1531,7 @@
   <!-- 연결 전 입구 — 코드 받기·승인 칸은 연결 상태 카드 한 곳에만, 여기는 그리로 보내기만 한다 -->
   <section class="card connbanner" id="connBanner" aria-label="연결 안내" hidden>
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
-    <div class="cbody"><b>냥허브 연결하고 시작하기</b><span>계정이 없어도 구글로 바로 가입돼요 · 첫 연결 때 세트권 선물</span></div>
+    <div class="cbody"><b>냥허브 연결하고 시작하기</b><span>계정이 없어도 구글로 바로 가입돼요 · 첫 연결 때 5세트(상품 100개) 선물</span></div>
     <button class="btn small" id="connGo" type="button">로그인 코드 받기</button>
   </section>
 
@@ -1729,7 +1729,7 @@
     <button class="lnkbtn outbtn" id="logoutBtn" type="button" hidden>연결 해제 · 다른 계정으로 바꾸기</button>
     <!-- 연결 전에만 — 같은 카드 안에서 코드 받기·승인(⛔ 코드·승인 칸은 여기 한 곳에만 — 위쪽 안내 배너는 이리로 보내는 입구) -->
     <div class="connbox" id="onboard" hidden>
-      <p class="connlead">catmad.kr 계정이 없어도 승인 화면에서 구글로 바로 가입됩니다 · 첫 연결 때 세트권 선물</p>
+      <p class="connlead">catmad.kr 계정이 없어도 승인 화면에서 구글로 바로 가입됩니다 · 첫 연결 때 5세트(상품 100개) 선물</p>
       <div class="act" id="authAction">
         <button class="btn small" id="startAuthBtn" type="button">로그인 코드 받기</button>
       </div>
@@ -2028,7 +2028,7 @@
       <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9v11M4 13h16M12 9c-1.5-3.5-5.5-3.5-5.5-1S10 9 12 9zm0 0c1.5-3.5 5.5-3.5 5.5-1S14 9 12 9z"/></svg>베타 혜택</h4>
       <div class="sg-box invbox">
         <p class="betarow" id="betaDaily" hidden></p>
-        <p class="betarow" id="betaSale" hidden><span id="betaSaleText"></span><span class="wnote" id="betaSaleNote"></span><a id="betaSaleLink" href="https://cafe.naver.com/f-e/cafes/31147062/menus/21" target="_blank" rel="noopener">매출인증게시판 ›</a></p>
+        <p class="betarow" id="betaSale" hidden><span id="betaSaleText"></span><span class="wnote" id="betaSaleNote"></span><a id="betaSaleLink" href="https://catmad.kr/pages/tools/order-hub.php" target="_blank" rel="noopener">주문허브 열기 ›</a></p>
       </div>
     </section>
     <section class="sgroup" id="grpInvite">
@@ -2652,7 +2652,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "0b51d0b0fc20";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "93f68fe13abd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3730,7 +3730,7 @@
     $("betaSale").hidden = !showS;
     if (showS) {
       $("betaSaleText").textContent = "첫 매출 인증하면 세트권 " + fmt(sp.sets || 10) + "장" + (sp.given ? " — 받음" : "");
-      $("betaSaleNote").textContent = sp.given ? "" : "카페 매출인증게시판에 글을 올리면 확인 후 넣어 드려요"
+      $("betaSaleNote").textContent = sp.given ? "" : "주문허브 [첫 매출 인증]을 먼저 누르고 카페 매출인증게시판에 글을 쓴 뒤, 목록에서 내 글을 고르면 바로 들어와요"
         + (betaDate(sp.until) ? " · " + betaDate(sp.until) + "까지" : "");
       $("betaSaleLink").hidden = !!sp.given;
     }
