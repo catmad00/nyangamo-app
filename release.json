@@ -1,11 +1,11 @@
 {
- "build": "cea6829dcdfd",
+ "build": "0b51d0b0fc20",
  "files": {
   "app/app.py": "7fddb75be903a1bb385a2f688e496648b9e00f0f0c248ef06cd1fda4887b7702",
-  "app/index.html": "3a21922db1ff8e2e53aa229edf90d9ff6e6fa506619fe85ce6969d0d7bcb9dea",
+  "app/index.html": "6b7081a4af757f7c3cf617912b57916886f559278605d508393b64c5f044bb19",
   "app/nyangamo-logo.png": "39e4a65195b4c6d5ab130b62db9a5c4f9f7e2eafe8494f7e5991504a77a03910",
   "app/nyangamo_biz.py": "f26193d1205cc0e89036f13eac172f6b0f1dab3e9c048ec2edf107f5ef939ae7",
-  "app/nyangamo_core.py": "49f33907314e0ccda29d0c1fb3f86bf8e1cc7a910d50715a45870c96716f39d0",
+  "app/nyangamo_core.py": "a33f0a7c9916fb04bdfc35bce24b1c4d4eac2a7be65d8d730dd5b30290f71911",
   "app/nyangamo_curation.py": "5a2d6de4156b30e8fcfc361a9cdc4974e2d810d5b525408088e781601a453b8e",
   "app/nyangamo_gift.py": "d6a3f8919f830e822a4a9276c43e80effa23e9e831d939da3986cb3fd86f0b87",
   "app/nyangamo_hub.py": "84c1095a5d6b1416763d46c1fcdf2b3edbe02fcefd3d226524e90b46dbb64ec0",
