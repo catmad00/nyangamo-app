@@ -74,6 +74,18 @@ def _set_count(value, cap=10 ** 9):
     return None if n is None else max(0, min(n, cap))
 
 
+BETA_DATE_RE = re.compile(r"^20\d\d-\d\d-\d\d$")
+
+
+def _beta_view(res, key, flag):
+    """베타 덩어리(daily · sale_proof) — 옛 서버면 None(화면이 그 줄을 안 보인다)."""
+    b = res.get(key)
+    if not isinstance(b, dict):
+        return None
+    until = b.get("until") if isinstance(b.get("until"), str) and BETA_DATE_RE.fullmatch(b["until"]) else ""
+    return {"on": b.get("on") is True, "sets": _set_count(b.get("sets"), 100) or 0, "until": until, flag: b.get(flag) is True}
+
+
 def sets_view(res):
     """sets_status 응답 화이트리스트."""
     only = lambda key, rule: res[key] if isinstance(res.get(key), str) and rule.fullmatch(res[key]) else ""
@@ -94,6 +106,8 @@ def sets_view(res):
             "redeemed": bool(inv.get("redeemed")),
             "redeem_rewarded": bool(inv.get("redeem_rewarded")),
         },
+        "daily": _beta_view(res, "daily", "today_given"),           # 베타: 매일 무료 1장(계약 §25.1.1)
+        "sale_proof": _beta_view(res, "sale_proof", "given"),       # 베타: 첫 매출 인증 10장
     }
 
 

@@ -246,6 +246,9 @@
   .invlead{margin:0; font-size:var(--fs-row); font-weight:700; color:var(--ink)}
   .invrow{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px}
   .invbox .invlink{width:100%; min-height:44px; margin-top:12px}
+  .betarow{margin:0; font-size:13px; line-height:1.55; color:var(--ink)}
+  .betarow + .betarow{margin-top:8px}
+  .betarow .wnote{display:block; margin:2px 0 0}
   .invcode{font-size:24px; font-weight:700; letter-spacing:.12em; color:var(--ink)}
   .invstat{margin:8px 0 0; font-size:var(--fs-row); color:var(--ink)}
   .invnote{margin:4px 0 0; font-size:var(--fs-sub); color:var(--muted)}
@@ -405,6 +408,8 @@
   .empty{font-size:13px; color:var(--muted); padding:12px 2px; line-height:1.5}
 
   footer{margin:26px 0 0; padding:0 2px; font-size:11.5px; color:var(--muted); line-height:1.6}
+  footer .flinks{display:flex; flex-wrap:wrap; gap:4px 12px; margin:0 0 2px}
+  footer .flinks a{color:var(--muted); text-decoration:underline; text-underline-offset:2px}
 
   /* 시트 (맞춤설정 · 프롬프트 마켓) */
   .sheet{position:fixed; inset:0; z-index:60; display:none}
@@ -620,6 +625,8 @@
   .bn-ai{position:absolute; right:8px; bottom:7px; padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:700;
     font-family:Pretendard, sans-serif; background:var(--card); color:var(--accent-text); box-shadow:0 0 0 1px var(--line)}
   .bnrnote{flex:1 1 100%; margin:-4px 0 0; font-size:11.5px; color:var(--muted)}
+  .flowsteps{margin:0 0 12px; padding-left:1.3em; font-size:var(--fs-sub); line-height:1.6}
+  .flownote{margin:0 0 16px; font-size:var(--fs-sub); color:var(--muted)}
   .bnrprev{--bp-subc:var(--bp-sub); --bp-photo-bg:var(--bp-photo); --bp-photo-ink:var(--bp-sub)}
   .bnrprev[data-theme="premium_dark"]{background:radial-gradient(circle at 80% 15%, var(--bp-glass-line) 0%, transparent 42%),
     linear-gradient(135deg, var(--bp-navy) 0%, var(--bp-black) 100%); --bp-subc:var(--bp-sub-dark);
@@ -1945,6 +1952,7 @@
         <div class="field">
           <span class="lbl2">Google Flow 사용<b class="fsay" id="fFlowSay" role="status" hidden></b><span id="fFlowSub">Flow 우선</span></span>
           <button class="switch" id="fFlow" type="button" role="switch" aria-checked="true" aria-label="Google Flow 사용"></button>
+          <p class="bnrnote">내 구글 계정의 Flow 로 그려요(크레딧도 내 계정) · <button class="lnkbtn" id="flowJoinAgain" type="button">Flow 가입 안내 보기</button></p>
         </div>
       </div>
     </section>
@@ -1981,7 +1989,10 @@
   </section>
   </div>
 
-  <footer id="footer">냥아모 · catmad.kr</footer>
+  <footer id="footer">
+    <p class="flinks"><a id="footKakao" href="https://open.kakao.com/o/gZOfdHdf" target="_blank" rel="noopener">단톡방</a><a id="footCafe" href="https://cafe.naver.com/catmad00" target="_blank" rel="noopener">카페</a></p>
+    냥아모 · catmad.kr
+  </footer>
 </div>
 
 <!-- 세트권·포인트·친구 초대 — 헤더 [N세트 · NP] 가 연다 -->
@@ -2013,6 +2024,13 @@
       <p class="wnote paynote" id="chargeSay" role="status" hidden></p>
       <button class="lnkbtn chargeagain" id="chargeAgain" type="button" hidden>다시 확인</button>
     </div>
+    <section class="sgroup" id="grpBeta" hidden>
+      <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9v11M4 13h16M12 9c-1.5-3.5-5.5-3.5-5.5-1S10 9 12 9zm0 0c1.5-3.5 5.5-3.5 5.5-1S14 9 12 9z"/></svg>베타 혜택</h4>
+      <div class="sg-box invbox">
+        <p class="betarow" id="betaDaily" hidden></p>
+        <p class="betarow" id="betaSale" hidden><span id="betaSaleText"></span><span class="wnote" id="betaSaleNote"></span><a id="betaSaleLink" href="https://cafe.naver.com/f-e/cafes/31147062/menus/21" target="_blank" rel="noopener">매출인증게시판 ›</a></p>
+      </div>
+    </section>
     <section class="sgroup" id="grpInvite">
       <h4 class="sg-h"><svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M18 8v6M15 11h6"/></svg>친구 초대</h4>
       <div class="sg-box invbox">
@@ -2190,6 +2208,23 @@
     <h3 id="autoSendTitle">마켓 자동 전송을 켤까요?</h3>
     <p class="desc">켜면 가공이 끝나는 대로 마켓에 바로 올라가 판매가 시작돼요.</p>
     <div class="actions"><button class="btn ghost" id="autoSendNo" type="button">취소</button><button class="btn" id="autoSendYes" type="button">켜기</button></div>
+  </div>
+</div>
+
+<!-- Google Flow 가입 안내 — 로그인 여부는 알 길이 없어 처음 켤 때 한 번 + [Flow 가입 안내 보기] -->
+<div class="sheet" id="flowSheet" role="dialog" aria-modal="true" aria-labelledby="flowTitle">
+  <div class="scrim" id="flowScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="flowTitle">Google Flow 가입 · 3단계 1~2분</h3>
+    <p class="desc">대표이미지는 구글 Flow 로 그려요. 본인 구글 계정으로 만들어지고 Flow 크레딧도 그 계정 것이에요(냥아모 요금과 따로).</p>
+    <ol class="flowsteps">
+      <li>[피클에게 열어 달라기]를 누르면 피클이 피클 브라우저에 Flow 를 열어요</li>
+      <li>구글 계정으로 로그인해요 · 처음이면 약관 동의 · 비밀번호는 직접 넣어요</li>
+      <li>Flow 첫 화면이 보이면 끝이에요 · [가입했어요]</li>
+    </ol>
+    <p class="flownote">이미 로그인돼 있으면 할 일이 없어요 · <a class="lnkbtn" href="https://labs.google/fx/tools/flow" target="_blank" rel="noopener">Flow 사이트</a></p>
+    <div class="actions"><button class="btn ghost" id="flowDone" type="button">가입했어요</button><a class="btn" id="flowAsk" href="prompt:냥아모: Google Flow 가입 도와줘 — scripts/nyangamo_next.py flow 출력대로 (냥아모 미니앱)">피클에게 열어 달라기</a></div>
   </div>
 </div>
 
@@ -2543,6 +2578,7 @@
     selected: "nyangamo.selected_prompt_id",
     sourceQuery: "nyangamo.source_query",
     useFlow: "nyangamo.use_flow",
+    flowJoin: "nyangamo.flow_join_seen",       // Flow 가입 안내를 본 적 있음 — 처음 켤 때 한 번만 저절로 연다
     bestFilters: "nyangamo.best_filters",
     liveSeen: "nyangamo.live_seen",
     liveAsk: "nyangamo.live_ask",
@@ -2616,7 +2652,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "18c6cf6b80b9";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "d44e083f4582";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3138,7 +3174,7 @@
     + " curSend curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fPrompt fSrcBytes fOutBytes fBan fFlow fBannerStyle fBannerFont fBannerColor fBannerAuto fBannerColorReset fTopStrip fAutoSend fGiftSend"
-    + " spShop spPhone spAs setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate guideAsk guideRun guideGo guideSkip"
+    + " spShop spPhone spAs setupRate setupAdd setupSave setupRefresh setupStart setupApplyRate guideAsk guideRun guideGo guideSkip flowAsk"
     + " cMode cPct cMax cCount cAuto cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
   var OWN_OFF = ["runLink", "topRun", "guideRun", "loopAsk", "cleanNow", "sendPrompt", "setupStart", "setupApplyRate", "curSend"];
@@ -3545,6 +3581,7 @@
     $("payUse").textContent = "냥아모 전용 · " + (byItems() ? "가공한 상품 수만큼 사용 · 한 블록 최대 1장" : "작업 1세트에 1장");
     $("invNote").textContent = byItems() ? "친구가 상품 20개를 끝내면 지급" : "친구가 첫 세트를 마치면 지급";
     $("payPoints").textContent = ptsText;
+    renderBeta();
     paintCharge();
     $("payItems").textContent = fmt((d && d.set_items) || 20);
     BUY_COUNTS.forEach(function (n) {
@@ -3679,6 +3716,27 @@
     else queueKick(QUEUE_OLD_MS);
   }
 
+  // 베타 혜택(api/sets daily · sale_proof — 계약 §25.1.1) · 옛 서버면 통째로 숨김
+  function betaDate(until) {
+    var m = /^\d{4}-(\d\d)-(\d\d)$/.exec(until || "");
+    return m ? Number(m[1]) + "월 " + Number(m[2]) + "일" : "";
+  }
+  function renderBeta() {
+    var d = sets.data || {}, dy = d.daily, sp = d.sale_proof;
+    var showD = !!(dy && dy.on), showS = !!(sp && (sp.on || sp.given));
+    $("grpBeta").hidden = !(showD || showS);
+    $("betaDaily").hidden = !showD;
+    if (showD) $("betaDaily").textContent = "매일 세트권 " + fmt(dy.sets || 1) + "장 무료" + (betaDate(dy.until) ? " · " + betaDate(dy.until) + "까지" : "")
+      + (dy.today_given ? " — 오늘 몫 받음" : "");
+    $("betaSale").hidden = !showS;
+    if (showS) {
+      $("betaSaleText").textContent = "첫 매출 인증하면 세트권 " + fmt(sp.sets || 10) + "장" + (sp.given ? " — 받음" : "");
+      $("betaSaleNote").textContent = sp.given ? "" : "카페 매출인증게시판에 글을 올리면 확인 후 넣어 드려요"
+        + (betaDate(sp.until) ? " · " + betaDate(sp.until) + "까지" : "");
+      $("betaSaleLink").hidden = !!sp.given;
+    }
+  }
+
   function renderInvite() {
     var inv = (sets.data && sets.data.invite) || {};
     $("invCode").textContent = inv.code || "—";
@@ -3807,6 +3865,17 @@
     if (synced.get(LS.selected) !== id) synced.set(LS.selected, id);
     if (synced.get(LS.prompt) !== id) synced.set(LS.prompt, id);
     settings.prompt = id;
+    pushPromptId(id);
+  }
+  // 고른 상품명 프롬프트 id 는 서버(api/settings name_prompt_id)에도 둔다 — 세트를 도는 피클이 그 값을 읽어
+  // 본문을 받는다(nyangamo_set.py name-prompt · 비면 기본 v1.3). 기기 저장만으로는 세트에 쓰이지 않는다.
+  function pushPromptId(id) {
+    id = id || "";
+    if (cset.name_prompt_id === id) return;
+    api("api/settings", { method: "POST", body: { name_prompt_id: id } }).then(function (data) {
+      if (data && data.ok && data.settings) cset.name_prompt_id = data.settings.name_prompt_id;
+      else fieldSay("fPrompt", "세트에 쓸 값으로 저장하지 못했어요 — 다시 골라 주세요", "bad");
+    });
   }
 
   // 지금 쓸 프롬프트를 정한다. 목록이 아직 없으면 저장값을 건드리지 않고 기본(무료 SEO)으로 보여 준다.
@@ -6884,7 +6953,7 @@
   // 바꿀 때마다 바뀐 것만 api/settings 로 보낸다(가공하는 피클이 같은 값을 읽는다 · 기기에는 두지 않는다).
   var CSET_DEFAULT = { name_src_bytes: 50, name_out_bytes: 60, ban_filter: true, banner_style: "ai_auto",
     banner_font: "Pretendard", banner_color: "auto", auto_send: false, gift_auto_send: false, strip_supplier_top_banner: true,
-    gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic" };
+    gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic", name_prompt_id: "" };
   // 추가 상품 사진 모양 — 1000px 그림 기준, scripts/make_thumb_gift.py 와 같은 값(시험이 지킨다). themes = 모양 · 테두리 두께 · 테두리 색 · «+» 바탕
   var GIFT_PHOTO = {"unit": 310, "margin": 34, "plus": 46, "inset": 26, "corner": 0.16,
     "sizes": {"normal": 310, "large": 380, "xlarge": 450},
@@ -6926,6 +6995,7 @@
         csetAdopt(data.settings);
         if (!mine("cset", "fFlow")) flowAdopt(data);
         migrateBannerLocal();
+        adoptPromptId();
       } else csetRead.at = 0;
       if (cdraft.banner_style) { initSheetValues(); paintSums(); }
     });
@@ -7293,6 +7363,17 @@
     initSheetValues();
   }
 
+  // 상품명 프롬프트 — 서버 값이 있으면 그것을 따르고, 없는데 기기에만 고른 값이 있으면(이 칸이 생기기 전 고른 것) 서버로 한 번 올린다
+  function adoptPromptId() {
+    var local = synced.get(LS.selected) || synced.get(LS.prompt) || "";
+    if (!cset.name_prompt_id) { if (local) pushPromptId(local); return; }
+    if (cset.name_prompt_id === local) return;
+    synced.set(LS.selected, cset.name_prompt_id);
+    synced.set(LS.prompt, cset.name_prompt_id);
+    settings.prompt = cset.name_prompt_id;
+    if (!$("paneSet").hidden) fillPromptSelect();
+  }
+
   // 옛 기기 저장(배너 모드·문구·색) → 서버로 한 번 옮기고 지운다. 서버에 이미 배너를 정해 두었으면 지우기만.
   var OLD_BANNER_KEYS = ["nyangamo.banner_mode", "nyangamo.banner_custom_text", "nyangamo.banner_custom_color"];
   function migrateBannerLocal() {
@@ -7423,12 +7504,13 @@
     loadGiftSettings();
   }
 
-  // 쓸 프롬프트 — 서버가 아니라 이 앱의 저장소에 남는다(비우면 다시 기본 프롬프트로 자동 선택)
+  // 쓸 프롬프트 — 기기 저장소와 서버(name_prompt_id) 둘 다. 비우면 세트는 기본 v1.3
   function savePrompt() {
     var id = $("fPrompt").value || null;
     synced.set(LS.selected, id);
     synced.set(LS.prompt, id);
     settings.prompt = id || DEF.prompt;
+    pushPromptId(id);
     render();
     fillPromptSelect();
     fieldSay("fPrompt", "저장됨", "ok");
@@ -10460,6 +10542,19 @@
     paintFlow();
     paintSums();
     autosave("cset", "fFlow");
+    if (flow.on && !synced.get(LS.flowJoin)) openFlowJoin();
+  });
+  // Flow 가입 안내 — 본 것으로 적고 연다. [가입했어요]는 처음 안내의 Flow 단계도 끝낸다(api/next ack)
+  function openFlowJoin() {
+    synced.set(LS.flowJoin, "1");
+    $("flowSheet").classList.add("open");
+  }
+  function closeFlowJoin() { $("flowSheet").classList.remove("open"); }
+  $("flowJoinAgain").addEventListener("click", openFlowJoin);
+  $("flowScrim").addEventListener("click", closeFlowJoin);
+  $("flowDone").addEventListener("click", function () {
+    closeFlowJoin();
+    if (me && me.connected) loadNext("flow");
   });
   $("fBan").addEventListener("click", function () { setCset("fBan", "ban_filter", tapped(this), paintBan); });
   $("fTopStrip").addEventListener("click", function () { setCset("fTopStrip", "strip_supplier_top_banner", tapped(this), paintTopStrip); });

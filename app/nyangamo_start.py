@@ -12,7 +12,7 @@ START_FEATURE = ["start_guide"]
 FILTER_FEATURE = ["sourcing_filter"]
 FEATURE_WAIT["sourcing_filter"] = "상품 필터는 서버 배포 대기 중입니다."
 START_OLD_USER = 14 * 86400          # 세트 기록은 14일만 남는다 — 이보다 오래 연결해 둔 사람은 기록이 없어도 쓰던 사람
-START_ACKS = ("invite", "shipping", "filter", "result", "send", "auto")
+START_ACKS = ("invite", "shipping", "filter", "flow", "result", "send", "auto")
 START_SHIP_REASONS = ("no_shipping_place", "no_return_place", "no_policy")
 FILTER_PRICE_MAX = 10 ** 8
 # 단계 → (제목, 쉬운 말 한 줄, 버튼, 화면이 할 일). ask = 피클 채팅으로 이어 가기(고정 문구 하나) · run = [지금 시작]과 같은 문구
@@ -25,13 +25,15 @@ START_STEPS = {
     "shipping": ("마켓 배송 설정", "출고지·반품지·배송비가 맞는지 한 번 확인해요", "배송 설정 확인", "ask"),
     "domeggook": ("도매꾹 API 키", "공급사의 상품 목록을 받아 올 때 쓰는 키예요", "API 키 넣기", "ask"),
     "filter": ("상품 필터", "성인·허가 필요한 상품은 자동으로 빼요", "필터 확인하기", "ask"),
+    # 대표이미지는 사용자 본인 구글 계정의 Flow 로 그린다(크레딧도 그 계정) — 가입·로그인 여부는 알 길이 없어 «했어요»로 넘긴다
+    "flow": ("Google Flow 가입", "대표이미지를 그리는 구글 Flow 에 내 구글 계정으로 한 번 로그인해요 · 1~2분", "Flow 가입하기", "ask"),
     "supplier": ("첫 공급사", "AI 가 인기 상품에서 시작하기 좋은 공급사 한 곳을 골라 담아요", "AI 가 골라 담기", "ask"),
     "set": ("첫 세트", "세트권 1장으로 상품 20개의 이름·사진·상세를 만들어요", "첫 세트 시작", "run"),
     "result": ("결과 확인", "바뀐 상품명과 사진을 가공내역에서 전후로 볼 수 있어요", "결과 보기", "result"),
     "send": ("마켓 전송", "마음에 들면 마켓에 올려요 · 보내기 전에 꼭 물어봐요", "마켓에 보내기", "ask"),
     "auto": ("매일 자동 작업", "정한 시각마다 AI 가 알아서 다음 상품을 만들어요", "자동 작업 켜기", "ask"),
 }
-START_SKIP = {"invite": "추천 코드 없어요", "send": "나중에 보낼게요", "auto": "나중에 할게요"}
+START_SKIP = {"invite": "추천 코드 없어요", "flow": "나중에 할게요", "send": "나중에 보낼게요", "auto": "나중에 할게요"}
 
 
 def _start_state(conn, x_user):
@@ -131,6 +133,8 @@ def start_next(conn, x_user):
         steps.append(("domeggook", bool(hub and hub["domeggook_key"])))
     if not connected or set_ok or flt:
         steps.append(("filter", "filter" in acks))
+    if settings_view(_settings_row(conn, x_user))["use_flow"]:              # Flow 를 끈 사람에게는 없는 단계
+        steps.append(("flow", "flow" in acks))
     if not connected or set_ok or (hub and _set_count(hub.get("queue_todo")) is not None):
         steps.append(("supplier", bool(hub and _set_count(hub.get("queue_todo")))))
     if set_ok:                                        # 첫 세트를 끝냈으면 대기열이 비어도 앞 단계로 돌아가지 않는다

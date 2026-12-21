@@ -9,6 +9,7 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
                     건너뛸지 확인 → 블록 받기 → 세트권 결제 → 작업 폴더 → 사은품 후보 → «다음에 할 일» 출력.
                     끊기거나 «다시 실행»이 나오면 같은 명령을 그대로 — 같은 번호로 이어지고 결제는 한 번뿐이다.
     sync            작업 폴더에서 지난번 이후 새로 생긴 결과만 작업 화면에 보낸다(이 폴더 스크립트들은 스스로 부른다)
+    name-prompt     상품명 프롬프트 파일 경로 — 화면에서 고른 것을 받아 작업 폴더에 둔다(안 골랐거나 못 받으면 기본 v1.3 경로)
     names --file F  상품명 일부(몇 개든 — 보통 10개씩)를 content.json 에 합치고 카드에 새 이름을 올린다(- 는 stdin)
     banner --item-no N --title 1줄 [--title 2줄] --color 강조색 [--desc 사은품 설명]… [--point 이유 ×3]
     banner --file F 상단 배너(banners/<번호>.jpg). 사은품 이름·사진은 고른 기록(pick_<번호>.json 등)에서 스스로 — 손으로 넘기지 않는다.
@@ -79,11 +80,13 @@ LAYOUT = {
     "clean_stop": "CLEAN_STOP",         # 저장이 시작됐다 — 이 세트에서는 더 지우지 않는다
     "count": "count.json",
     "prompt": "prompts/{no}.txt",       # 자체 AI 대표이미지 프롬프트(image-prompt 가 만든다)
+    "namer": "prompts/namer.txt",       # 화면에서 고른 상품명 프롬프트 본문(name-prompt 가 받는다)
 }
 ROOT = os.environ.get("NYANGAMO_WORK") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work")
 KST = timezone(timedelta(hours=9))
 START_BUDGET = 40                       # start 가 새 요청을 시작하는 마지막 초(셸 기본 60초)
 NEXT_GUIDE = os.path.join(INSTALL_DIR, "guides", "set-next.md")
+NAMER_DEFAULT = os.path.join(INSTALL_DIR, "guides", "prompts", "nyangamo_namer_v1.3.txt")     # 고른 것이 없거나 못 받을 때
 NEXT_PARTS = ("flow", "no_tool", "own", "early", "end", "note", "gift_done", "gift_wait", "gift_none")
 FETCH_LIMIT = 15 * 60                   # 블록 목록을 기다리는 전체 시간(지침 §7.3)
 CHECK_GAP, LEASE_GAP = 60, 8 * 60       # 중단·끝 확인 · 블록 점유(2시간) 연장 간격
@@ -1354,6 +1357,32 @@ def image_prompt(work: Work, no: str, kind: str, size: str = "") -> str:
     return path
 
 
+def name_prompt(work: Work, client=None) -> str:
+    """상품명 프롬프트 — 화면에서 고른 것(api/settings name_prompt_id)을 AI 토큰으로 받아 작업 폴더에 둔다. 안 골랐거나 못 받으면 기본 v1.3.
+    본문은 파일로만 — 출력에는 경로·제목만(계약 §4)."""
+    res = work.app("GET", "api/settings")
+    pid = str((res.get("settings") or {}).get("name_prompt_id") or "").strip() if res.get("ok") else ""
+    if not pid:
+        why = "고른 프롬프트 없음" if res.get("ok") else f"설정을 읽지 못함({res.get('code') or res.get('error') or '?'})"
+        return f"상품명 프롬프트: 기본 v1.3 ({why}) — {NAMER_DEFAULT} 를 세트에서 한 번 읽는다."
+    try:
+        import nyangamo_api_client as api
+        prompt = ((client or api.NyangamoClient()).prompt_fetch(pid).get("prompt") or {})
+        body = prompt.get("content") if isinstance(prompt.get("content"), str) else ""
+        if not body.strip() or str(prompt.get("id") or pid) != pid:
+            raise ValueError("받은 본문이 비었습니다")
+    except Exception as exc:                     # 못 받으면 세트를 멈추지 않고 기본으로
+        why = getattr(exc, "code", "") or type(exc).__name__
+        return (f"상품명 프롬프트: 고른 {pid} 를 받지 못해 기본 v1.3 으로 ({why}) — {NAMER_DEFAULT} 를 세트에서 한 번 읽는다."
+                " 사용자에게 «고른 상품명 프롬프트를 못 받아 기본으로 했다»고 알린다.")
+    path = work.path("namer")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    title = " ".join(str(prompt.get("title") or "").split())[:60]
+    return f"상품명 프롬프트: 고른 «{title or pid}» ({pid}) — {path} 를 세트에서 한 번 읽는다(v1.3 대신 이 원문 그대로)."
+
+
 def flow_tool_url(app) -> str:
     """냥아모용 Flow 도구 주소 — 서버 관리자 한 곳에서 관리(그 칸이 정본이라 부를 때마다 받는다). 못 받으면 ''."""
     res = app("GET", "api/flow/tool")
@@ -1395,6 +1424,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("photos").add_argument("--dir", required=True)
     sub.add_parser("status").add_argument("--full", action="store_true")
     sub.add_parser("names").add_argument("--file", required=True)
+    sub.add_parser("name-prompt")
     p = sub.add_parser("banner")
     who = p.add_mutually_exclusive_group(required=True)
     who.add_argument("--item-no")
@@ -1483,6 +1513,9 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
         return code
     if args.cmd == "photos":
         print(make_photos(work, args.dir))
+        return EXIT_OK
+    if args.cmd == "name-prompt":
+        print(name_prompt(work))
         return EXIT_OK
     if args.cmd == "image-prompt":
         path = image_prompt(work, args.item_no, args.kind, args.size)

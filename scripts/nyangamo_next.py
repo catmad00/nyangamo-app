@@ -6,7 +6,8 @@
     python3 scripts/nyangamo_next.py invite <코드|none>  받은 추천 코드 넣기(none = 없다고 함)
     python3 scripts/nyangamo_next.py pick-supplier       첫 공급사 후보 5곳까지 — AI 가 한 곳을 고른다
     python3 scripts/nyangamo_next.py add-supplier <ID>   고른 곳을 대기열에 담기(못 쓸 곳이면 다음 후보를 보여 준다)
-    python3 scripts/nyangamo_next.py ack <단계>          사용자가 확인했거나 나중에 하겠다고 함: shipping · filter · result · send · auto
+    python3 scripts/nyangamo_next.py flow                Google Flow 가입 안내만(앱 설정의 Flow 가입 시트에서 부른다)
+    python3 scripts/nyangamo_next.py ack <단계>          사용자가 확인했거나 나중에 하겠다고 함: shipping · filter · flow · result · send · auto
 
 앱 ID·신뢰·스크립트용 토큰·지침은 이 컴퓨터에서 보고, 나머지는 미니앱 GET api/next 가 정한다.
 종료코드: 0 정상 · 2 사용법 · 3 연결 실패(잠시 뒤 같은 명령을 다시)
@@ -34,6 +35,8 @@ SUPPLIER_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 ONE_SET, MANY = 20, 600                # 한 세트를 채우고도 남되, 첫 목록을 받느라 오래 걸리지 않을 만큼
 BUNDLE = {"y": "묶음배송 가능", "c": "묶음배송 조건부", "n": "묶음배송 안 됨"}
 HUB = "https://catmad.kr/"
+FLOW_URL = "https://labs.google/fx/tools/flow"
+START_FLOW = "Google Flow 가입"
 EXIT_OK, EXIT_USAGE, EXIT_NETWORK = 0, 2, 3
 
 
@@ -135,6 +138,11 @@ def guide(step: dict) -> tuple[list[str], str]:
     if key == "filter":
         return [f"그대로 좋다고 하면 {ack('filter')}.", "바꾸면 `" + APP + " POST api/sourcing/filter --data '{\"price_min\":<최저가>,\"price_max\":<최고가>}'`(0 = 제한 없음 · 저장하면 확인한 것으로 친다). 한 번만 묻는다."], \
             f"{step['what'].replace(' · ', '. ')}. 바꿀까요? 지금 하실 일: 괜찮으면 «그대로», 가격대를 정하고 싶으면 «5천 원부터 3만 원»처럼 알려 주세요."
+    if key == "flow":
+        return [f"피클 브라우저로 {FLOW_URL} 를 연다. 구글 로그인·약관 동의는 사용자가 직접 한다 — 비밀번호를 채팅으로 받지 않는다.",
+                f"이미 로그인돼 Flow 첫 화면(새 프로젝트)이 보이면 묻지 않고 {ack('flow')}. 로그인했다고 하면 화면을 확인하고 {ack('flow')}.",
+                "Flow 를 안 쓰겠다고 하면 `" + APP + " POST api/settings --data '{\"use_flow\":false}'` 로 끄고 " + ack('flow') + " — 대표이미지는 피클이 직접 그린다."], \
+            "대표이미지는 구글 Flow 로 그려요. 그림은 본인 구글 계정으로 만들어지고, Flow 크레딧도 그 계정 것이에요(냥아모 요금과 따로예요). 제가 피클 브라우저에 Flow 를 열면 구글 로그인만 직접 해 주세요. 처음이면 약관 동의까지 1~2분이에요. 지금 하실 일: 열린 화면에서 구글 로그인하고 «했어요»라고 알려 주세요."
     if key == "supplier":
         return [f"`{ME} pick-supplier` 로 후보를 보고 AI 가 한 곳을 고른다. 사용자에게 고르라고 하지 않는다.", f"`{ME} add-supplier <ID>` 로 담고, 그 출력의 말을 전한다."], \
             "첫 상품을 가져올 공급사를 제가 한 곳 골라 볼게요. 지금 하실 일: 없어요."
@@ -332,7 +340,8 @@ def main(argv=None, call=app_call) -> int:
     sub.add_parser("invite").add_argument("code")
     sub.add_parser("pick-supplier")
     sub.add_parser("add-supplier").add_argument("supplier")
-    sub.add_parser("ack").add_argument("step", choices=("shipping", "filter", "result", "send", "auto"))
+    sub.add_parser("flow")
+    sub.add_parser("ack").add_argument("step", choices=("shipping", "filter", "flow", "result", "send", "auto"))
     args = ap.parse_args(argv)
     if args.cmd == "invite":
         return run_invite(args.code.strip(), call)
@@ -340,6 +349,9 @@ def main(argv=None, call=app_call) -> int:
         return run_pick(call)
     if args.cmd == "add-supplier":
         return run_add(args.supplier.strip(), call)
+    if args.cmd == "flow":
+        show(START_FLOW, *guide({"step": "flow"}))
+        return EXIT_OK
     if args.cmd == "ack":
         return print_next(call("POST", "api/next", {"ack": args.step}))
     return run_next(call)

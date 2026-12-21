@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "18c6cf6b80b9"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "d44e083f4582"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -303,7 +303,8 @@ CREATE TABLE IF NOT EXISTS app_settings (
     strip_supplier_top_banner INTEGER NOT NULL DEFAULT 1,
     gift_photo_size  TEXT NOT NULL DEFAULT 'large',
     gift_photo_pos   TEXT NOT NULL DEFAULT 'tr',
-    gift_photo_theme TEXT NOT NULL DEFAULT 'basic'
+    gift_photo_theme TEXT NOT NULL DEFAULT 'basic',
+    name_prompt_id   TEXT NOT NULL DEFAULT ''
 );
 -- 상단 «작업 현황» 알약용 짧은 캐시 — 같은 사람의 잇단 폴링(10~15초)을
 -- catmad.kr 한 번으로 접는다. 대기열 전체를 매번 주고받지 않으려고 만든 작은 표다.
@@ -712,7 +713,8 @@ def migrate(conn):
                       ("strip_supplier_top_banner", "INTEGER NOT NULL DEFAULT 1"),
                       ("gift_photo_size", "TEXT NOT NULL DEFAULT 'large'"),
                       ("gift_photo_pos", "TEXT NOT NULL DEFAULT 'tr'"),
-                      ("gift_photo_theme", "TEXT NOT NULL DEFAULT 'basic'")):
+                      ("gift_photo_theme", "TEXT NOT NULL DEFAULT 'basic'"),
+                      ("name_prompt_id", "TEXT NOT NULL DEFAULT ''")):
         if set_cols and name not in set_cols:
             conn.execute("ALTER TABLE app_settings ADD COLUMN %s %s" % (name, ddl))
             conn.commit()

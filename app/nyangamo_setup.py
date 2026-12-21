@@ -314,6 +314,8 @@ def schedule_run_report():
 # gift_auto_send: 자동 전송일 때 «같은 타겟» 사은품 상품도 확인 없이 보내기(기본 끔 = 남겨 두고 사용자가 [선택 전송])
 # gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
 # strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
+# name_prompt_id: 화면 «쓸 프롬프트»에서 고른 상품명 프롬프트 id(비면 기본 v1.3) — 세트가 `nyangamo_set.py name-prompt` 로
+#   본문을 받는다(AI 토큰 · 미니앱은 id 만 들고 본문은 보지 않는다)
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
 #   POST api/settings  {"use_flow": false, "name_src_bytes": 40, ...}  보낸 것만 바꾼다
 # --------------------------------------------------------------------------
@@ -330,7 +332,8 @@ GIFT_PHOTO_THEMES = ("basic", "square", "ring", "black")
 SETTINGS_DEFAULTS = {"use_flow": True, "name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
                      "banner_color": "auto", "auto_send": False, "gift_auto_send": False, "strip_supplier_top_banner": True,
-                     "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic"}
+                     "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic", "name_prompt_id": ""}
+NAME_PROMPT_RE = re.compile(r"^(?:[A-Za-z0-9_.-]{1,64})?$")      # 냥허브 프롬프트 id(nyangamo_sets PROMPT_ID_RE 와 같은 모양) · '' = 기본
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
 # 모두 흰색·차콜(#111827) 중 한쪽과 4.5:1 이상 — 자동 색 규칙(대비·틴트·보색)은 고른 색에도 그대로.
@@ -387,6 +390,8 @@ SETTINGS_FIELDS = {
     "gift_photo_size": (lambda v: v if v in GIFT_PHOTO_SIZES else None, "추가 상품 사진 크기를 목록에서 골라 주세요."),
     "gift_photo_pos": (lambda v: v if v in GIFT_PHOTO_SPOTS else None, "추가 상품 사진 자리를 네 귀퉁이에서 골라 주세요."),
     "gift_photo_theme": (lambda v: v if v in GIFT_PHOTO_THEMES else None, "추가 상품 사진 테마를 목록에서 골라 주세요."),
+    "name_prompt_id": (lambda v: "" if v is None else v.strip() if isinstance(v, str) and NAME_PROMPT_RE.match(v.strip()) else None,
+                       "상품명 프롬프트를 목록에서 골라 주세요."),
 }
 
 
