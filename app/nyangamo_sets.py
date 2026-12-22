@@ -40,7 +40,7 @@ _sets_cache = {}                   # shortcut: 프로세스 메모리 캐시 —
 ERROR_STATUS.update({
     "INSUFFICIENT_POINTS": 402, "NO_SETS": 402, "BUY_ID_REUSED": 409, "PAYMENT_UNKNOWN": 503, "PAYMENT_FAILED": 502,
     "SET_NOT_FOUND": 404, "SET_NOT_PAID": 409, "REFUND_PENDING": 503,
-    "INVITE_NOT_FOUND": 404, "INVITE_SELF": 400, "INVITE_ALREADY": 409, "INVITE_TOO_LATE": 409,
+    "INVITE_NOT_FOUND": 404, "INVITE_SELF": 400, "INVITE_ALREADY": 409,
     "ITEMS_MISMATCH": 409, "RUN_NOT_FOUND": 404, "BLOCK_LOST": 409, "RUN_RELEASED": 409, "RUN_DONE": 409,
     "RUN_NOT_DONE": 409, "ROUND_CHANGED": 409, "BUSY": 503, "SERVER": 500,
     "FINISH_REQUIRED": 503, "SET_CLOSED": 409,
@@ -53,7 +53,6 @@ SECOND_MESSAGES.update({
     "INVITE_NOT_FOUND": "없는 초대 코드예요. 글자를 다시 확인해 주세요.",
     "INVITE_SELF": "내 초대 코드는 넣을 수 없어요.",
     "INVITE_ALREADY": "이미 초대 코드를 넣었어요.",
-    "INVITE_TOO_LATE": "첫 세트를 돌린 뒤라 초대 코드를 넣을 수 없어요.",
 })
 FEATURE_WAIT["sets"] = "세트권은 서버 배포 대기 중입니다."
 FEATURE_WAIT["sets_buy"] = "세트권 구매는 곧 열려요."
@@ -103,6 +102,7 @@ def sets_view(res):
             "invite_sets": _set_count(inv.get("invite_sets")),
             "invited": _set_count(inv.get("invited")) or 0,
             "rewarded": _set_count(inv.get("rewarded")) or 0,
+            "inviter_cap": _set_count(inv.get("inviter_cap")),        # 보상받을 수 있는 친구 수 — None = 모른다(옛 서버)
             "redeemed": bool(inv.get("redeemed")),
             "redeem_rewarded": bool(inv.get("redeem_rewarded")),
         },

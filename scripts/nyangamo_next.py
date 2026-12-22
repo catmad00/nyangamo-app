@@ -226,12 +226,11 @@ def run_invite(code: str, call=app_call) -> int:
     res = call("POST", "api/invite/redeem", {"code": code})
     if res.get("ok"):
         sets = res.get("invite_sets")
-        head = "추천 코드를 넣었어요." + (f" 세팅을 마치면 두 분 모두 {sets}장을 받아요." if sets else "")
+        got = ((call("GET", "api/sets").get("invite") or {}).get("redeem_rewarded")) if sets else False      # 세팅을 이미 마친 사람은 바로 받는다
+        head = "추천 코드를 넣었어요." + ("" if not sets else f" 세트권 {sets}장을 받았어요." if got else f" 세팅을 마치면 두 분 모두 {sets}장을 받아요.")
         return run_next(call, head=head)
     if res.get("code") == "INVITE_ALREADY":
         return passed("추천 코드는 이미 들어가 있어요.")
-    if res.get("code") == "INVITE_TOO_LATE":
-        return passed("추천 코드는 첫 세트를 끝내기 전에만 넣을 수 있어서 넘어갈게요.")
     if res.get("code") == "NOT_CONNECTED":
         return run_next(call)                                     # 앱 연결이 먼저 — 코드는 «추천 코드» 단계에서 다시 넣는다
     if res.get("code") not in ("INVITE_NOT_FOUND", "INVITE_SELF", "BAD_INPUT"):
@@ -240,7 +239,7 @@ def run_invite(code: str, call=app_call) -> int:
     note(tries=tries)
     mine = res["code"] == "INVITE_SELF"
     if tries >= 2:
-        return passed("이 코드도 맞지 않아서 추천 코드 없이 계속할게요. 첫 세트를 끝내기 전이면 앱의 세트권 화면에서 다시 넣을 수 있어요.")
+        return passed("이 코드도 맞지 않아서 추천 코드 없이 계속할게요. 앱의 세트권 화면에서 언제든 다시 넣을 수 있어요.")
     show("추천 코드", [f"다시 받으면 `{ME} invite <코드>`, 없다고 하면 `{ME} invite none`."],
          ("이건 내 추천 코드라 넣을 수 없어요. 친구에게 받은 코드를 알려 주세요." if mine else "그런 추천 코드를 찾지 못했어요. 영문·숫자 6자가 맞는지 한 번만 더 봐 주세요.") + " 없으면 «없어요»라고 해 주세요.", again=False)
     return EXIT_OK

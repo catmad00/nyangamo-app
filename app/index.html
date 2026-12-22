@@ -250,7 +250,7 @@
   .betarow + .betarow{margin-top:8px}
   .betarow .wnote{display:block; margin:2px 0 0}
   .invcode{font-size:24px; font-weight:700; letter-spacing:.12em; color:var(--ink)}
-  .invstat{margin:8px 0 0; font-size:var(--fs-row); color:var(--ink)}
+  .invstat{word-break:keep-all; margin:8px 0 0; font-size:var(--fs-row); color:var(--ink)}
   .invnote{margin:4px 0 0; font-size:var(--fs-sub); color:var(--muted)}
   .invredeem{margin-top:16px; padding-top:16px; border-top:1px solid var(--line-2)}
   .invredeem .lbl2{display:block; margin-bottom:8px; font-size:var(--fs-sub); font-weight:600; letter-spacing:normal; color:var(--ink-2)}
@@ -2036,6 +2036,7 @@
       <div class="sg-box invbox">
         <p class="invlead" id="invLead">친구를 초대하면 서로 5세트씩 받아요</p>
         <p class="invnote" id="invNote">친구가 세팅을 마치면 지급돼요</p>
+        <p class="invstat" id="invStat">초대한 친구 0 · 받은 세트권 0장</p>
         <div class="invrow">
           <span class="invcode mono" id="invCode">—</span>
           <button class="copy" id="invCopy" type="button" aria-label="초대 코드 복사">
@@ -2044,15 +2045,14 @@
           </button>
         </div>
         <button class="btn invlink" id="invLink" type="button" aria-live="polite">초대 링크 복사</button>
-        <p class="invstat" id="invStat">초대한 친구 0 · 받은 세트권 0장</p>
         <div class="invredeem" id="invRedeem" hidden>
           <span class="lbl2" id="invInputLbl">받은 초대 코드 넣기</span>
           <div class="searchrow">
             <input id="invInput" aria-labelledby="invInputLbl" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="예: NY7K4Q">
             <button class="btn ghost small" id="invGo" type="button">넣기</button>
           </div>
-          <p class="msg" id="invMsg" hidden></p>
         </div>
+        <p class="msg" id="invMsg" hidden></p>
       </div>
     </section>
 
@@ -2652,7 +2652,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "93f68fe13abd";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "2ae22888691c";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3432,7 +3432,6 @@
   // 작업은 세트권만 쓴다 — 포인트는 세트권·프롬프트를 살 때만 빠진다(자동 차감 없음).
   var sets = { data: null, loaded: false, busy: false, pick: 5, buying: false, buyId: "" };
   var BUY_COUNTS = [1, 5, 10];
-  var INVITE_LATE_KEY = "nyangamo.invite_too_late";
   function setPrice() {
     var d = sets.data || {};
     var lim = (me && me.limits) || {};
@@ -3742,11 +3741,15 @@
     $("invCopy").disabled = $("invLink").disabled = !inv.code;
     var per = Number(inv.invite_sets) || 5;
     var got = (Number(inv.rewarded) || 0) * per + (inv.redeem_rewarded ? per : 0);
-    $("invStat").textContent = "초대한 친구 " + fmt(inv.invited || 0) + " · 받은 세트권 " + fmt(got) + "장";
-    $("invLead").textContent = "친구를 초대하면 서로 " + fmt(per) + "세트씩 받아요";
-    var late = false;
-    late = device.get(INVITE_LATE_KEY) === "1";
-    $("invRedeem").hidden = !sets.data || !!inv.redeemed || late;
+    // 상한은 서버 값(inviter_cap)만 쓴다 · 상한에 세는 것은 보상받은 친구(rewarded) — 옛 서버면 초대한 인원만
+    var cap = Number(inv.inviter_cap) || 0, paid = Number(inv.rewarded) || 0, wait = Math.max(0, (Number(inv.invited) || 0) - paid);
+    var full = cap > 0 && paid >= cap;
+    $("invStat").textContent = (!cap ? "초대한 친구 " + fmt(inv.invited || 0)
+      : full ? "초대한 친구 " + fmt(cap) + "명 모두 채웠어요"
+      : "초대한 친구 " + fmt(paid) + "/" + fmt(cap) + "명" + (wait ? " · 세팅 중 " + fmt(wait) + "명" : "")) + " · 받은 세트권 " + fmt(got) + "장";
+    $("invLead").textContent = full ? "친구를 초대하면 친구가 " + fmt(per) + "세트를 받아요" : "친구를 초대하면 서로 " + fmt(per) + "세트씩 받아요";
+    $("invNote").textContent = full ? "내 초대 보상은 다 받아서 더 초대해도 늘지 않아요" : "친구가 세팅을 마치면 지급돼요";
+    $("invRedeem").hidden = !sets.data || !!inv.redeemed;      // 안 넣은 사람에게는 첫 세트 뒤에도 보인다
   }
   function invSay(text, ok) {
     var m = $("invMsg");
@@ -3764,12 +3767,11 @@
         invSay("초대 코드를 넣었어요. 세팅을 마치면 두 분 모두 " + fmt(data.invite_sets || 5) + "장을 받아요.", true);
         if (sets.data && sets.data.invite) sets.data.invite.redeemed = true;
         $("invRedeem").hidden = true;
+        loadSets().then(function () {                        // 이미 세팅을 마친 사람은 바로 받는다 — 받았나·잔액은 현황에서
+          if (sets.data && sets.data.invite && sets.data.invite.redeem_rewarded) invSay("초대 코드를 넣었어요. 세트권 " + fmt(data.invite_sets || 5) + "장을 받았어요.", true);
+        });
         loadNext();
         return;
-      }
-      if (data && data.code === "INVITE_TOO_LATE") {
-        device.set(INVITE_LATE_KEY, "1");
-        $("invRedeem").hidden = true;
       }
       invSay((data && data.error) || "초대 코드를 넣지 못했어요.");
     });
@@ -10799,7 +10801,7 @@
   render();
   paintAsks();
   // 옛 판이 동기화되는 저장소에 두던 기기 임시값 — 남아 있을 때만 한 번 지운다(없으면 아무것도 안 쓴다)
-  [LS.me, LS.liveSeen, LS.liveAsk, LS.sourceQuery, TAB_KEY, INVITE_LATE_KEY].concat(synced.keys("nyangamo.queue_err_dismiss."))
+  [LS.me, LS.liveSeen, LS.liveAsk, LS.sourceQuery, TAB_KEY, "nyangamo.invite_too_late"].concat(synced.keys("nyangamo.queue_err_dismiss."))
     .forEach(function (k) { synced.set(k, null); });
   showTab(device.get(TAB_KEY) || "today");
   loadMe(false).then(function () {
