@@ -106,8 +106,11 @@ ORDER_LIST_PATH = "/order/order_list.php"
 JS_LOGIN_PATH = urlparse(DEFAULT_JS_LOGIN).path
 
 # 허용 목록 — 이 밖의 요청은 보내기 전에 막는다.
+DOMEGGOOK = "https://mobile.domeggook.com"
+ISSUED_PAGE_PATH = "/openAPI/management"          # 도매꾹 «OPEN API 키 관리»
+ISSUED_LIST_PATH = "/api/v1/key/management"      # 그 화면의 발급내역(키는 가려져 온다) · ⛔ 같은 주소의 POST 는 새 발급이라 보내지 않는다
 READ_GET_PATHS = frozenset({"/", LOGIN_FORM_PATH, JS_LOGIN_PATH, CONFIG_PATH,
-                            TEMPLATE_LIST_PATH, ORDER_LIST_PATH})
+                            TEMPLATE_LIST_PATH, ORDER_LIST_PATH, ISSUED_PAGE_PATH, ISSUED_LIST_PATH})
 READ_POST_PATHS = frozenset({LOGIN_POST_PATH, AJAX_LOGIN_PATH, CONNECT_PATH, SS_ADDRESS_PATH})
 RETRY_POST_PATHS = frozenset({CONNECT_PATH, SS_ADDRESS_PATH})
 LOGIN_MODES = {LOGIN_POST_PATH: "mongoLogin", AJAX_LOGIN_PATH: "login"}
@@ -508,6 +511,19 @@ class StatusReader(Speedgo):
         if looks_logged_out(r.text):
             raise SpeedgoError(EXIT_AUTH, f"{what}이(가) 로그아웃 상태로 응답했습니다.")
         return r.text
+
+    def issued_keys(self) -> int | None:
+        """도매꾹에서 이미 발급받은 키가 몇 개인지만. 볼 수 없으면(로그인이 안 이어짐·모양이 다름) None — 없다고 하지 않는다."""
+        try:
+            page = self._get(DOMEGGOOK + ISSUED_PAGE_PATH).text
+            ids = {n: re.search(rf"""\b{n}["']?\s*[:=]\s*["']([^"'<>]{{1,300}})["']""", page) for n in ("cId", "sId")}
+            if not all(ids.values()):
+                return None
+            got = self._get(DOMEGGOOK + ISSUED_LIST_PATH, params={n: m.group(1) for n, m in ids.items()},
+                            headers={"X-Requested-With": "XMLHttpRequest"}).json()
+            return len(got["data"]) if got.get("result") in (True, "true") and isinstance(got.get("data"), list) else None
+        except (SpeedgoError, ValueError, KeyError, AttributeError):
+            return None
 
     def config_page(self) -> str:
         html = self._html(self.speedgo + CONFIG_PATH, "마켓계정관리")

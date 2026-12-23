@@ -21,7 +21,7 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "2ae22888691c"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+BUILD = "77adc8b99c15"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -274,6 +274,7 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
     detail_at  INTEGER NOT NULL DEFAULT 0,          -- 밖(스크립트·AI)에서 온 세부 줄의 시각 — 서버가 쓴 줄이면 0
     engine     TEXT NOT NULL DEFAULT '',            -- 대표이미지를 무엇으로 만들었나 JSON {flow, own, unknown, why}
     skips      TEXT NOT NULL DEFAULT '',            -- 칸에서 작업하지 않는 상품 JSON {상품번호: 사유 키} — 서버가 뺀 것(already_sent·removed · nos 밖) + 사은품(gift · nos 안)
+    key_notice TEXT NOT NULL DEFAULT '',            -- 본인 도매꾹 키가 없어 블록을 못 받은 세트의 등록 안내 JSON — 키가 확인되면 지운다
     PRIMARY KEY (x_user, run_id)
 );
 -- 대기열 블록에서 done 으로 끝낸 상품 — 마켓 전송이 확인되면 서버 장부에도 sent 로 올린다(성공하면 지운다)
@@ -283,6 +284,7 @@ CREATE TABLE IF NOT EXISTS queue_done (
     item_no TEXT NOT NULL,
     ts      INTEGER NOT NULL,
     sent    INTEGER NOT NULL DEFAULT 0,             -- 1 = 전송 확인됨 · 아직 서버에 못 알림
+    part    INTEGER NOT NULL DEFAULT 0,             -- 일부 마켓만 성공: 1 = 아직 서버에 못 알림 · 2 = 알림(나머지까지 가면 sent 로 다시)
     PRIMARY KEY (x_user, run_id, item_no)
 );
 CREATE INDEX IF NOT EXISTS schedule_runs_day ON schedule_runs (x_user, ymd);
@@ -743,9 +745,12 @@ def migrate(conn):
                       ("results", "TEXT NOT NULL DEFAULT ''"), ("warn", "TEXT NOT NULL DEFAULT ''"),
                       ("nos", "TEXT NOT NULL DEFAULT ''"), ("paid_at", "INTEGER NOT NULL DEFAULT 0"), ("settled_at", "INTEGER NOT NULL DEFAULT 0"),
                       ("news_at", "INTEGER NOT NULL DEFAULT 0"), ("detail_at", "INTEGER NOT NULL DEFAULT 0"),
-                      ("engine", "TEXT NOT NULL DEFAULT ''"), ("skips", "TEXT NOT NULL DEFAULT ''")):
+                      ("engine", "TEXT NOT NULL DEFAULT ''"), ("skips", "TEXT NOT NULL DEFAULT ''"), ("key_notice", "TEXT NOT NULL DEFAULT ''")):
         if run_cols and name not in run_cols:
             conn.execute("ALTER TABLE schedule_runs ADD COLUMN %s %s" % (name, ddl))
+    if "part" not in [row["name"] for row in conn.execute("PRAGMA table_info(queue_done)").fetchall()]:
+        conn.execute("ALTER TABLE queue_done ADD COLUMN part INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
     live_cols = [row["name"] for row in conn.execute("PRAGMA table_info(live_signals)").fetchall()]
     if live_cols and "state" not in live_cols:
         conn.execute("ALTER TABLE live_signals ADD COLUMN state TEXT NOT NULL DEFAULT ''")
@@ -800,6 +805,7 @@ def drop_account(conn, x_user):
         conn.execute("DELETE FROM %s WHERE x_user=?" % table, (x_user,))
     _sets_cache.pop(x_user, None)
     _thumb_prompt_cache.pop(x_user, None)
+    conn.execute("DELETE FROM app_meta WHERE k=?", ("keypull:" + x_user,))
     conn.execute("DELETE FROM app_meta WHERE k=?", ("domeme:" + x_user,))       # 사업자는 다음 점검·세트 시작 때 다시 맞춘다
     drop_cache(conn, x_user, drop_ent=True)
 

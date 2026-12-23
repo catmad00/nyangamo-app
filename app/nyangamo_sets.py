@@ -6,11 +6,13 @@
 SETS_FEATURE = ["sets"]
 QUEUE_FEATURE = ["queue_take"]
 QUEUE_SENT_FEATURE = ["queue_sent"]
+QUEUE_PART_FEATURE = ["queue_sent_part"]        # 일부 마켓만 성공한 상품도 받는 서버(계약 §28.4)
 # 서버가 상품 목록을 직접 받는 동안(최대 36초쯤)까지 기다린다. 피클 미니앱은 요청을 10초에 끊으므로
 # 그 전에 «다시 부르세요»로 답한다 — 같은 run_id 로 다시 부르면 받던 자리부터 잇는다
 QUEUE_NEXT_READ = 45.0 if os.environ.get("NYANGAMO_PLATFORM") in ("muse", "web") else 9.0
 QUEUE_BLOCK_MAX = 29               # 한 블록 최대 상품 수(서버 PICKLE_SET_BLOCK_MAX)
 QUEUE_DONE_KEEP = 30 * 86400       # 서버가 실행 기록을 지우는 때(PICKLE_KEEP_DAYS)와 같다
+QUEUE_SENT_GIVE_UP = ("ROUND_CHANGED", "RUN_NOT_FOUND", "BAD_INPUT")      # 전송 보고 — 다시 해도 안 되는 것만 버린다
 QUEUE_RESULT_STATES = ("done", "sent", "excluded", "failed")
 # 제외·실패 사유 분류 — 피클은 이 키로 보내고(지침 §7.3), 글로 와도 낱말로 가른다. 화면은 이 짧은 우리말만, 원문은 카드를 눌러서
 RESULT_WHY = (("gift", "사은품", ("사은품", "gift")), ("removed", "직접 뺌", ("직접 뺌", "removed")),
@@ -85,6 +87,15 @@ def _beta_view(res, key, flag):
     return {"on": b.get("on") is True, "sets": _set_count(b.get("sets"), 100) or 0, "until": until, flag: b.get(flag) is True}
 
 
+def _sale_proof_view(res):
+    """첫 매출 인증 — state(none 아직 · ready 카페 글만 남음 · pending 확인 중 · given)는 서버가 줄 때만 싣는다(옛 서버 = 화면이 옛 순서로 안내)."""
+    view = _beta_view(res, "sale_proof", "given")
+    state = res["sale_proof"].get("state") if view else None
+    if state in ("none", "ready", "pending", "given"):
+        view["state"] = state
+    return view
+
+
 def sets_view(res):
     """sets_status 응답 화이트리스트."""
     only = lambda key, rule: res[key] if isinstance(res.get(key), str) and rule.fullmatch(res[key]) else ""
@@ -107,7 +118,7 @@ def sets_view(res):
             "redeem_rewarded": bool(inv.get("redeem_rewarded")),
         },
         "daily": _beta_view(res, "daily", "today_given"),           # 베타: 매일 무료 1장(계약 §25.1.1)
-        "sale_proof": _beta_view(res, "sale_proof", "given"),       # 베타: 첫 매출 인증 10장
+        "sale_proof": _sale_proof_view(res),                        # 베타: 첫 매출 인증 10장
     }
 
 
@@ -353,7 +364,7 @@ def run_skips(run):
 
 
 def queue_take_view(res):
-    """supplier_queue_next(peek 포함) 응답 화이트리스트 — 줄 것이 없으면 reason·message(받는 중이면 retry_after·supplier·progress)."""
+    """supplier_queue_next(peek 포함) 응답 화이트리스트 — 줄 것이 없으면 reason·message(받는 중이면 retry_after·supplier·progress · 본인 도매꾹 키가 없으면 code·notice)."""
     out = {"block": _queue_block(res.get("block")), "remaining": _set_count(res.get("remaining")) or 0,
            "above": _set_count(res.get("above")) or 0}
     if res.get("status"):
@@ -370,6 +381,9 @@ def queue_take_view(res):
                                "supplier_name": _label(sup.get("supplier_name"), 60)}
         if isinstance(res.get("progress"), dict):
             out["progress"] = {k: _set_count(res["progress"].get(k)) for k in ("pages_done", "pages", "items")}
+        notice = key_notice_view(res) if res.get("code") == KEY_NEEDED else None
+        if notice:
+            out.update(code=KEY_NEEDED, notice=notice)
     return out
 
 
@@ -420,9 +434,10 @@ def sourcing_queue_next():
         name = (block or out.get("supplier") or {}).get("supplier_name") or ""
         if block and RUN_ID_RE.match(run_id):
             run_begin(conn, x_user, run_id)                # 시작 보고 없이 블록부터 받아도 작업 화면이 뜨게
-        conn.execute("UPDATE schedule_runs SET beat_at=?, note=?, supplier=COALESCE(NULLIF(?,''), supplier), items=COALESCE(?, items)"
+        conn.execute("UPDATE schedule_runs SET beat_at=?, note=?, key_notice=?, supplier=COALESCE(NULLIF(?,''), supplier), items=COALESCE(?, items)"
                      " WHERE x_user=? AND run_id=? AND ended_at=0",
-                     (now(), note, name, block["count"] if block else None, x_user, run_id))
+                     (now(), note, json.dumps(out["notice"], ensure_ascii=False) if out.get("notice") else "", name,
+                      block["count"] if block else None, x_user, run_id))
         skips = {s["no"]: s["reason"] or "other" for s in block["skipped"]} if block else {}
         if block and conn.execute("UPDATE schedule_runs SET nos=?, news_at=?, skips=? WHERE x_user=? AND run_id=? AND ended_at=0 AND nos=''",
                                   (json.dumps(block["nos"]), now(), json.dumps(skips) if skips else "", x_user, run_id)).rowcount:
@@ -470,7 +485,7 @@ def sourcing_queue_finish():
         conn.execute("UPDATE schedule_runs SET results=? WHERE x_user=? AND run_id=?",
                      (json.dumps(sent_rows, ensure_ascii=False), x_user, run_id))
         conn.commit()
-        return {"results": out}
+        return {"results": out, **({"reports_part": True} if queue_part_on(conn) else {})}
 
     def view(x_user, run_id, res):
         if not res.get("already"):
@@ -551,7 +566,34 @@ def sourcing_queue_sent():
         conn.close()
 
 
-def queue_sent_sync(conn, x_user, item_nos):
+def queue_part_on(conn):
+    """서버가 일부 성공을 받는다고 «지금» 알렸을 때만 — 모르거나 꺼졌으면 묻지 않고 예전처럼."""
+    feats = health_state(conn).get("features")
+    return isinstance(feats, dict) and feats.get(QUEUE_PART_FEATURE[0]) is True
+
+
+def queue_part_sync(conn, x_user, item_nos, deadline):
+    """일부 마켓만 성공한 상품을 서버에 알린다 — 완료 표시·차감·재시도는 그대로다. 전부 성공 보고와 섞지 않아 여기서 실패해도 그쪽은 안 바뀐다."""
+    if item_nos:
+        conn.execute("UPDATE queue_done SET part=1 WHERE x_user=? AND part=0 AND item_no IN (%s)" % ",".join("?" for _ in item_nos), [x_user, *item_nos])
+        conn.commit()
+    runs = {}
+    for r in conn.execute("SELECT run_id, item_no FROM queue_done WHERE x_user=? AND part=1 AND sent=0 ORDER BY ts", (x_user,)).fetchall():
+        runs.setdefault(r["run_id"], []).append(r["item_no"])
+    if not runs or not queue_part_on(conn):
+        return
+    for run_id, nos in runs.items():
+        if time.time() > deadline - 2:
+            break
+        message = second_call(conn, x_user, QUEUE_PART_FEATURE, "supplier_queue_sent", {"run_id": run_id, "nos": [], "part_nos": nos},
+                              deadline=deadline, not_found_is_pending=False)
+        if not message.get("ok") and message.get("code") not in QUEUE_SENT_GIVE_UP:
+            break
+        conn.execute("UPDATE queue_done SET part=2 WHERE x_user=? AND run_id=? AND part=1 AND item_no IN (%s)" % ",".join("?" for _ in nos), [x_user, run_id, *nos])
+        conn.commit()
+
+
+def queue_sent_sync(conn, x_user, item_nos, part_nos=()):
     """전송이 확인된 상품을 서버 대기열 장부에 sent 로 — 전송 기록은 이미 저장됐으므로 실패해도 남겨 두고 다음 보고 때 다시 한다.
 
     → {"sent": 올린 수, "pending": 아직 못 올린 수}
@@ -572,9 +614,10 @@ def queue_sent_sync(conn, x_user, item_nos):
                               deadline=deadline, not_found_is_pending=False)
         if message.get("ok"):
             sent += len(nos)
-        elif message.get("code") not in ("ROUND_CHANGED", "RUN_NOT_FOUND", "BAD_INPUT"):   # 다시 해도 안 되는 것만 버린다
+        elif message.get("code") not in QUEUE_SENT_GIVE_UP:
             break
         conn.execute("DELETE FROM queue_done WHERE x_user=? AND run_id=? AND sent=1", (x_user, run_id))
         conn.commit()
+    queue_part_sync(conn, x_user, part_nos, deadline)
     left = conn.execute("SELECT COUNT(*) AS n FROM queue_done WHERE x_user=? AND sent=1", (x_user,)).fetchone()["n"]
     return {"sent": sent, "pending": left}

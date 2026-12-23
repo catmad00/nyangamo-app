@@ -251,6 +251,8 @@ CODE_MESSAGE = {
     "SERVER": "catmad.kr 서버 오류입니다 — 잠시 뒤 다시 확인해 주세요.",
 }
 
+ORDER_KEY_SAY = "이 사업자에 연결된 도매꾹 키가 없어 발주하지 못했어요. 주문허브에서 키를 연결해 주세요. https://catmad.kr/pages/tools/order-hub.php"
+
 # 절대 밖으로(예외 detail·로그·stdout) 내보내지 않는 키
 SECRET_KEYS = {"content", "content_preview", "app_token", "token", "device_code", "prompt"}
 
@@ -649,11 +651,11 @@ class NyangamoClient:
                                                 "cred": cred, "consent": True, "domeme_id": domeme_id})
 
     def domeggook_key_status(self) -> dict:
-        """냥허브 «연결»에 도매꾹 API 키가 있나 — {has_key}."""
+        """냥허브 «연결»에 도매꾹 키가 있나 — {has_key, key_state?}(none · ok · invalid · unknown, 옛 서버는 안 준다)."""
         return self._call("domeggook_key_status", {})
 
     def domeggook_key_import(self, api_key: str) -> dict:
-        """이 사람 스피드고에 있는 도매꾹 API 키를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다."""
+        """이 사람 스피드고에 있는 도매꾹 키를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다. ⛔ 있는 키를 덮는 인자(replace)를 보내지 말 것."""
         return self._call("domeggook_key_import", {"api_key": _require_text("api_key", api_key, 64), "consent": 1})
 
     # -- 1차: 금칙어 -------------------------------------------------------
@@ -1539,9 +1541,13 @@ def _summary(data: dict, kind: str) -> None:
         head = "사은품 발주 요청 접수"
         if dup:
             head = "이미 발주된 주문입니다(중복)"
+        elif data.get("ok") is False:                  # 서버는 200 으로 답해도 발주는 안 나갔거나(skipped·failed) 모른다(check)
+            head = "사은품 발주 결과를 확인해야 합니다 — 다시 발주하지 말고 도매매 구매내역을 보세요" if data.get("state") == "check" else "사은품 발주가 나가지 않았습니다"
         print(head + (f" · 도매매 주문번호 {domeme}" if domeme else ""))
         if data.get("message"):
             print(f"   {data.get('message')}")
+            if data.get("ok") is False and "도매꾹 키" in str(data["message"]):      # 이 사업자에 연결된 키가 없다
+                print(f"   사용자에게 이렇게 말하기: «{ORDER_KEY_SAY}»")
         for note in warn_list(data):
             print(f"⚠️ 경고: {note}")
         return
@@ -1950,7 +1956,7 @@ def _dispatch(args) -> int:
                                  market_order_no=args.market_order_no,
                                  dome_no=args.dome_no)
         _dump(data) if as_json else _summary(data, "gift_order")
-        return EXIT_OK
+        return EXIT_HUMAN if data.get("ok") is False else EXIT_OK
 
     if cmd == "auth-app":
         print(auth_app(client=client))

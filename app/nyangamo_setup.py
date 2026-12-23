@@ -1490,7 +1490,9 @@ def live_run_view(conn, x_user):
     # 도는 동안 개수는 카드와 같은 근거(저장까지 끝난 상품) · 완료 보고·정산 뒤엔 서버가 센 수
     done = run["done_items"] if run["done_items"] >= 0 else sum(1 for i in items if i["saved"])
     step = next((s for s, st in reversed(list(zip(LIVE_STAGES, steps))) if st == "cur"), "")
-    return {"run_id": run["run_id"], "state": state, "started_at": run["started_at"], "ended_at": ended, "seen_at": seen,
+    notice = _json(run["key_notice"])
+    return {**({"code": KEY_NEEDED, "notice": notice} if notice else {}),
+            "run_id": run["run_id"], "state": state, "started_at": run["started_at"], "ended_at": ended, "seen_at": seen,
             "stop": run["stop_at"] > 0, "clean": clean, "supplier": run["supplier"], "note": run["note"],
             "done": done, "failed": run["failed"], "total": total, "steps": steps, "items": items,
             "detail": run["detail"] if step and run["detail_step"] == step else "",

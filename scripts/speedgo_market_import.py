@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""처음 세팅 — 마켓별로 할 일을 정하고(--plan), 냥허브에 없는 값(도매꾹 API 키 · 주문허브 마켓 연결)을 이 사람의 스피드고에 등록된 값으로 채운다.
+"""처음 세팅 — 마켓별로 할 일을 정하고(--plan), 냥허브에 없는 값(도매꾹 키 · 주문허브 마켓 연결)을 이 사람의 스피드고에 등록된 값으로 채운다.
 
-    python3 scripts/speedgo_market_import.py --plan .nyangamo/sg_status.json     읽기만 — 냥아모에 필요한 것: 스피드고 마켓 + 냥허브의 도매꾹 API 키
+    python3 scripts/speedgo_market_import.py --plan .nyangamo/sg_status.json     읽기만 — 냥아모에 필요한 것: 스피드고 마켓 + 냥허브의 도매꾹 키
         skip 됨 · issue 마켓에서 값 확인·저장 · template 대표 템플릿만 · off 사용자가 끔 · human 사람이 할 일 · later 잠시 뒤
         --order-hub                주문허브도 쓰겠다고 한 사람만 — 냥허브 마켓 연결까지(hub_only 냥허브에 넣기만)
-    python3 scripts/speedgo_market_import.py --only domeggook --consent          사용자가 동의한 뒤 — 도매꾹 API 키를 냥허브로
+    python3 scripts/speedgo_market_import.py --only domeggook --consent          사용자가 동의한 뒤 — 도매꾹 키를 냥허브로
     python3 scripts/speedgo_market_import.py                 주문허브 마켓 연결 확인만 — 무엇을 넣을 수 있는지(보내지 않는다)
     python3 scripts/speedgo_market_import.py --biz <사업자 ID> --consent       사용자가 동의한 뒤에만 — 빠진 마켓만 냥허브로 보낸다
         --biz <사업자 ID>          냥허브 사업자 — 안 적으면 금고의 도매매 아이디와 같은 아이디의 사업자(다른 아이디의 사업자는 거절)
@@ -41,7 +41,7 @@ CRED = {"coupang": {"cpVendorId": "vendor_id", "cpAccessKey": "access_key", "cpS
         "elevenst": {"esApiKey": "api_key", "esUserId": "login_id"},
         "lotteon": {"loAdminAppKey": "api_key", "loTrNo": "vendor_no"}}
 OPTIONAL = {"cpVendorUserId"}                 # 비어 있으면 빼고 보낸다
-DOME = "domeggook"                            # --only 에서 도매꾹 API 키를 가리키는 이름
+DOME = "domeggook"                            # --only 에서 도매꾹 키를 가리키는 이름
 HUB_IP = "203.245.30.175"
 BY_HAND = {"smartstore": "smartstore", "gmkt": "esm", "iac": "esm"}          # 스피드고에 API 값이 없는 마켓 → 냥허브 마켓 이름
 LATER = ("temporary", "check_error", "not_checked")                          # «미연결»이 아니라 지금 못 본 것
@@ -55,7 +55,9 @@ RESULT_TEXT = {"saved": "냥허브에 넣었음(셀러센터 로그인은 냥허
 
 
 DOME_TEXT = {"saved": "냥허브에 넣었음", "exists": "냥허브에 이미 있음(그대로 둠)",
-             "invalid": "넣지 못함: 도매꾹이 이 키를 받지 않았어요 — 도매꾹에서 API 키를 확인해 스피드고 마켓계정관리에 다시 넣어 주세요",
+             "none": "스피드고에 쓸 수 있는 값이 없음(비었거나 모양이 다름)",
+             "ready": "넣을 수 있음(스피드고에 값 있음 · 냥허브에 없음). 아직 보내지 않았습니다",
+             "invalid": "넣지 못함: 도매꾹이 이 키를 받지 않았어요 — 도매꾹에서 키를 확인해 스피드고 마켓계정관리에 다시 넣어 주세요",
              "temporary": "넣지 못함: 도매꾹이 지금 응답하지 않아요 — 잠시 뒤 다시 실행해 주세요"}
 
 
@@ -159,7 +161,7 @@ def load_status(path: str) -> dict:
 
 
 def dome_row(client: NyangamoClient, sg_key: dict) -> dict:
-    """도매꾹 API 키의 할 일 — plan_row 와 같은 모양. 냥허브에 없고 스피드고에 있으면 옮긴다."""
+    """도매꾹 키의 할 일 — plan_row 와 같은 모양. 냥허브에 없고 스피드고에 있으면 옮긴다."""
     try:
         has = client.domeggook_key_status().get("has_key")
     except NyangamoError as exc:
@@ -168,9 +170,9 @@ def dome_row(client: NyangamoClient, sg_key: dict) -> dict:
         has = None if exc.exit_code == EXIT_FEATURE_OFF else exc       # 서버가 아직 모르는 기능이면 조용히 건너뛴다
     put, say = False, []
     if sg_key.get("filled") is False:
-        say.append("사람이 할 일: 도매꾹 Open API 키를 스피드고 마켓계정관리에 넣어 주세요" + ("(넣은 뒤 [세팅 시작]을 다시 누르면 냥허브에도 넣어요)" if has is False else ""))
+        say.append("사람이 할 일: 도매꾹 키를 스피드고 마켓계정관리에 넣어 주세요" + ("(넣은 뒤 [세팅 시작]을 다시 누르면 냥허브에도 넣어요)" if has is False else ""))
     elif sg_key.get("shape_ok") is False:
-        say.append("사람이 할 일: 스피드고에 있는 도매꾹 API 키의 모양이 달라요 — 다시 확인해 주세요")
+        say.append("사람이 할 일: 스피드고에 있는 도매꾹 키의 모양이 달라요 — 다시 확인해 주세요")
     elif has is False:
         put = True
         say.append("스피드고에 있는 키를 냥허브에 넣기")
@@ -193,7 +195,7 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
     status = load_status(args.plan)
     sg = {r.get("market"): r for r in status["markets"] if isinstance(r, dict)}
     markets = {m["key"]: m for m in MARKETS}
-    labels = {**{k: m["label"] for k, m in markets.items()}, DOME: "도매꾹 API 키"}
+    labels = {**{k: m["label"] for k, m in markets.items()}, DOME: "도매꾹 키"}
     who = base_account()
     biz, name, state, hand, names = "", "", None, "", None          # names None = 목록을 못 읽음
     try:
@@ -246,7 +248,7 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
     if not only:
         steps = ([f"{label(issue)}: 마켓에서 API 정보를 확인해(없거나 만료됐을 때만 발급) 스피드고에 저장하고 대표 템플릿 만들기"] if issue else []) \
             + ([f"{label(template)}: 스피드고 대표 템플릿 만들기"] if template else []) \
-            + (["도매꾹 API 키: 스피드고에 있는 키를 냥허브에 넣기(상품 소싱용)"] if put_dome else []) \
+            + (["도매꾹 키: 스피드고에 있는 키를 냥허브에 넣기"] if put_dome else []) \
             + ([f"{label(put)}: API 정보를 냥허브 주문허브의 {name}에 넣기(막히면 그 마켓에 냥허브 IP {HUB_IP} 추가)"] if put else [])
         print(f"물어볼 말: «{base} 기준으로 " + " / ".join(steps) + " — 이대로 할까요?»")
     agreed = [k for k in rows if k in issue + template + put or (k == DOME and put_dome)]
@@ -290,27 +292,47 @@ def open_speedgo(reader):
     return sg
 
 
-def run_dome(args, client: NyangamoClient, reader) -> int:
-    """도매꾹 API 키 하나 — 냥허브에 없을 때만, 동의한 뒤에만 보낸다."""
+def move_dome(client: NyangamoClient, reader, consent: bool) -> str:
+    """도매꾹 키 하나 — 냥허브에 없을 때만, 동의한 뒤에만 보낸다(있는 키는 안 되는 키여도 그대로 둔다). → 결과 이름(값은 돌려주지 않는다). 등록만 된다 — 발주에 잇는 것은 사용자가 주문허브에서."""
+    status = client.domeggook_key_status()
+    if status.get("has_key") is not False:
+        return "exists"
+    key = text_value(read_form(open_speedgo(reader).config_with_login()), "api_key")
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return "none"
+    if not consent:
+        return "ready"
+    return str(client.domeggook_key_import(key).get("result"))
+
+
+def pull_dome(client=None, reader=StatusReader) -> str:
+    """앱의 [스피드고에서 가져오기] — 누른 것이 동의다. → saved · exists · invalid · login · temporary
+    스피드고에 없으면 도매꾹을 본다: issued(발급된 키가 있다) · fresh(없다) · none(볼 수 없었다)"""
+    opened = []
     try:
-        if client.domeggook_key_status().get("has_key") is not False:
-            print("도매꾹 API 키 — " + DOME_TEXT["exists"])
-            return EXIT_OK
-        key = text_value(read_form(open_speedgo(reader).config_with_login()), "api_key")
-        if not re.fullmatch(r"[0-9a-f]{32}", key):
-            print("도매꾹 API 키 — 스피드고에 쓸 수 있는 값이 없음(비었거나 모양이 다름)")
-            return EXIT_OK
-        if not args.consent:
-            print("도매꾹 API 키 — 넣을 수 있음(스피드고에 값 있음 · 냥허브에 없음). 아직 보내지 않았습니다")
-            return EXIT_OK
-        result = client.domeggook_key_import(key).get("result")
+        if client is None:
+            follow_account()
+        got = move_dome(client or NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25), lambda: opened.append(reader()) or opened[-1], True)
+        if got == "none":
+            count = opened[-1].issued_keys()
+            return "none" if count is None else "issued" if count else "fresh"
+        return got if got in ("saved", "exists", "invalid") else "temporary"
+    except (Stop, SpeedgoError) as exc:
+        return "login" if exc.code == EXIT_AUTH else "temporary"
+    except Exception:                 # 추적 출력에 값이 실리지 않게
+        return "temporary"
+
+
+def run_dome(args, client: NyangamoClient, reader) -> int:
+    try:
+        result = move_dome(client, reader, args.consent)
     except NyangamoError as exc:
         if exc.exit_code != EXIT_FEATURE_OFF:
             raise
-        print("도매꾹 API 키 — 냥허브가 아직 받지 못해 건너뜀")
+        print("도매꾹 키 — 냥허브가 아직 받지 못해 건너뜀")
         return EXIT_OK
-    print("도매꾹 API 키 — " + DOME_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
-    return EXIT_OK if result in ("saved", "exists") else EXIT_PARTIAL
+    print("도매꾹 키 — " + DOME_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
+    return EXIT_OK if result in ("saved", "exists", "none", "ready") else EXIT_PARTIAL
 
 
 def run(args, client: NyangamoClient, reader) -> int:
@@ -375,7 +397,7 @@ def main(argv=None, client=None, reader=StatusReader) -> int:
     ap.add_argument("--biz")
     ap.add_argument("--plan", metavar="상태.json", help="speedgo_setup_status.py 결과로 마켓별 할 일만 정한다(쓰기 없음)")
     ap.add_argument("--order-hub", action="store_true", help="--plan 에서 주문허브 마켓 연결까지 본다(사용자가 원할 때만)")
-    ap.add_argument("--only", default="", metavar="마켓,마켓", help="이것만(도매꾹 API 키 = domeggook)")
+    ap.add_argument("--only", default="", metavar="마켓,마켓", help="이것만(도매꾹 키 = domeggook)")
     ap.add_argument("--account", action="append", default=[], metavar="마켓=번호")
     ap.add_argument("--consent", action="store_true", help="사용자가 동의했다 — 실제로 냥허브에 보낸다")
     args = ap.parse_args(argv)

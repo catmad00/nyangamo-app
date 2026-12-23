@@ -31,7 +31,7 @@ ERROR_STATUS = {
     "FORBIDDEN_BIZ": 403, "BIZ_NOT_FOUND": 403,
     # 2차 최종 계약: 앱에서 올리기·자동 켜기는 웹 전용 → 403 WEB_ONLY
     "WEB_ONLY": 403,
-    "DUPLICATE": 409, "DAILY_CAP": 409,
+    "DUPLICATE": 409, "DAILY_CAP": 409, "DOMEGGOOK_KEY_REQUIRED": 409,
     # 대기열 조작: 순서·칸이 그사이 바뀜 / 다른 PC 작업 중 / 그 항목 없음
     "CONFLICT": 409, "CELL_ACTIVE": 409, "NOT_ENABLED": 409, "NOT_FOUND": 404,
     "BAD_INPUT": 400, "BAD_MARKET": 400, "BAD_RECEIVER": 400,
@@ -561,6 +561,24 @@ def effective_features(conn, stale_ok=False):
     return out
 
 
+KEY_NEEDED = "DOMEGGOOK_KEY_REQUIRED"
+KEY_REGISTER_URL = "https://catmad.kr/mypage.php#connections"      # 키를 넣는 곳 — 냥허브 마이페이지 «연결»
+KEY_ISSUE_RE = re.compile(r"^https://(?:[a-z0-9-]+\.)*domeggook\.com/[^\s\"'<>]*$")
+
+
+def key_notice_view(res):
+    """응답의 도매꾹 키 등록 안내(계약 §29.4) — 문구는 서버 것 그대로, 아는 칸만. 모양이 아니면 None(옛 서버). bad = 키가 있지만 도매꾹이 받지 않는다."""
+    raw = res.get("notice")
+    if not isinstance(raw, dict) or not _label(raw.get("title")):
+        return None
+    url, day = _text(raw.get("issue_url"), 300).strip(), _label(raw.get("from"), 10)
+    steps = raw.get("steps") if isinstance(raw.get("steps"), list) else []
+    return {"title": _label(raw["title"]), "issue_url": url if KEY_ISSUE_RE.match(url) else "",
+            "steps": [s for s in (_label(x, 300) for x in steps[:8]) if s], "note": _label(raw.get("note"), 400),
+            "required": raw.get("required") is True, "from": day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else "",
+            "register_url": KEY_REGISTER_URL, **({"bad": True} if res.get("key_state") == "invalid" else {})}
+
+
 def second_call(conn, x_user, names, action, payload=None, deadline=None,
                 not_found_is_pending=True, read_timeout=None):
     """2차 액션 호출. {ok, res} / {ok:False, feature_pending, ...} / {ok:False, code, ...}.
@@ -603,6 +621,7 @@ def second_call(conn, x_user, names, action, payload=None, deadline=None,
             "why": _label(res.get("why")) or None,         # 사은품 못 씀(409) 같은 사유 한 줄
             "server_error": _text(res.get("error") or "", 200) or None,
             **{k: res[k] for k in ERROR_NUMBERS if isinstance(res.get(k), (int, float))},
+            "notice": key_notice_view(res) if code == KEY_NEEDED else None,
             "retryable": code in ("NETWORK_ERROR", "BAD_RESPONSE")}
 
 
@@ -616,8 +635,9 @@ def second_fail(message):
     status = ERROR_STATUS.get(code, 401 if code == "NOT_CONNECTED" else 502)
     body = dict(ok=False, code=code, error=message.get("error"),
                 retryable=bool(message.get("retryable")))
-    if message.get("why"):
-        body["why"] = message["why"]
+    for key in ("why", "notice"):
+        if message.get(key):
+            body[key] = message[key]
     for key in ERROR_NUMBERS:
         if message.get(key) is not None:
             body[key] = message[key]
@@ -961,6 +981,53 @@ def quick_add_queue_view(raw):
     if isinstance(raw.get("item"), dict):
         out["item"] = queue_view(raw["item"])
     return out
+
+
+@app.get("/api/domeggook-key")
+def domeggook_key():
+    """쓸 수 있는 도매꾹 키가 있나 — 없거나 도매꾹이 안 받으면(key_state invalid) 서버의 등록 안내(notice)까지. 키 값은 오가지 않는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        message = second_call(conn, x_user, ("domeggook_key",), "domeggook_key_status")
+        if not message.get("ok"):
+            return second_fail(message)
+        res = message["res"]
+        has = res.get("has_key") is True and res.get("key_state") != "invalid"
+        if has:                                              # 키가 없어 멈췄던 세트의 안내는 여기서 끝난다
+            conn.execute("UPDATE schedule_runs SET key_notice='' WHERE x_user=? AND key_notice<>''", (x_user,))
+            conn.commit()
+        pull = None if has else conn.execute("SELECT v FROM app_meta WHERE k=?", ("keypull:" + x_user,)).fetchone()
+        return jsonify(ok=True, has_key=has, notice=None if has else key_notice_view(res),
+                       pull=pull["v"] if pull else "")
+    finally:
+        conn.close()
+
+
+KEY_PULLS = ("asked", "saved", "none", "issued", "fresh", "invalid", "login", "temporary")
+
+
+@app.post("/api/domeggook-key")
+def domeggook_key_pull():
+    """[스피드고에서 가져오기]의 결과 이름만 적는다 — asked(지금 눌렀다)는 지난 결과를 지운다. ⛔ 키 값을 받는 칸을 만들지 말 것."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True)
+    result = data.get("result") if isinstance(data, dict) else None
+    if result not in KEY_PULLS:
+        return jsonify(ok=False, code="BAD_REQUEST", error="모르는 결과입니다."), 400
+    conn = db()
+    try:
+        conn.execute("DELETE FROM app_meta WHERE k=?", ("keypull:" + x_user,))
+        if result != "asked":
+            conn.execute("INSERT INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("keypull:" + x_user, result, now()))
+        conn.commit()
+        return jsonify(ok=True)
+    finally:
+        conn.close()
 
 
 @app.post("/api/sourcing/quick-add")

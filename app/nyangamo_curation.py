@@ -1167,7 +1167,7 @@ def curation_send_queue_ack():
                                  if isinstance(v, dict) and not markets.get(m)})
             notes = "; ".join("%s %s" % (m, why[m]) for m in raw_markets if m in why)
             cleanup_full_seen(conn, x_user, {m: raw_markets[m].get("note") for m in why})
-            count, all_sent = 0, []
+            count, all_sent, part_sent = 0, [], []
             for row in conn.execute("SELECT id, item_no, sent_markets, market_notes FROM curation_logs WHERE " + where, args).fetchall():
                 merged = _market_dict(_json(row["sent_markets"]))
                 for m, ok in markets.items():
@@ -1186,8 +1186,10 @@ def curation_send_queue_ack():
                 count += 1
                 if state == "sent":
                     all_sent.append(row["item_no"])
+                elif state == "partial":
+                    part_sent.append(row["item_no"])
             conn.commit()
-            return jsonify(ok=True, status="markets", count=count, queue=queue_sent_sync(conn, x_user, all_sent))
+            return jsonify(ok=True, status="markets", count=count, queue=queue_sent_sync(conn, x_user, all_sent, part_sent))
         if status == "done":
             sets, vals = "market_status='전송완료', sent=1, send_state='sent', send_note='', market_notes='', send_markets='', sent_at=?", [now()]
         elif status == "failed":

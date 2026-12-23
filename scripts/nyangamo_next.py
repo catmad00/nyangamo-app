@@ -7,6 +7,7 @@
     python3 scripts/nyangamo_next.py pick-supplier       첫 공급사 후보 5곳까지 — AI 가 한 곳을 고른다
     python3 scripts/nyangamo_next.py add-supplier <ID>   고른 곳을 대기열에 담기(못 쓸 곳이면 다음 후보를 보여 준다)
     python3 scripts/nyangamo_next.py flow                Google Flow 가입 안내만(앱 설정의 Flow 가입 시트에서 부른다)
+    python3 scripts/nyangamo_next.py key                 앱의 [스피드고에서 가져오기] — 스피드고에 있는 도매꾹 키를 냥허브에 바로 넣는다(--hand = 금고에 계정이 없다 → 사용자가 스피드고에 직접 로그인)
     python3 scripts/nyangamo_next.py ack <단계>          사용자가 확인했거나 나중에 하겠다고 함: shipping · filter · flow · result · send · auto
 
 앱 ID·신뢰·스크립트용 토큰·지침은 이 컴퓨터에서 보고, 나머지는 미니앱 GET api/next 가 정한다.
@@ -31,6 +32,15 @@ CLI = "python3 scripts/nyangamo_api_client.py"
 APP = 'mini-app call "$(python3 scripts/install_config.py)"'
 RULES = "guides/speedgo-curation-rules.md"
 READY = "guides/playbooks/start-ready.md"
+KEY_ASK = "상품 목록을 받아 오려면 도매꾹 키가 필요해요. 스피드고에 저장된 키를 찾아 냥허브에 넣을게요. 없으면 새로 발급해서 스피드고와 냥허브에 넣어요. 발급할 때 약관 동의와 비밀번호 확인은 직접 하시게 돼요. 지금 하실 일: 괜찮으면 «네»라고 해 주세요."
+KEY_ORDER = "이 키는 상품 찾기에 바로 쓰여요. 자동 발주는 주문허브에서 사업자에 연결하면 시작돼요. 도매꾹의 주문 허락(구매용)이 먼저 필요해요(2~3영업일)."
+KEY_FIRST = f"아래 말 대신 «{KEY_ASK}»로 한 번만 묻고, 동의하면 `{ME} key`. 아래 말은 거절했을 때만."
+KEY_HEAD = "도매꾹 키"
+KEY_SAVE = "스피드고 https://speedgo.domeggook.com/market/mkt_setConfig.php 의 «도매매 API KEY» 칸에 붙여 넣고 저장"
+KEY_WHY = {"none": "스피드고에서 키를 찾지 못했어요.", "fresh": "스피드고에도 도매꾹에도 키가 없어서 새로 발급받을 차례예요.",
+           "issued": "도매꾹에 이미 발급된 키가 있어요. 새로 만들지 않고 그 키를 써요.", "invalid": "스피드고에 있는 키를 도매꾹이 받지 않았어요. 쓸 수 있는 키로 직접 바꿔 주세요."}
+KEY_BAD = "등록된 키가 도매꾹에서 안 돼요. 냥허브에서 확인해 주세요. 주소는 https://catmad.kr/mypage.php#connections 이에요. 지금 하실 일: 키를 확인하고 «했어요»라고 알려 주세요."
+KEY_OLD = {"issue_url": "https://openapi.domeggook.com/ko", "steps": ["[API 발급/관리]로 키를 받아 복사"]}      # 안내를 안 주는 옛 서버
 SUPPLIER_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 ONE_SET, MANY = 20, 600                # 한 세트를 채우고도 남되, 첫 목록을 받느라 오래 걸리지 않을 만큼
 BUNDLE = {"y": "묶음배송 가능", "c": "묶음배송 조건부", "n": "묶음배송 안 됨"}
@@ -95,6 +105,68 @@ def worker_step(call) -> bool:
     return False
 
 
+def key_words(notice: dict) -> str:
+    """도매꾹 키 등록 안내를 사용자에게 할 말로 — 문구는 서버(notice) 것 그대로."""
+    steps = " ".join(f"{i}) {text}." for i, text in enumerate(notice.get("steps") or [], 1))
+    return " ".join(w for w in (f"{notice['title']}.", f"키 발급 화면: {notice['issue_url']}" if notice.get("issue_url") else "", steps,
+                                f"키를 넣는 곳은 {notice['register_url']} 의 «연결»이에요.", notice.get("note") or "",
+                                "키는 채팅에 쓰지 마세요. 지금 하실 일: 키를 넣고 «했어요»라고 알려 주세요.") if w)
+
+
+def key_issue(got: str, notice: dict) -> str:
+    """스피드고에 키가 없을 때 — 동의·비밀번호는 회원이 직접, 받은 키는 스피드고 한 곳에만 붙여 넣으면 냥허브에는 key 가 넣는다."""
+    steps = ["도매꾹 아이디로 로그인", "발급내역의 [키 확인]을 누르고 비밀번호를 넣은 뒤 키를 복사"] if got == "issued" else notice.get("steps") or []
+    return " ".join([KEY_WHY[got], f"키 발급 화면: {notice['issue_url']}" if notice.get("issue_url") else "",
+                     *(f"{i}) {text}." for i, text in enumerate([*steps, KEY_SAVE], 1)), "같은 키를 냥허브에는 제가 넣어요.", KEY_ORDER,
+                     "키와 비밀번호는 채팅에 쓰지 마세요. 지금 하실 일: 저장하고 «했어요»라고 알려 주세요."])
+
+
+def key_needed(res: dict, again: str) -> bool:
+    """본인 도매꾹 키가 없어 멈춘 답이면 등록 안내를 찍고 True. again = 넣은 뒤 이어서 할 명령."""
+    if res.get("code") != "DOMEGGOOK_KEY_REQUIRED" or not res.get("notice"):
+        return False
+    bad = res["notice"].get("bad")
+    show(KEY_HEAD, ["있는 키를 지우거나 바꾸거나 새로 넣지 않는다 — 냥허브에서 사용자가 직접 본다." if bad else KEY_FIRST, "키를 채팅에 쓰게 하지 않는다. 고장이 아니라 키를 확인할 차례라고 알린다."],
+         KEY_BAD if bad else key_words(res["notice"]), again=False)
+    print(f"넣었다고 하면 바로: {again}")
+    return True
+
+
+def run_key(hand: bool, call=app_call, env=os.environ, pull=None) -> int:
+    """사용자가 [스피드고에서 가져오기]를 눌렀다(= 동의). 값은 pull 안에서만 다루고 여기엔 결과 이름만 온다."""
+    if local_step(call) or worker_step(call):
+        return EXIT_OK
+    now = call("GET", "api/domeggook-key")
+    if not now.get("ok"):
+        print(f"막힌 까닭: {now.get('error') or '앱이 대답하지 않아요'} — 잠시 뒤 {ME} key 를 다시 실행한다. 사용자에게 시킬 일은 없다.")
+        return EXIT_NETWORK
+    bad = bool((now.get("notice") or {}).get("bad"))
+    if bad:
+        show(KEY_HEAD, ["있는 키를 지우거나 바꾸거나 새로 넣지 않는다 — 냥허브에서 사용자가 직접 본다."], KEY_BAD, again=False)
+        return EXIT_OK
+    again = f"{ME} key"
+    if not now.get("has_key") and not hand and not (env.get("DOMEGGOOK_ID") and env.get("DOMEGGOOK_PW")):
+        show(KEY_HEAD, [f'이 말은 전하지 말고 바로 `DOMEGGOOK_ID="$DOMEGGOOK_ID" DOMEGGOOK_PW="$DOMEGGOOK_PW" {again}` 로 다시 실행한다 — 앞부분이 있어야 금고의 도매매 계정이 들어간다.',
+                        f"그래도 이 줄이 또 나오면 금고에 그 두 이름이 없는 것 → `{again} --hand`."], "", again=False)
+        return EXIT_OK
+    if pull is None:
+        from speedgo_market_import import pull_dome as pull
+    got = "exists" if now.get("has_key") else "login" if hand else pull()
+    call("POST", "api/domeggook-key", {"result": "saved" if got == "exists" else got})
+    if got in ("saved", "exists"):
+        show(KEY_HEAD, ["더 할 일은 없다 — 하던 일은 앱 화면이 스스로 잇는다."], ("등록됐어요." if got == "saved" else "쓸 수 있는 키가 이미 있어요.") + (f" {KEY_ORDER}" if got == "saved" else "") + " 앱으로 돌아가면 하던 일을 이어서 할 수 있어요.", again=False)
+    elif got in KEY_WHY:
+        show(KEY_HEAD, ["약관 동의·[발급 신청]·비밀번호 입력을 대신하지 않는다. 이미 있는 키를 지우거나 다시 발급하게 하지 않는다.",
+                        "🔴 도매꾹 키 화면과 스피드고 마켓계정관리를 대신 열거나 읽지 않는다 — 키가 그대로 보이는 화면이라 대화에 남는다.",
+                        f"앱 화면에도 같은 순서가 보인다. «했어요»라고 하면 바로 `{again}`."], key_issue(got, now.get("notice") or KEY_OLD), again=False)
+    elif got == "login":
+        show(KEY_HEAD, ["아이디·비밀번호를 묻거나 받지 않는다. 다시 로그인을 시도하지 않는다.", "🔴 스피드고 마켓계정관리 화면을 대신 열거나 읽지 않는다 — 키가 그대로 보이는 화면이라 대화에 남는다."],
+             "스피드고 로그인이 필요해요. 앱 화면의 [스피드고 열기]로 직접 로그인해서 «도매매 API KEY»를 복사한 뒤, 냥허브 «연결»에 붙여 넣어 주세요. 앱으로 돌아오면 하던 일이 이어져요. 아이디·비밀번호·키는 채팅에 쓰지 마세요.", again=False)
+    else:
+        show(KEY_HEAD, ["스스로 되풀이하지 않는다."], "지금은 가져오지 못했어요. 잠시 뒤 앱에서 다시 누르거나 [직접 등록하기]로 넣어 주세요.", again=False)
+    return EXIT_OK
+
+
 def guide(step: dict) -> tuple[list[str], str]:
     """단계 → (AI 가 할 일, 사용자에게 할 말)."""
     key, sub = step["step"], step.get("sub")
@@ -132,9 +204,7 @@ def guide(step: dict) -> tuple[list[str], str]:
         return [f"괜찮다고 하면 {ack('shipping')}.", "고치고 싶다고 하면 그 마켓의 판매자 화면에서 같이 고친 뒤 " + ack("shipping") + ". 막힌 마켓은 나중에 해도 된다."], \
             "따로 정해 두신 게 없으면 배송비는 손님이 따로 내고, 출고지·반품지는 마켓에 등록된 첫 주소를 써요. 지금 하실 일: 이대로 괜찮으면 «네», 바꿀 게 있으면 알려 주세요."
     if key == "domeggook":
-        site = (step.get("hub_url") or HUB) + "mypage.php"
-        return [f"{READY} «3. 도매꾹 API 키» 대로 먼저 스피드고에 있는 키를 찾는다 — 있으면 동의를 받아 옮기고, 아래 말은 하지 않는다.", "스피드고에도 없을 때만 아래 말로 안내한다. 키를 채팅에 쓰게 하지 않는다."], \
-            f"상품 목록을 받아 오려면 도매꾹 API 키가 하나 필요해요. https://openapi.domeggook.com/ko 에서 [API 발급/관리]로 키를 받은 뒤, {site} 의 «연결»에서 도매꾹 API 키 칸에 넣어 주세요. 키는 채팅에 쓰지 마세요. 지금 하실 일: 키를 넣고 «했어요»라고 알려 주세요."
+        return [f"동의하면 `{ME} key` 를 실행해 출력대로 한다. 키를 채팅에 쓰게 하지 않는다."], KEY_ASK
     if key == "filter":
         return [f"그대로 좋다고 하면 {ack('filter')}.", "바꾸면 `" + APP + " POST api/sourcing/filter --data '{\"price_min\":<최저가>,\"price_max\":<최고가>}'`(0 = 제한 없음 · 저장하면 확인한 것으로 친다). 한 번만 묻는다."], \
             f"{step['what'].replace(' · ', '. ')}. 바꿀까요? 지금 하실 일: 괜찮으면 «그대로», 가격대를 정하고 싶으면 «5천 원부터 3만 원»처럼 알려 주세요."
@@ -280,6 +350,8 @@ def need_supplier(call) -> bool:
 
 def candidates(call) -> list[dict] | None:
     res = call("GET", "api/sourcing/best100?exclude_registered=1&exclude_queued=1&dedupe_supplier=1")
+    if key_needed(res, f"{ME} pick-supplier"):
+        return None
     if not res.get("ok"):
         print(f"막힌 까닭: {res.get('error') or '인기 상품을 받지 못했어요'} — 잠시 뒤 {ME} pick-supplier 를 다시 실행한다.")
         return None
@@ -314,6 +386,8 @@ def run_add(supplier: str, call=app_call) -> int:
         return EXIT_OK
     res = call("POST", "api/sourcing/quick-add", {"supplier_id": supplier})
     queue = res.get("queue") or {}
+    if key_needed(res, f"{ME} add-supplier {supplier}"):
+        return EXIT_OK
     if not res.get("ok"):
         print(f"막힌 까닭: {res.get('error') or '공급사를 담지 못했어요'} — 같은 명령을 한 번만 다시, 또 안 되면 다른 후보로.")
         return EXIT_NETWORK
@@ -337,6 +411,8 @@ def main(argv=None, call=app_call) -> int:
     sub.add_parser("pick-supplier")
     sub.add_parser("add-supplier").add_argument("supplier")
     sub.add_parser("flow")
+    key = sub.add_parser("key")
+    key.add_argument("--hand", action="store_true")
     sub.add_parser("ack").add_argument("step", choices=("shipping", "filter", "flow", "result", "send", "auto"))
     args = ap.parse_args(argv)
     if args.cmd == "invite":
@@ -348,6 +424,8 @@ def main(argv=None, call=app_call) -> int:
     if args.cmd == "flow":
         show(START_FLOW, *guide({"step": "flow"}))
         return EXIT_OK
+    if args.cmd == "key":
+        return run_key(args.hand, call)
     if args.cmd == "ack":
         return print_next(call("POST", "api/next", {"ack": args.step}))
     return run_next(call)

@@ -306,6 +306,8 @@ def market_save(client: ApplyClient, data) -> dict:
     if api_key is not None:
         if api_key == pair_value(pairs, "api_key"):
             results["domeme_api_key"] = {"status": "unchanged"}
+        elif pair_value(pairs, "api_key"):
+            results["domeme_api_key"] = {"status": "needs_ai", "reason": "key_exists", "detail": "다른 키가 이미 있음 — 덮지 않음, 사용자가 직접 바꾼다"}
         else:
             set_field(form, pairs, "api_key", api_key)
             changed_names.append("api_key")

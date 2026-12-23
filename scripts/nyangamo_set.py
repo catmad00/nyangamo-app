@@ -1014,6 +1014,9 @@ def _take_block(work: Work, began: float, sleep) -> list[str]:
         wait = 10
         if res.get("ok"):
             if res.get("reason") not in ("fetching", "fetch_wait"):
+                from nyangamo_next import key_needed         # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+                if key_needed(res, f"{ME} start"):
+                    _end_empty(work, EXIT_NO_BLOCK, "도매꾹 키가 없어 멈췄습니다 — 키를 넣기 전에는 남은 세트도 시작하지 않습니다.")
                 _end_empty(work, EXIT_NO_BLOCK, str(res.get("message") or res.get("reason") or "받을 상품이 없습니다"))
             wait = max(1, int(res.get("retry_after") or 10))
         elif res.get("feature_pending") or res.get("code") not in ("NETWORK_ERROR", "BUSY", None) and not res.get("retryable"):
