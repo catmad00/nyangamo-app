@@ -303,7 +303,7 @@ def _num(text: str, cast):
 
 
 def parse_template_values(html: str) -> dict | None:
-    """대표 템플릿 수정 화면 → {rate, add_price, del_price}. 대표 체크가 없으면(엉뚱한 폼) None."""
+    """대표 템플릿 수정 화면 → {rate, add_price, del_price, discount(%)}. 대표 체크가 없으면(엉뚱한 폼) None."""
     form = read_form(html)
     if not is_checked(form, "defaultSet"):
         return None
@@ -313,7 +313,8 @@ def parse_template_values(html: str) -> dict | None:
     add = _num(text_value(form, "addPrice") or "0", float)
     dele = _num(text_value(form, "delPrice") or "0", float)
     return {"rate": round(rate, 2), "add_price": int(add) if add is not None else None,
-            "del_price": int(dele) if dele is not None else None}
+            "del_price": int(dele) if dele is not None else None,
+            "discount": _num(text_value(form, "sellerDiscount"), float)}         # 칸이 없거나 비면 모름 — 0% 로 치지 않는다
 
 
 def parse_emoney(html: str) -> int | None:

@@ -17,6 +17,8 @@ Flow 를 기다리는 동안 flow-watch 를 앞에서 되풀이한다(280초씩)
                     사은품 이름 = why 끝 칸(또는 gift_label) «수식어+지칭어» 1~3단어·16자 — 단어가 모두 원 상품명에 있어야 한다
     detail-check [--file F]   공급사 상세 맨 위의 홍보 그림 고르기 — 상세를 저장하기 전에. 볼 그림을 번호 붙인 시트로 내고, 판정 파일
                     {"1":"keep","2":"remove|사유","3":"notice"} 을 넣으면 다음 시트나 «끝»을 낸다. 빼는 것은 저장 명령이 스스로 한다
+    gift-check [--file F]   «확실한 짝»으로 고른 사은품만 본품과 나란히 사진으로 한 번 확인 — 시트를 내고, {"1":"ok","2":"no","3":"?"} 를 넣으면 끝.
+                    틀리면(no) 그 상품의 gift_alt 로 바꾸고, 애매하면(?) 그대로 두되 사용자가 확인하게 한다. gift/pick·배너보다 먼저
     flow-start --item-no N              Flow 생성을 건 시각을 남긴다(한 상품만 다시 걸 때 · 한 번에 올린 세트는 flow-watch 가 적는다)
     flow-watch --dir 폴더 [--max 280]   Flow 도구가 그림을 내려받는 폴더를 보며 도착할 때마다 · 안 바뀌어도 30초마다(다 온 뒤에도) 작업 화면에 알리고
                     상품마다 도착 시각을 적는다. 올 그림이 남은 동안 공간 확보(켜고 확인한 때만)도 한 조각씩 한다. 세트 끝·STOP·--max 초면 끝남(앞에서 · 단계 사이마다 다시)
@@ -75,6 +77,7 @@ LAYOUT = {
     "detail_sheet": "detail/sheet_{no}.jpg",
     "photos": "photos/{no}",            # 그리기에 넣을 여백 둔 사본(photos 명령)
     "goods_sheet": "goods_{no}.jpg",    # 본품 자리를 적을 시트(goods_box.py)
+    "pair_sheet": "pairs_{no}.jpg",     # 확실한 짝 사진 확인 시트(pair_check.py)
     "clean": "clean.json",              # 공간 확보 조각들의 기록(speedgo_cleanup.py --progress)
     "clean_plan": "clean_plan.json",
     "clean_stop": "CLEAN_STOP",         # 저장이 시작됐다 — 이 세트에서는 더 지우지 않는다
@@ -608,6 +611,8 @@ def gift_photo(no: str, row: dict, app=app_call) -> str:
         if gift == "":
             return ""
         if gift:
+            if unseen_pair(state, no, gift, picked):
+                raise Halt(EXIT_USAGE, f"{no} 의 확실한 짝을 아직 사진으로 확인하지 않았습니다 — `{ME} gift-check` 먼저.")
             if not picked["thumb"]:
                 raise Halt(EXIT_USAGE, f"{no} 의 사은품 {gift} 사진 주소를 모릅니다 — {work.path('pick', no)} 에 gift_thumb 를 넣거나 --gift-image 로 주세요.")
             return picked["thumb"]
@@ -641,6 +646,11 @@ def gift_waiting(work: Work, state: dict, no: str = "") -> str:
         return ""
     return (f"{no} 의 사은품을 아직 정하지 않았습니다 — 고른 뒤 하세요(지침 §0.1). 안 붙이면 `{ME} names` 로 "
             f'{{"no":"{no}","gift_item_no":""}} 를 남깁니다.')
+
+
+def unseen_pair(state: dict, no: str, gift: str, picked: dict) -> bool:
+    """제목만 보고 «확실한 짝»이라 한 사은품 — 사진 확인(gift-check)을 아직 안 거쳤나."""
+    return picked.get("why", "").replace("gift:", "").strip().startswith("확실한 짝") and (state.get("pairs") or {}).get(no) != gift
 
 
 def original_image(no: str) -> str:
@@ -1156,6 +1166,8 @@ def make_banners(work: Work, specs: dict) -> tuple[list[str], list[str]]:
             bad.append(f"{no} title·color 가 필요함")
         elif gift is None and gift_waiting(work, state):
             bad.append(f"{no} 사은품을 아직 정하지 않음 — 먼저 정한다(지침 §0.1)")
+        elif gift and unseen_pair(state, no, gift, picked):
+            bad.append(f"{no} 확실한 짝을 아직 사진으로 확인하지 않음 — `{ME} gift-check` 먼저")
         elif gift and not (picked["title"] and picked["thumb"]):
             bad.append(f"{no} 사은품 {gift} 이름·사진을 모름 — {work.path('pick', no)} 에 gift_title·gift_thumb")
         elif gift and not name:
@@ -1437,7 +1449,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--color", default="")
     p.add_argument("--gift-label", default="")
     p.add_argument("--set-dir", default="", help="지난 세트 폴더(배너를 다시 만들 때) — 없으면 지금 세트")
-    for name in ("detail-check", "goods"):
+    for name in ("detail-check", "goods", "gift-check"):
         sub.add_parser(name).add_argument("--file")
     p = sub.add_parser("image-prompt")
     p.add_argument("--item-no", required=True)
@@ -1525,13 +1537,20 @@ def _command(work: Work, args, wrapped: list[str], clock, sleep) -> int:
         print(f"프롬프트 파일: {path} — 이 내용 그대로(앞뒤를 고치지 않는다) 자체 AI 이미지 명령에 넣는다."
               + "".join(f" 입력 사진: {p}" for p in photos_of(work, args.item_no)))
         return EXIT_OK
-    if args.cmd in ("detail-check", "goods"):
+    if args.cmd in ("detail-check", "goods", "gift-check"):
         reply = None
         if args.file:
             try:
                 reply = entries_of(json.loads(sys.stdin.read() if args.file == "-" else _read(args.file)))
             except (OSError, ValueError) as exc:
                 raise Halt(EXIT_USAGE, f"판정 파일을 읽지 못했습니다: {exc}") from None
+        if args.cmd == "gift-check":
+            import pair_check                            # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+            try:
+                print(pair_check.sheets(work) if reply is None else pair_check.save(work, reply))
+            except (ImportError, OSError) as exc:        # 사진을 못 보면 확실한 짝으로 치지 않는다
+                print("\n".join([f"! 사진 확인을 못 해 확실한 짝에서 내립니다({type(exc).__name__})", *pair_check.settle(work, {}, [], list(pair_check.pending(work)))]))
+            return EXIT_OK
         if args.cmd == "goods":
             try:
                 import goods_box                         # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다

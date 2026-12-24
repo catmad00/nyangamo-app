@@ -314,6 +314,7 @@ def schedule_run_report():
 # gift_auto_send: 자동 전송일 때 «같은 타겟» 사은품 상품도 확인 없이 보내기(기본 끔 = 남겨 두고 사용자가 [선택 전송])
 # gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
 # strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
+# precise_rate · precise_add · precise_ratio: 정밀모드 가격(배수·추가금액·서브 상한 %) — 일반 가공에는 쓰지 않는다(nyangamo_gift.py)
 # name_prompt_id: 화면 «쓸 프롬프트»에서 고른 상품명 프롬프트 id(비면 기본 v1.3) — 세트가 `nyangamo_set.py name-prompt` 로
 #   본문을 받는다(AI 토큰 · 미니앱은 id 만 들고 본문은 보지 않는다)
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
@@ -332,7 +333,10 @@ GIFT_PHOTO_THEMES = ("basic", "square", "ring", "black")
 SETTINGS_DEFAULTS = {"use_flow": True, "name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
                      "banner_color": "auto", "auto_send": False, "gift_auto_send": False, "strip_supplier_top_banner": True,
-                     "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic", "name_prompt_id": ""}
+                     "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic", "name_prompt_id": "",
+                     "precise_rate": 3.0, "precise_add": 1000, "precise_ratio": 25}
+PRECISE_SHOW = os.environ.get("NYANGAMO_PRECISE") == "1"      # 정밀모드 칸은 PC 미리보기에서만 보인다 — 1개 시험 전송 전(docs/precise-send-test.md)
+PRECISE_RATES, PRECISE_ADDS, PRECISE_RATIO_MAX = (2.0, 4.0), (500, 1000), 25
 NAME_PROMPT_RE = re.compile(r"^(?:[A-Za-z0-9_.-]{1,64})?$")      # 냥허브 프롬프트 id(nyangamo_sets PROMPT_ID_RE 와 같은 모양) · '' = 기본
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
@@ -374,6 +378,14 @@ def _bytes_or_none(value):
     return int(num) if num is not None and num == int(num) and 20 <= num <= 100 else None
 
 
+def _between(value, low, top, digits=0):
+    """low~top 안의 수(소수 digits 자리까지) — 못 읽거나 벗어나면 None."""
+    num = _setup_float(value)
+    if num is None or not low <= num <= top or abs(num - round(num, digits)) > 1e-6:
+        return None
+    return round(num, digits) if digits else int(round(num))
+
+
 # 필드 → (읽기, 틀렸을 때 안내). 읽기가 None 을 돌려주면 그 필드는 거절한다.
 SETTINGS_FIELDS = {
     "use_flow": (_bool_or_none, "Google Flow 사용은 켜기/끄기(true/false)입니다."),
@@ -392,6 +404,9 @@ SETTINGS_FIELDS = {
     "gift_photo_theme": (lambda v: v if v in GIFT_PHOTO_THEMES else None, "추가 상품 사진 테마를 목록에서 골라 주세요."),
     "name_prompt_id": (lambda v: "" if v is None else v.strip() if isinstance(v, str) and NAME_PROMPT_RE.match(v.strip()) else None,
                        "상품명 프롬프트를 목록에서 골라 주세요."),
+    "precise_rate": (lambda v: _between(v, *PRECISE_RATES, digits=1), "정밀모드 배수는 2.0~4.0 입니다."),
+    "precise_add": (lambda v: _between(v, *PRECISE_ADDS), "정밀모드 추가금액은 500~1,000원입니다."),
+    "precise_ratio": (lambda v: _between(v, 0, PRECISE_RATIO_MAX), "정밀모드 서브 상한은 0~25% 입니다."),
 }
 
 
@@ -406,7 +421,7 @@ def _settings_values(row):
 def settings_view(row):
     """화면·자동 루프가 함께 읽는 모양. engine 은 «무엇으로 먼저 만드는지»다."""
     out = _settings_values(row)
-    out.update(engine="flow_first" if out["use_flow"] else "pickle_first",
+    out.update(precise_show=PRECISE_SHOW, engine="flow_first" if out["use_flow"] else "pickle_first",
                # Flow 로 먼저 만들 때만 대체가 있다(꺼져 있으면 이미 자체 AI 다).
                fallback="pickle" if out["use_flow"] else None,
                updated_at=0 if row is None else int(row["updated_at"] or 0))
@@ -525,15 +540,22 @@ def _setup_seller(value):
     return value
 
 
+def _setup_discount(value):
+    """할인 % — 0~50. 못 읽으면 None."""
+    value = _setup_float(value)
+    return round(value, 1) if value is not None and 0 <= value <= 50 else None
+
+
 def _setup_tpl_default(raw):
-    """대표 템플릿 판매가요율·추가금·차감금(상태 스크립트가 수정 화면에서 읽은 값). 모르면 None."""
+    """대표 템플릿 판매가요율·추가금·차감금·할인 %(상태 스크립트가 수정 화면에서 읽은 값). 모르면 None."""
     if not isinstance(raw, dict):
         return None
     rate = _setup_float(raw.get("rate"))
     if rate is None or not 0 < rate <= 10:
         return None
     return {"rate": round(rate, 2), "add_price": _setup_count(raw.get("add_price")),
-            "del_price": _setup_count(raw.get("del_price"))}
+            "del_price": _setup_count(raw.get("del_price")),
+            "discount": _setup_discount(raw.get("discount"))}
 
 
 def _setup_market(key, label, raw):

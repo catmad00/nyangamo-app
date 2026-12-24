@@ -73,13 +73,11 @@
     border-bottom:1px solid var(--line);
   }
   .bar{display:flex; align-items:center; gap:11px; padding:11px 0}
-  .logo{flex:none; width:40px; height:40px; display:block}
-  .logo img{width:40px; height:40px; object-fit:contain; display:block; -webkit-user-drag:none}
-  .brand{flex:none}
-  .brand h1{
-    margin:0; white-space:nowrap; font-size:19px; letter-spacing:-.035em; font-weight:800; line-height:1.15;
-    color:var(--ink);
-  }
+  /* 머리 로고 — 글자는 프리텐다드 ExtraBold(19px·자간 -.035em)를 뜬 패스(기기에 글꼴이 없어도 같은 모양) */
+  .brand{flex:none; display:flex; align-items:center; gap:3px; color:var(--ink)}
+  .brand img{width:40px; height:40px; display:block; -webkit-user-drag:none}
+  .brand h1{margin:0; font-size:19px; line-height:0}
+  .brand svg{height:1.15em; width:auto; aspect-ratio:2523/1150; fill:currentColor}
   .spacer{flex:1}
   /* 1줄 오른쪽 — 세트권·포인트 버튼 하나(누르면 결제·초대 시트) */
   .paybtn{
@@ -147,7 +145,7 @@
   @media (max-width:400px){ .tsmore{display:none} }
   @media (max-width:380px){
     .bar{gap:7px}
-    .logo,.logo img{width:32px; height:32px}
+    .brand img{width:32px; height:32px}
     .paybtn{padding-left:9px; padding-right:9px}
   }
 
@@ -631,6 +629,15 @@
     font-family:Pretendard, sans-serif; font-size:2.8cqw; font-weight:900}
   .bn-ai{position:absolute; right:8px; bottom:7px; padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:700;
     font-family:Pretendard, sans-serif; background:var(--card); color:var(--accent-text); box-shadow:0 0 0 1px var(--line)}
+  .gmargin{margin:0 0 4px; padding:10px 12px; border-radius:12px; background:var(--accent-soft); font-size:12.5px; line-height:1.55}
+  .gmargin p{margin:0}
+  .gmargin b{color:var(--accent-text); margin-right:8px}
+  .gmargin .gbase{margin-top:4px; font-size:11.5px; color:var(--muted)}
+  .pmwrap{flex:1 1 100%; min-width:0; overflow-x:auto}
+  .pmtable{width:100%; border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums}
+  .pmtable th{padding:6px 4px; font-size:11.5px; font-weight:600; color:var(--muted); text-align:right; white-space:nowrap}
+  .pmtable td{padding:7px 4px; border-top:1px solid var(--line); text-align:right; white-space:nowrap}
+  .pmtable th:first-child, .pmtable td:first-child{text-align:left}
   .bnrnote{flex:1 1 100%; margin:-4px 0 0; font-size:11.5px; color:var(--muted)}
   .flowsteps{margin:0 0 12px; padding-left:1.3em; font-size:var(--fs-sub); line-height:1.6}
   .flownote{margin:0 0 16px; font-size:var(--fs-sub); color:var(--muted)}
@@ -1464,16 +1471,16 @@
 <div class="wrap">
   <!-- 신뢰 전에는 서버가 켜지지 않는다 — 이 판에서 한 번도 답을 못 받았을 때만 다른 것 대신 이 카드 하나 -->
   <section class="card guide" id="trustCard" aria-label="앱 켜기" hidden>
-    <div class="ghead"><b>앱 켜기</b></div>
-    <p>처음 한 번만 하면 돼요. 화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 눌러 주세요</p>
+    <div class="ghead"><b id="trustHead">앱 켜기</b></div>
+    <p id="trustText">설치하거나 업데이트한 뒤에는 한 번 눌러야 켜져요. 화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 눌러 주세요</p>
     <button class="btn" id="trustRetry" type="button">다시 확인</button>
     <p class="gstep">눌렀는데도 그대로면 앱을 닫았다 다시 열어 주세요</p>
   </section>
   <header>
     <div class="bar">
-      <span class="logo"><img src="nyangamo-logo.png" alt="냥아모"></span>
       <div class="brand">
-        <h1>냥아모</h1>
+        <img src="nyangamo-logo.png" alt="">
+        <h1><svg viewBox="0 0 2523 1150" role="img" aria-label="냥아모"><path d="M849.6 235.9L737.3 235.9L737.3 127.5L596.7 127.5L596.7 648L737.3 648L737.3 542.5L849.6 542.5L849.6 425.3L737.3 425.3L737.3 349.2L849.6 349.2L849.6 235.9ZM439.5 658.7C252 657.8 128.9 730 128.9 841.4C128.9 956.6 252 1025.9 439.5 1025.9C625 1025.9 746.1 956.6 746.1 841.4C746.1 730 625 657.8 439.5 658.7ZM439.5 771C545.9 771 607.4 792.5 607.4 841.4C607.4 890.2 545.9 914.6 439.5 914.6C329.1 914.6 267.6 890.2 268.6 841.4C267.6 792.5 329.1 771 439.5 771ZM198.2 177.3L56.6 177.3L56.6 601.1L135.7 601.1C259.8 602.1 400.4 593.3 545.9 565L529.3 451.7C412.6 475.1 301.3 483.9 198.2 485.9L198.2 177.3ZM1094.9 189C955.2 189 853.7 313 854.6 509.3C853.7 708.5 955.2 832.6 1094.9 832.6C1232.6 832.6 1333.2 708.5 1334.1 509.3C1333.2 313 1232.6 189 1094.9 189ZM1094.9 316C1158.4 316 1198.4 381.4 1199.4 509.3C1198.4 639.2 1158.4 704.6 1094.9 704.6C1032.4 704.6 990.4 639.2 991.4 509.3C990.4 381.4 1032.4 316 1094.9 316ZM1563.6 127.5L1423 127.5L1423 1024L1563.6 1024L1563.6 575.7L1690.6 575.7L1690.6 459.5L1563.6 459.5L1563.6 127.5ZM2501.3 808.2L2159.5 808.2L2159.5 635.3L2413.4 635.3L2413.4 191L1765.9 191L1765.9 635.3L2020.8 635.3L2020.8 808.2L1682 808.2L1682 922.4L2501.3 922.4L2501.3 808.2ZM1904.6 303.3L2273.8 303.3L2273.8 525.9L1904.6 525.9L1904.6 303.3Z"/></svg></h1>
       </div>
       <span class="spacer"></span>
       <!-- 작동 현황 칩 — 누르면 아래에 상세(진행 항목·시작점 해제·새로고침)가 펼쳐진다 -->
@@ -1920,6 +1927,12 @@
           <input id="gsRatio" aria-labelledby="gsRatioLbl" type="number" inputmode="numeric" min="0" max="30" step="1">
           <span class="unit">%</span>
         </div>
+        <div class="gmargin" id="gsCalc" hidden>
+          <p><b id="gsAdvice"></b><button class="lnkbtn" id="gsAdviceSet" type="button">이 값으로</button></p>
+          <p id="gsMargin"></p>
+          <p id="gsActual"></p>
+          <p class="gbase" id="gsBase"></p>
+        </div>
         <div class="field">
           <span class="lbl2" id="gsMaxLbl">최대 금액<b class="fsay" id="gsMaxSay" role="status" hidden></b><span>이보다 비싼 사은품은 붙이지 않아요</span></span>
           <input id="gsMax" aria-labelledby="gsMaxLbl" type="number" inputmode="numeric" min="0" max="100000" step="100">
@@ -1961,6 +1974,41 @@
           <span class="lbl2">Google Flow 사용<b class="fsay" id="fFlowSay" role="status" hidden></b><span id="fFlowSub">Flow 우선</span></span>
           <button class="switch" id="fFlow" type="button" role="switch" aria-checked="true" aria-label="Google Flow 사용"></button>
           <p class="bnrnote">내 구글 계정의 Flow 로 그려요(크레딧도 내 계정) · <button class="lnkbtn" id="flowJoinAgain" type="button">Flow 가입 안내 보기</button></p>
+        </div>
+      </div>
+    </section>
+    <section class="acc" id="grpPrecise" hidden>
+      <button class="acc-h" id="grpPreciseBtn" type="button" aria-expanded="false" aria-controls="grpPreciseBody">
+        <svg class="sg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>
+        <span class="acc-t"><b>정밀모드 가격</b><span class="acc-sum" id="grpPreciseSum"></span></span>
+        <svg class="acc-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="acc-b" id="grpPreciseBody" hidden>
+        <div class="field">
+          <span class="lbl2" id="pmRateLbl">판매가 배수<b class="fsay" id="pmRateSay" role="status" hidden></b><span>추천 3배 · 4배까지</span></span>
+          <input id="pmRate" aria-labelledby="pmRateLbl" type="number" inputmode="decimal" min="2" max="4" step="0.1">
+          <span class="unit">배</span>
+        </div>
+        <div class="field">
+          <span class="lbl2" id="pmAddLbl">추가금액<b class="fsay" id="pmAddSay" role="status" hidden></b><span>500~1,000원</span></span>
+          <input id="pmAdd" aria-labelledby="pmAddLbl" type="number" inputmode="numeric" min="500" max="1000" step="100">
+          <span class="unit">원</span>
+        </div>
+        <div class="field">
+          <span class="lbl2" id="pmRatioLbl">같이 주는 상품 상한<b class="fsay" id="pmRatioSay" role="status" hidden></b><span>판매가의 25%까지</span></span>
+          <input id="pmRatio" aria-labelledby="pmRatioLbl" type="number" inputmode="numeric" min="0" max="25" step="1">
+          <span class="unit">%</span>
+        </div>
+        <div class="pmwrap">
+          <table class="pmtable">
+            <thead><tr><th scope="col">공급가</th><th scope="col">결제가</th><th scope="col">상품 상한</th><th scope="col">예상 마진</th></tr></thead>
+            <tbody id="pmRows"></tbody>
+          </table>
+        </div>
+        <p class="bnrnote" id="pmBase"></p>
+        <div class="field">
+          <span class="lbl2">정밀모드로 마켓 전송<span>준비 중 — 상품 1개로 시험 전송을 마치면 열려요</span></span>
+          <button class="switch" id="pmSend" type="button" role="switch" aria-checked="false" aria-label="정밀모드로 마켓 전송" disabled></button>
         </div>
       </div>
     </section>
@@ -2701,7 +2749,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "77adc8b99c15";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "34b0e9674364";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3174,6 +3222,10 @@
   }
   function paintTrust() {
     $("trustCard").hidden = !trust.on;
+    if (trust.on && trust.build) {                   // 앞 판을 쓰던 기기 — 방금 업데이트했다
+      $("trustHead").textContent = "새 판으로 바꿨어요 · 한 번만 켜 주세요";
+      $("trustText").textContent = "화면 맨 위 «⋯» 메뉴에서 «이 미니앱 신뢰하기»를 눌러 주세요. 업데이트할 때마다 한 번 눌러요 · 가공 기록은 그대로예요";
+    }
     document.body.classList.toggle("untrusted", trust.on);
   }
 
@@ -6792,7 +6844,7 @@
     auth.done = false;
     auth.msg = "";
     renderOnboard(!!(me && me.server_deployed));
-    api("api/auth/start", { method: "POST", body: { device_name: "냥아모 미니앱" } }).then(function (data) {
+    api("api/auth/start", { method: "POST", body: {} }).then(function (data) {
       if (!data.ok || !data.user_code) {
         auth.phase = "idle";
         auth.msg = data.error || "코드를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.";
@@ -7008,7 +7060,8 @@
   // 바꿀 때마다 바뀐 것만 api/settings 로 보낸다(가공하는 피클이 같은 값을 읽는다 · 기기에는 두지 않는다).
   var CSET_DEFAULT = { name_src_bytes: 50, name_out_bytes: 60, ban_filter: true, banner_style: "ai_auto",
     banner_font: "Pretendard", banner_color: "auto", auto_send: false, gift_auto_send: false, strip_supplier_top_banner: true,
-    gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic", name_prompt_id: "" };
+    gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic", name_prompt_id: "",
+    precise_rate: 3, precise_add: 1000, precise_ratio: 25, precise_show: false };      // precise_show 는 서버가 정한다(미리보기에서만 true)
   // 추가 상품 사진 모양 — 1000px 그림 기준, scripts/make_thumb_gift.py 와 같은 값(시험이 지킨다). themes = 모양 · 테두리 두께 · 테두리 색 · «+» 바탕
   var GIFT_PHOTO = {"unit": 310, "margin": 34, "plus": 46, "inset": 26, "corner": 0.16,
     "sizes": {"normal": 310, "large": 380, "xlarge": 450},
@@ -7035,7 +7088,7 @@
   // 칸 → 그 칸이 바꾸는 값
   var CSET_FIELDS = { fSrcBytes: ["name_src_bytes"], fOutBytes: ["name_out_bytes"], fBan: ["ban_filter"], fTopStrip: ["strip_supplier_top_banner"],
     fAutoSend: ["auto_send"], fGiftSend: ["gift_auto_send"], fBannerStyle: ["banner_style", "banner_font"], fBannerColor: ["banner_color"],
-    fGiftPhoto: ["gift_photo_size", "gift_photo_pos", "gift_photo_theme"] };
+    fGiftPhoto: ["gift_photo_size", "gift_photo_pos", "gift_photo_theme"], pmRate: ["precise_rate"], pmAdd: ["precise_add"], pmRatio: ["precise_ratio"] };
   // 초기 데이터는 오래됐거나 기본값일 수 있다 — 이번에 서버에서 확인(sure)하기 전에는 켜짐·꺼짐을 말하지 않는다
   var csetRead = { at: 0, sure: false, failed: false };
   function csetDoubt() { return csetRead.sure ? "" : csetRead.failed ? "저장된 값을 확인하지 못했어요" : "저장된 값 확인 중…"; }
@@ -7307,6 +7360,7 @@
     paintAutoSend();
     paintGiftSend();
     paintBanner();
+    paintPrecise();
   }
 
   // ---------- 자동 저장 ----------
@@ -7405,6 +7459,12 @@
       if (v) cdraft[f[1]] = v;
       else bad[f[0]] = "20~100 사이로 넣어 주세요";
     });
+    PM_INPUTS.forEach(function (f) {
+      if (!touched[f[0]]) return;
+      var v = pmValue(f);
+      cdraft[f[1]] = v === null ? cset[f[1]] : v;      // 틀린 칸은 저장된 값으로 친다
+      if (v === null) bad[f[0]] = f[5];
+    });
     for (var id in CSET_FIELDS) if (touched[id]) CSET_FIELDS[id].forEach(function (k) { if (cdraft[k] !== cset[k]) body[k] = cdraft[k]; });
     if (touched.fFlow && flow.on !== flow.saved) body.use_flow = flow.on;
     return { bad: bad, body: anyKey(body) ? body : null };
@@ -7449,7 +7509,7 @@
   }
 
   // ---------- 맞춤설정 묶음 — 한 줄(지금 값)로 접고 하나만 펼친다 ----------
-  var MORE_GROUPS = ["grpEngine", "grpSpeedgo"];
+  var MORE_GROUPS = ["grpEngine", "grpPrecise", "grpSpeedgo"];
   var GROUPS = ["grpFilter", "grpName", "grpPhoto", "grpBanner", "grpGift", "grpSend"].concat(MORE_GROUPS);
   function showMore(on) {
     $("setMore").hidden = !on;
@@ -7491,6 +7551,7 @@
     $("grpGiftSum").textContent = !g ? "" : g.active ? "켜짐 · 판매가의 " + g.ratio_pct + "% · 최대 " + won(g.max_price) : "꺼짐";
     $("grpSendSum").textContent = csetDoubt() || "자동 전송 " + onOff(cset.auto_send) + (cset.auto_send ? "" : " · 확인하고 보내요");
     $("grpEngineSum").textContent = flow.on ? "Google Flow 먼저" : "피클·뮤즈로 바로";
+    $("grpPreciseSum").textContent = cdraft.precise_rate + "배 + " + won(cdraft.precise_add) + " · 전송 준비 중";
     $("grpSpeedgoSum").textContent = !c ? "연락처 · 처음 세팅" : (c.missing || []).length ? "연락처를 넣어 주세요" : "연락처 저장됨 · " + c.shop_name;
   }
   // 하루 목표 — 세트 수 숫자 칸(1~25, 자동 작업 카드) · ⛔ 25줄 드롭다운으로 되돌리지 말 것(목록이 너무 길다)
@@ -9067,6 +9128,7 @@
       if (id !== bizId()) return;
       if (data && data.ok || !gifts.gset) gifts.gset = data && data.ok && data["global"] ? data.settings : null;     // 못 읽었으면 마지막 값 그대로
       if (data && typeof data.default_max === "number") { gifts.defMax = data.default_max; gifts.defKnown = true; }
+      if (data && data.ok) gifts.calc = data.calc || null;          // 옛 서버면 없다 — 칸을 숨긴다
       giftSync();
       renderGiftCard();
       paintSums();
@@ -9082,6 +9144,67 @@
   }
   function giftCap(price, ratio, max) {
     return Math.min(max, Math.max(gifts.defKnown ? gifts.defMax : 0, Math.floor(price * ratio / 100)));
+  }
+  // 예상 마진(결제가 대비 %) — 서버 gift_margin 과 같은 셈. t = {rate, add_price, discount, fee}
+  function up10(v) { return Math.ceil(Math.round(v * 1e4) / 1e5) * 10; }
+  function payOf(t, supply) { return up10(up10(supply * t.rate + t.add_price) * (100 - t.discount) / 100); }
+  function marginOf(t, supply, gift) {
+    var pay = payOf(t, supply);
+    return pay > 0 ? (pay * (100 - t.fee) / 100 - supply - gift) * 100 / pay : 0;
+  }
+  function pctRange(list) {
+    var low = Math.round(Math.min.apply(null, list)), high = Math.round(Math.max.apply(null, list));
+    return (low === high ? low : low + "~" + high) + "%";
+  }
+  function baseText(t) {
+    return t.rate + "배 + " + fmt(t.add_price) + "원 · 할인 " + t.discount + "% · 수수료 " + t.fee + "% 가정";
+  }
+  var MARGIN_SUPPLY = [3000, 10000, 20000];       // 예시로 셈하는 본품 공급가
+  function paintGiftCalc(d) {
+    var c = gifts.calc, t = c && c.template;
+    $("gsCalc").hidden = !t;
+    if (!t) return;
+    var full = MARGIN_SUPPLY.map(function (s) { return marginOf(t, s, giftCap(up10(s * c.sale.rate + c.sale.add_price), d.ratio, d.max)); });
+    var none = MARGIN_SUPPLY.map(function (s) { return marginOf(t, s, 0); });
+    $("gsAdvice").textContent = "권장 " + c.advice + "%" + (t.guess ? " (추정)" : "");
+    $("gsAdviceSet").hidden = d.ratio === c.advice;
+    $("gsMargin").textContent = "예상 마진 " + pctRange(full) + " (상한까지 쓸 때) · 사은품 없으면 " + pctRange(none);
+    $("gsActual").textContent = c.actual ? "고른 사은품 " + fmt(c.actual.n) + "개 평균 " + Math.round(c.actual.avg) + "% · 최저 " + Math.round(c.actual.low) + "%" : "";
+    $("gsActual").hidden = !c.actual;
+    $("gsBase").textContent = t.label + " " + baseText(t) + (t.guess ? " · 템플릿 값을 다 읽지 못해 추정이에요" : "") + " · 공급가 3천~2만원 기준, 광고·반품 제외";
+  }
+  // ---------- 정밀모드 가격(설정) — 값만 정한다. 전송은 1개 시험 전송 전이라 잠겨 있다 ----------
+  var PM_INPUTS = [["pmRate", "precise_rate", 2, 4, 1, "2~4배로 넣어 주세요"], ["pmAdd", "precise_add", 500, 1000, 0, "500~1,000원으로 넣어 주세요"],
+    ["pmRatio", "precise_ratio", 0, 25, 0, "0~25% 로 넣어 주세요"]];
+  function pmValue(f) {          // 틀리면 null
+    var v = Number($(f[0]).value), p = Math.pow(10, f[4]);
+    return $(f[0]).value !== "" && isFinite(v) && v >= f[2] && v <= f[3] && Math.abs(v * p - Math.round(v * p)) < 1e-6 ? Math.round(v * p) / p : null;
+  }
+  function paintPrecise() {
+    $("grpPrecise").hidden = !cset.precise_show;
+    PM_INPUTS.forEach(function (f) {
+      if (document.activeElement !== $(f[0]) && !mine("cset", f[0])) $(f[0]).value = String(cdraft[f[1]]);
+    });
+    var c = gifts.calc && gifts.calc.template, max = gifts.gset ? gifts.gset.max_price : 10000;
+    var t = { rate: cdraft.precise_rate, add_price: cdraft.precise_add, discount: c ? c.discount : 5, fee: c ? c.fee : 12 };
+    var box = $("pmRows");
+    box.textContent = "";
+    MARGIN_SUPPLY.forEach(function (s) {
+      var cap = Math.min(max, Math.floor(up10(s * t.rate + t.add_price) * cdraft.precise_ratio / 100)), tr = el("tr");
+      [fmt(s) + "원", fmt(payOf(t, s)) + "원", fmt(cap) + "원", pctRange([marginOf(t, s, cap), marginOf(t, s, 0)])]
+        .forEach(function (text) { tr.appendChild(el("td", null, text)); });
+      box.appendChild(tr);
+    });
+    $("pmBase").textContent = "마진은 상한까지 쓸 때 ~ 없을 때 · 할인 " + t.discount + "% · 수수료 " + t.fee + "% 가정 · 광고·반품 제외 · 일반 가공에는 쓰지 않아요";
+  }
+  function preciseInput() {
+    var id = this.id;
+    PM_INPUTS.forEach(function (f) {
+      var v = f[0] === id ? pmValue(f) : null;
+      if (v !== null) cdraft[f[1]] = v;
+    });
+    paintPrecise();
+    autosave("cset", id, true);
   }
   // ---------- 상품 필터(설정) — 바꾸면 바로 저장 · 값은 냥허브에 저장된다 ----------
   var flt = { data: null };
@@ -9133,6 +9256,8 @@
     $("gsRule").textContent = "판매가의 " + d.ratio + "% 또는 " + add + " 중 큰 값 · 최대 " + fmt(d.max) + "원";
     $("gsEx").textContent = (gifts.defKnown ? "" : "추가금액 확인 전 · ") + [[10000, "1만원"], [100000, "10만원"], [500000, "50만원"]]
       .map(function (x) { return x[1] + "\u00a0→\u00a0" + fmt(giftCap(x[0], d.ratio, d.max)) + "원"; }).join(" · ");
+    paintGiftCalc(d);
+    if (cdraft.precise_rate) paintPrecise();
     var kept = (gifts.gset && gifts.gset.active_items) || 0;       // 설정은 새로 고르는 상품에만 — 이미 붙은 것은 그대로
     $("gsKeep").hidden = !kept;
     $("gsKeep").textContent = kept ? "이미 올린 상품 " + fmt(kept) + "개의 사은품은 그대로 나가요 · 빼려면 전후 비교의 [사은품 빼기]" : "";
@@ -9167,7 +9292,7 @@
     renderGiftCard();
   }
   function dropGiftSettings() {
-    gifts.gset = gifts.gdraft = null;
+    gifts.gset = gifts.gdraft = gifts.calc = null;
     $("grpGift").hidden = true;
   }
   // 이 공급사에 사은품을 붙이나 — 켜기/끄기는 전체 설정 하나 · 묶음배송 불가·«후보 없음(자동)»은 저절로 빠진다
@@ -10960,6 +11085,15 @@
   ["gsRatio", "gsMax"].forEach(function (id) { $(id).addEventListener("change", function () { autosave("gift", id); }); });
   $("gsRatio").addEventListener("input", giftDraftInput);
   $("gsMax").addEventListener("input", giftDraftInput);
+  $("gsAdviceSet").addEventListener("click", function () {
+    $("gsRatio").value = String(gifts.calc.advice);
+    giftDraftInput.call($("gsRatio"));
+    autosave("gift", "gsRatio");
+  });
+  PM_INPUTS.forEach(function (f) {
+    $(f[0]).addEventListener("input", preciseInput);
+    $(f[0]).addEventListener("change", function () { autosave("cset", f[0]); });
+  });
   $("qaYes").addEventListener("click", queueAskYes);
   $("qaNo").addEventListener("click", closeQueueAsk);
   $("qaScrim").addEventListener("click", closeQueueAsk);

@@ -59,6 +59,7 @@ def gift_prompt_lines(items):
 GIFT_GLOBAL_FEATURE = ("gift_global",)
 FEATURE_WAIT["gift_global"] = "사은품 통합 설정은 서버 배포 대기 중입니다."
 GIFT_SETTINGS_DEFAULT = {"active": False, "ratio_pct": 5, "max_price": 10000, "min_price": 0}
+GIFT_RATIO_FEATURE = "gift_pick_ratio"
 GIFT_RATIO_MAX = 30                  # 서버 includes/gift-suppliers.php 와 같은 값
 GIFT_SET_PRICE_MAX = 100000
 
@@ -91,6 +92,61 @@ def gift_cap(settings, add_price, sale_price):
     return (settings["max_price"], "max") if base > settings["max_price"] else (base, why)
 
 
+# ---------- 예상 마진 — 덤 값은 판매가에 얹히지 않고 본품 마진에서 나간다 ----------
+GIFT_FEE_PCT = 12                    # 마켓 수수료 가정(넉넉히 — 쿠팡 최대 10.8% + 부가세). scripts/precise_pick.py MARKET_FEE 와 같은 값
+GIFT_DISCOUNT_GUESS = 5              # 템플릿 할인을 못 읽었을 때(%)
+GIFT_ACTUAL_MAX = 300                # 실제 평균을 셀 최근 가공 기록 수
+
+
+def _up10(won):
+    return int(-(-round(won, 4) // 10) * 10)
+
+
+def gift_pay(tpl, supply):
+    """구매자가 내는 값 — (공급가 × 배수 + 추가금액)에서 할인을 뺀 것(10원 올림)."""
+    return _up10(_up10(supply * tpl["rate"] + tpl["add_price"]) * (100 - tpl["discount"]) / 100)
+
+
+def gift_margin(tpl, supply, gift=0):
+    """결제가 대비 남는 비율(%) — 수수료·본품·덤 원가를 뺀다. 광고·반품·배송비는 안 뺀다."""
+    pay = gift_pay(tpl, supply)
+    return (pay * (100 - tpl["fee"]) / 100 - supply - gift) * 100 / pay if pay > 0 else 0.0
+
+
+def gift_template(state, prefs):
+    """마진을 셀 템플릿 — 켜 둔 마켓 중 남는 비율이 가장 낮은 곳. 스피드고 값을 못 읽은 칸이 있으면 guess=True(화면 «추정»)."""
+    tpls = {m["market"]: ((m.get("templates") or {}).get("default") or {}, m.get("switch")) for m in state.get("markets") or []}
+    rows = []
+    for e in setup_effective(prefs):
+        read, switch = tpls.get(e["market"], ({}, None))
+        known = read.get("rate") is not None and read.get("add_price") is not None
+        add = (read["add_price"] - (read.get("del_price") or 0)) if known else e["add_price"]
+        rows.append((switch, {
+            "market": e["market"], "label": e["label"], "rate": read["rate"] if known else e["rate"], "add_price": max(add, 0),
+            "discount": GIFT_DISCOUNT_GUESS if read.get("discount") is None else read["discount"], "fee": GIFT_FEE_PCT,
+            "guess": not known or read.get("discount") is None}))
+    on = [t for switch, t in rows if switch is True] or [t for _s, t in rows if t["market"] == "smartstore"]
+    return min(on, key=lambda t: gift_margin(t, 10000))
+
+
+def gift_advice(tpl, rate):
+    """권장 판매가 비율(%) — 덤이 본품 마진의 절반을 넘지 않는 값. 추가금액은 빼고 세어 비싼 본품에서도 지켜진다. rate = 상한을 셈하는 앱 판매가 배수."""
+    left = tpl["rate"] * (100 - tpl["discount"]) / 100 * (100 - tpl["fee"]) / 100 - 1
+    return max(0, min(GIFT_RATIO_MAX, int(left / 2 / rate * 100 + 1e-9)))
+
+
+def _gift_calc(conn, x_user, biz_id):
+    """설정 카드가 권장 비율·예상 마진을 그릴 값 — {template, sale, advice, actual}."""
+    row = _setup_row(conn, x_user)
+    prefs = _setup_prefs_from(_json(row["prefs_json"]) if row else None)
+    tpl = gift_template((_json(row["state_json"]) if row else None) or {}, prefs)
+    got = [gift_margin(tpl, int(r["supply_price"]), int(r["gift_price"])) for r in conn.execute(
+        "SELECT supply_price, gift_price FROM curation_logs WHERE x_user=? AND biz_id=? AND gift_enabled=1 AND supply_price>0"
+        " AND gift_price IS NOT NULL ORDER BY id DESC LIMIT ?", (x_user, biz_id, GIFT_ACTUAL_MAX))]
+    return {"template": tpl, "sale": {"rate": prefs["rate"], "add_price": prefs["add_price"]}, "advice": gift_advice(tpl, prefs["rate"]),
+            "actual": {"n": len(got), "avg": round(sum(got) / len(got), 1), "low": round(min(got), 1)} if got else None}
+
+
 def _gift_sale(conn, x_user, biz_id, data, item_no):
     """본품 판매가 — 보낸 sale_price › 보낸 supply_price 로 계산 › 가공 기록의 판매가·공급가 › None.
     판매가 규칙(배수·추가금액)은 냥아모 스피드고 세팅에만 있어 여기서 계산해 싣는다(서버는 모르면 공급가 × 1.8 + 추가금액으로 추정)."""
@@ -106,7 +162,17 @@ def _gift_sale(conn, x_user, biz_id, data, item_no):
     if not supply or supply <= 0:
         return None
     prefs = _setup_prefs_from(_json((_setup_row(conn, x_user) or {"prefs_json": ""})["prefs_json"]))
-    return int(-(-(supply * prefs["rate"] + prefs["add_price"]) // 10) * 10)
+    return _up10(supply * prefs["rate"] + prefs["add_price"])
+
+
+def _gift_precise(data):
+    return data.get("precise") in (True, "1")
+
+
+def _gift_precise_sale(data, look):
+    """정밀모드 판매가(할인 전) — 보낸 공급가와 정밀모드 배수·추가금액으로만. 회원 배수나 가공 기록의 값은 일반모드 가격이라 쓰지 않는다. 공급가가 없으면 None."""
+    supply = _int_or_none(data.get("supply_price"))
+    return _up10(supply * look["precise_rate"] + look["precise_add"]) if supply and supply > 0 else None
 
 
 def _gift_settings(conn, x_user, biz_id):
@@ -143,7 +209,7 @@ def gift_settings_get():
             return jsonify(ok=True, biz_id=biz_id, **{"global": False}, default_max=add_price)
         if settings.get("ok") is False:
             return second_fail(settings)
-        return jsonify(ok=True, biz_id=biz_id, settings=settings, default_max=add_price, **{"global": True})
+        return jsonify(ok=True, biz_id=biz_id, settings=settings, default_max=add_price, calc=_gift_calc(conn, x_user, biz_id), **{"global": True})
     finally:
         conn.close()
 
@@ -164,7 +230,7 @@ def gift_settings_save():
             _gift_drop_cache(conn, x_user, biz_id)
             saved = _gift_settings(conn, x_user, biz_id)
             if saved is None or saved.get("ok") is False:
-                return second_fail(saved or {"feature_pending": True, "error": FEATURE_WAIT[GIFT_GLOBAL_FEATURE]})
+                return second_fail(saved or {"feature_pending": True, "error": FEATURE_WAIT[GIFT_GLOBAL_FEATURE[0]]})
             data = dict(saved, **data)
         if not isinstance(data.get("active"), bool):
             return jsonify(ok=False, code="BAD_REQUEST", error="active 는 true/false 입니다."), 400
@@ -308,14 +374,20 @@ def gift_excluded_why(res):
     return "price 가격대 안 후보 0개"
 
 
-def _gift_fetch(conn, x_user, biz_id, sid, read):
-    """상류에서 후보를 받아 공급사별 10분 캐시에 넣는다 — {ok, payload} 또는 second_call 실패."""
+def _gift_key(sid, top=0):
+    """후보 캐시 열쇠 — 정밀모드(top)는 받은 금액 폭마다 따로."""
+    return "cand:%s:%d" % (sid, top) if top else "cand:" + sid
+
+
+def _gift_fetch(conn, x_user, biz_id, sid, read, top=0):
+    """상류에서 후보를 받아 공급사별 10분 캐시에 넣는다 — {ok, payload} 또는 second_call 실패.
+    top(정밀모드) = 이 금액까지만 받는다 — 서버가 상세를 보는 상품이 10개뿐이라 넓게 받으면 살 수 없는 값에 다 쓴다."""
     body = {"biz_id": biz_id, "supplier_id": sid}
     settings = _gift_settings(conn, x_user, biz_id)
     if settings and settings.get("ok") is not False:
         # shortcut: 서버 후보는 본품·판매가마다 상한이 달라지지만 분당 5번 한도라 공급사마다 한 번만 받는다 — 판매가를 «최대 금액까지
         # 닿는 값»으로 보내 넓게 받고 상품마다 gift_cap 으로 거른다(마진 가드는 gift_pick 이 다시 본다). 서버가 묶음 조회를 주면 바꾼다
-        body.update(sale_price=settings["max_price"] * 100 // max(settings["ratio_pct"], 1) + 100,
+        body.update(sale_price=(top or settings["max_price"]) * 100 // max(settings["ratio_pct"], 1) + 100,
                     add_price=_gift_add_price(conn, x_user))
     message = second_call(conn, x_user, GIFT_SUPPLIER_FEATURE, "gift_supplier_candidates",
                           body, deadline=time.time() + read + 0.3, read_timeout=read)
@@ -332,29 +404,29 @@ def _gift_fetch(conn, x_user, biz_id, sid, read):
     conn.execute(
         "INSERT OR REPLACE INTO gift_cache(x_user, biz_id, cache_key, payload, fetched_at, expires_at)"
         " VALUES(?,?,?,?,?,?)",
-        (x_user, biz_id, "cand:" + sid, json.dumps(payload, ensure_ascii=False), now(), now() + GIFT_CAND_TTL))
+        (x_user, biz_id, _gift_key(sid, top), json.dumps(payload, ensure_ascii=False), now(), now() + GIFT_CAND_TTL))
     conn.commit()
     return {"ok": True, "payload": payload}
 
 
-def _gift_warm(x_user, biz_id, sid):
+def _gift_warm(x_user, biz_id, sid, top=0):
     """뒤에서 길게 기다려 캐시를 채운다(같은 공급사는 한 번에 하나) — 다음 조회가 캐시에서 바로 나간다."""
     conn = db()
     try:
-        message = _gift_fetch(conn, x_user, biz_id, sid, GIFT_WARM_READ)      # 받는 중 표시는 피클이 후보를 실제로 받아 갈 때만 지운다
+        message = _gift_fetch(conn, x_user, biz_id, sid, GIFT_WARM_READ, top)      # 받는 중 표시는 피클이 후보를 실제로 받아 갈 때만 지운다
         if not message.get("ok") and message.get("code") not in GIFT_NOT_FAIL:
             _run_warn(conn, x_user, sid, GIFT_WARN)
     except Exception:          # 뒤에서 도는 일 — 다음 조회가 다시 시도한다
         pass
     finally:
         conn.close()
-        _gift_warming.pop((x_user, biz_id, sid), None)
+        _gift_warming.pop((x_user, biz_id, sid, top), None)
 
 
-def _gift_cached(conn, x_user, biz_id, sid):
+def _gift_cached(conn, x_user, biz_id, sid, top=0):
     """10분 캐시에 든 후보 — 없거나 지났으면 None."""
     row = conn.execute("SELECT * FROM gift_cache WHERE x_user=? AND biz_id=? AND cache_key=?",
-                       (x_user, biz_id, "cand:" + sid)).fetchone()
+                       (x_user, biz_id, _gift_key(sid, top))).fetchone()
     return _json(row["payload"]) if row is not None and int(row["expires_at"] or 0) > now() else None
 
 
@@ -391,6 +463,7 @@ def gift_candidates():
     """그 공급사 가격대 안의 합배송 되는 상품(최대 20) — AI 가 고를 후보 · [바꾸기] 목록.
 
     공급사마다 10분 캐시(가격대를 바꾸면 save 가 캐시를 버린다) — 세트 안 같은 공급사 상품들이 한 목록을 같이 쓴다.
+    precise=1(정밀모드)은 본품 공급가(supply_price)가 있어야 하고 상한이 정밀모드 판매가 × 정밀모드 비율(설정 precise_*) — 응답 cap 이 그 값이다.
     item_no 를 주면 그 상품 자신만 뺀다. lines = AI 프롬프트에 넣을 압축 후보 줄.
     """
     conn = db()
@@ -403,23 +476,33 @@ def gift_candidates():
             return jsonify(ok=False, code="BAD_REQUEST", error="사업자와 공급사가 필요합니다."), 400
         if item_no and not item_no.isdigit():
             return jsonify(ok=False, code="BAD_REQUEST", error="상품번호는 숫자입니다."), 400
+        precise, top, look = _gift_precise(data), 0, settings_view(_settings_row(conn, x_user))
+        sale = _gift_precise_sale(data, look) if precise else _gift_sale(conn, x_user, biz_id, data, item_no)
+        settings = _gift_settings(conn, x_user, biz_id) if sale is not None else None
+        if precise:
+            if sale is None:
+                return jsonify(ok=False, code="BAD_REQUEST", error="정밀모드는 본품 공급가가 필요합니다."), 400
+            if not settings or settings.get("ok") is False:
+                return second_fail(settings or {"feature_pending": True, "error": FEATURE_WAIT[GIFT_GLOBAL_FEATURE[0]]})
+            settings = {**settings, "ratio_pct": look["precise_ratio"]}
+            top = min(settings["max_price"], -(-gift_cap(settings, _gift_add_price(conn, x_user), sale)[0] // 1000) * 1000)
         kind = _gift_fit(conn, x_user, biz_id).get(sid)
-        if kind:
+        if kind and not (precise and kind == "none"):         # «줄 만한 것 없음»은 일반모드 상한으로 본 것이다
             _run_warn(conn, x_user, sid, "")
             # «줄 만한 것 없음»·묶음배송 불가로 적힌 공급사 — 30일 동안 서버를 부르지 않는다(분당 5번 한도)
             return jsonify(ok=True, biz_id=biz_id, supplier_id=sid, items=[], total=0, lines=[], cached=True,
                            skipped="no_fit" if kind == "none" else "not_mergeable",
                            why="no_fit 사은품 후보 없음(자동)" if kind == "none" else "not_mergeable 묶음배송 불가")
-        payload = _gift_cached(conn, x_user, biz_id, sid)
+        payload = _gift_cached(conn, x_user, biz_id, sid, top)
         hit = payload is not None
         if not hit:
             if not via_token and not rate_ok(conn, x_user, "gift_candidates", 30, 60):
                 return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 해 주세요."), 429
-            job = (x_user, biz_id, sid)
+            job = (x_user, biz_id, sid, top)
             message = {"ok": False, "code": "GIFT_WARMING"} if job in _gift_warming else \
-                _gift_fetch(conn, x_user, biz_id, sid, GIFT_CAND_READ)
+                _gift_fetch(conn, x_user, biz_id, sid, GIFT_CAND_READ, top)
             if not message.get("ok"):      # 기다리는 사이 겹친 요청이 먼저 받아 왔으면 그것을 쓴다(늦은 실패가 성공을 덮지 않게)
-                late = _gift_cached(conn, x_user, biz_id, sid)
+                late = _gift_cached(conn, x_user, biz_id, sid, top)
                 message = {"ok": True, "payload": late} if late is not None else message
             if not message.get("ok"):
                 if message.get("code") in ("NETWORK_ERROR", "BAD_RESPONSE", "GIFT_WARMING"):
@@ -443,8 +526,6 @@ def gift_candidates():
         items = [i for i in items if i.get("item_no") not in busy]
         none_why = "in_block 후보가 모두 이번 세트 상품" if in_block and not items else payload.get("why") or "price 가격대 안 후보 0개"
         extra = ({} if items else {"why": none_why}) | ({"in_block": in_block} if in_block else {})
-        sale = _gift_sale(conn, x_user, biz_id, data, item_no)
-        settings = _gift_settings(conn, x_user, biz_id) if sale is not None else None
         if settings and settings.get("ok") is not False:      # 통합 설정이면 이 상품 판매가 기준 상한 안만
             cap, basis = gift_cap(settings, _gift_add_price(conn, x_user), sale)
             fit = [i for i in items if i.get("price") is not None and settings["min_price"] <= i["price"] <= cap]
@@ -460,6 +541,29 @@ def gift_candidates():
             live_auto(conn, x_user, "사은품 후보 %d개 확인" % len(lines))
         return jsonify(ok=True, biz_id=biz_id, supplier_id=sid, items=items, total=payload.get("total", len(items)),
                        lines=lines, cached=hit, **extra)
+    finally:
+        conn.close()
+
+
+@app.get("/api/gift/mains")
+def gift_mains():
+    """{biz_id, nos=번호,번호…} — 그 가운데 서브(사은품)가 이미 정해진 본품(꺼 둔 규칙도). 정밀모드는 이런 본품을 다시 고르지 않는다. 읽기만."""
+    conn = db()
+    try:
+        x_user, _, data = _gift_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+        biz_id, nos = _biz_id_from(data), [n.strip() for n in _text(data.get("nos"), 4000).split(",") if n.strip()]
+        if not biz_id or not 1 <= len(nos) <= 200 or not all(n.isdigit() for n in nos):
+            return jsonify(ok=False, code="BAD_REQUEST", error="사업자와 상품번호(숫자, 200개까지)가 필요합니다."), 400
+        message = second_call(conn, x_user, GIFT_SUPPLIER_FEATURE, "gift_list", {"biz_id": biz_id})
+        if not message.get("ok"):
+            return second_fail(message)
+        rules = message["res"].get("rules")
+        if not isinstance(rules, list):                      # 못 읽은 것을 «규칙 없음»으로 답하지 않는다
+            return jsonify(ok=False, code="BAD_RESPONSE", retryable=True, error="사은품 규칙을 읽지 못했습니다."), 502
+        mains = {_item_no(r.get("main_item_no")) for r in rules if isinstance(r, dict)}
+        return jsonify(ok=True, biz_id=biz_id, has_rule=[n for n in nos if n in mains])
     finally:
         conn.close()
 
@@ -485,8 +589,8 @@ def gift_redo(conn, row):
 
 
 def gift_needs_check(row):
-    """자동 전송이어도 사용자가 볼 사은품인가 — «같이 씀»·사용자가 직접 고른 것·사은품 없음은 그냥 보낸다."""
-    return bool(row["gift_enabled"]) and not row["gift_why"].startswith(("같이 씀", "직접"))
+    """자동 전송이어도 사용자가 볼 사은품인가 — «같이 씀»·사진까지 본 «확실한 짝»·사용자가 직접 고른 것·사은품 없음은 그냥 보낸다."""
+    return bool(row["gift_enabled"]) and not row["gift_why"].startswith(("같이 씀", "확실한 짝", "직접"))
 
 
 def gift_send_hold(conn, x_user, log_id):
@@ -510,6 +614,11 @@ def gift_pick():
         if not biz_id or not sid or not item_no.isdigit() or not gift_no.isdigit():
             return jsonify(ok=False, code="BAD_REQUEST",
                            error="사업자·공급사·상품번호·사은품 상품번호(숫자)가 필요합니다."), 400
+        precise, look = _gift_precise(data), settings_view(_settings_row(conn, x_user))
+        if precise and _gift_precise_sale(data, look) is None:
+            return jsonify(ok=False, code="BAD_REQUEST", error="정밀모드는 본품 공급가가 필요합니다."), 400
+        if precise and (health_state(conn).get("features") or {}).get(GIFT_RATIO_FEATURE) is not True:
+            return second_fail({"feature_pending": True, "error": "정밀모드 서브 고르기는 서버 배포 대기 중입니다."})
         if not via_token and not rate_ok(conn, x_user, "gift_pick", 30, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 해 주세요."), 429
         if gift_no in set_work_nos(conn, x_user):
@@ -517,9 +626,11 @@ def gift_pick():
         why = gift_why_text(data.get("why"))
         body = {"biz_id": biz_id, "item_no": item_no, "supplier_id": sid, "gift_item_no": gift_no,
                 "add_price": _gift_add_price(conn, x_user)}
-        sale = _gift_sale(conn, x_user, biz_id, data, item_no)
+        sale = _gift_precise_sale(data, look) if precise else _gift_sale(conn, x_user, biz_id, data, item_no)
         if sale is not None:                     # 서버가 후보와 같은 상한·마진 검사를 다시 한다
             body["sale_price"] = sale
+        if precise:
+            body["ratio_pct"] = look["precise_ratio"]
         if why:
             body["why"] = why
         opt = gift_option(data, "gift_")
