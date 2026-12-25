@@ -506,6 +506,20 @@ def run_cmd(cmd: str) -> str:
     return proc.stdout
 
 
+def _saved_body(body):
+    """긴 답(40KB 안팎부터)은 mini-app 이 본문을 tool-results/ 파일에 두고 {"omitted","saved_to"} 만 돌려준다(12-26) → 그 파일의 본문. 그 폴더 밖은 읽지 않는다."""
+    name = body.get("saved_to") if isinstance(body, dict) and body.get("omitted") else None
+    if not isinstance(name, str):
+        return body
+    for base in ("/workspace", os.getcwd()):
+        room = os.path.realpath(os.path.join(base, "tool-results"))
+        path = os.path.realpath(os.path.join(base, name))
+        if path.startswith(room + os.sep) and os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+    raise SpeedgoError(EXIT_NETWORK, "미니앱의 긴 답을 둔 파일을 찾지 못했습니다.")
+
+
 def unwrap_mini_app(stdout: str) -> dict:
     """`mini-app call` 의 봉투({ok,data:{body:"{...}"}})에서 본문 JSON 을 꺼낸다."""
     try:
@@ -513,7 +527,7 @@ def unwrap_mini_app(stdout: str) -> dict:
     except ValueError as exc:
         raise SpeedgoError(EXIT_NETWORK, "미니앱 응답을 읽지 못했습니다.") from exc
     if isinstance(outer, dict) and isinstance(outer.get("data"), dict):
-        body = outer["data"].get("body")
+        body = _saved_body(outer["data"].get("body"))
         if isinstance(body, str):
             try:
                 return json.loads(body)

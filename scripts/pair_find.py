@@ -28,6 +28,7 @@ MAINS, MAINS_MAX, SUPPLIERS = 9, 30, 3   # 정밀이 한 번에 보는 메인 �
 SHORT = 10                               # 메인 상품마다 보여 주는 후보
 TRIES = 4                                # 메인 상품마다 보는 후보
 ROUNDS = 4                               # 사진 시트를 다시 내는 횟수 — 그래도 안 맞으면 «어울리는 짝이 없음»
+KEEP_PAIRS = 2 * 3600                    # 올리지 않은 짝 파일을 이어 쓰는 시간 — 지난 것을 되살리지 않는다
 CHECK = 8                                # 한 번에 확인할 짝(상세 16개 안 — 응답 8초)
 PER_SHEET, COLS, TILE = 12, 4, 180
 PER_LOOK = 6                             # 정밀은 시트 한 장씩 판정한다 — 정해진 짝이 앱에 바로 올라간다
@@ -462,7 +463,9 @@ class Finder:
             len(good), len(state["mains"]) - len(good) - len(off), " · 품절이나 묶음배송 안 되는 메인 상품 %d개" % len(off) if off else "", state["took"], state["seen"], state["looked"])
         if state["kind"] == "basic":
             return said + "\n이어서 python3 scripts/nyangamo_set.py start"
-        write_json(self.path("pairs.json"), {"items": self.rows(good)})
+        old, mine = read_json(self.path("pairs.json")) or {}, {m["item_no"] for m in good}
+        left = [r for r in old.get("items") or [] if r["item_no"] not in mine] if not old.get("sent") and self.clock() - old.get("at", 0) < KEEP_PAIRS else []      # 앞 묶음을 올리기 전에 이어 찾았으면 채운 것까지 함께 남긴다
+        write_json(self.path("pairs.json"), {"at": int(self.clock()), "items": left + self.rows(good)})
         return said + "\n%s 에 메인 상품 개수(count)·크기(spec)·상세 사진(pics)을 읽은 그대로 채워 python3 scripts/precise_run.py pairs --file %s --done" % (self.path("pairs.json"), self.path("pairs.json"))
 
 

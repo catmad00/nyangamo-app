@@ -165,6 +165,14 @@ def ready(run) -> None:
     run.signed(True)
 
 
+def gift_on(run, biz) -> None:
+    """추가 상품을 발주 규칙에 적을 수 있나 — 꺼져 있으면 저장에서 막히니, 세트권을 쓰기 전에 멈춘다. 물어보지 못했으면 그대로 간다."""
+    got = run.app("GET", "api/gift/settings?biz_id=%s" % biz)
+    if got.get("ok") and (got.get("settings") or {}).get("active") is False:
+        raise Halt(EXIT_WAIT, "이 사업자의 «상품결합 자동으로 하기»가 꺼져 있어 시작하지 않았습니다 — 세트권은 쓰지 않았습니다. 대신 켜지 않습니다. 회원에게 그대로 전합니다: "
+                   "앱 설정에서 «상품결합 자동으로 하기»를 켜 주세요. 꺼져 있으면 추가 상품이 주문에 실리지 않아 저장할 수 없어요.")
+
+
 @contextlib.contextmanager
 def only_one(run):
     """전송 명령은 한 번에 하나 — 두 채팅에서 함께 눌러도 한쪽은 물러난다."""
@@ -262,8 +270,9 @@ def auto_text(a) -> str:
 
 def auto(run) -> str:
     """예약 시각 — 오늘 것을 열고 첫 할 일을 말한다."""
-    run.account("precise")                # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
+    biz = run.account("precise")          # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
     ready(run)
+    gift_on(run, biz)
     got = run.call("POST", "api/precise/auto", {"begin": True})
     if got["act"] == "done":
         raise Halt(EXIT_WAIT, auto_text(got["auto"]))
@@ -332,6 +341,8 @@ def start(run, no, part) -> str:
         raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — todo 를 다시 보세요.")
     if part != "cands":                             # 후보 고르기는 세트권을 쓰지 않는다
         ready(run)
+        if job.get("gift") and not job["bare"] and not (job.get("pay") or {}).get("paid"):
+            gift_on(run, run.account())
     try:
         run.call("POST", "api/precise/result", {"item_no": no, "part": part, "start": True})
     except Halt as exc:
@@ -367,15 +378,18 @@ def upload(run, path) -> str:
 
 
 def square(path) -> str:
-    """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 너무 작으면 키워도 흐려 올리지 않는다."""
+    """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 정사각이 아니면 흰 바탕에 앉힌다(옆 사진까지 넣어 자르지 않게). 너무 작으면 키워도 흐려 올리지 않는다."""
     with Image.open(path) as im:
         w, h = im.size
-        if min(w, h) < EXTRA_MIN or abs(w - h) > max(w, h) * 0.02:
-            raise Halt(EXIT_USAGE, "%s 가 %d×%d 입니다 — 한 변 %dpx 넘는 정사각으로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
+        if max(w, h) < EXTRA_MIN or min(w, h) * 2 < max(w, h):
+            raise Halt(EXIT_USAGE, "%s 가 %d×%d 입니다 — 긴 변이 %dpx 넘고 짧은 변이 그 절반보다 긴 사진 하나로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
         if (w, h) == (EXTRA_SIDE, EXTRA_SIDE) and im.format == "JPEG":
             return path
         out = path[:-4] + "-1000.jpg"
-        im.convert("RGB").resize((EXTRA_SIDE, EXTRA_SIDE), Image.LANCZOS).save(out, "JPEG", quality=92)
+        fit, scale = Image.new("RGB", (EXTRA_SIDE, EXTRA_SIDE), "white"), EXTRA_SIDE / max(w, h)
+        size = (EXTRA_SIDE, EXTRA_SIDE) if abs(w - h) <= max(w, h) * 0.02 else (round(w * scale), round(h * scale))
+        fit.paste(im.convert("RGB").resize(size, Image.LANCZOS), ((EXTRA_SIDE - size[0]) // 2, (EXTRA_SIDE - size[1]) // 2))
+        fit.save(out, "JPEG", quality=92)
     return out
 
 
@@ -419,13 +433,15 @@ def put(run, no, part, check=None, failed="") -> str:
     return "올렸습니다." + (" 회원이 기본을 이어서 해 달라고 했습니다: python3 scripts/nyangamo_set.py start" if got.get("then") == "basic" else " 다음은 todo.")
 
 
-def pairs(run, data, done) -> str:
+def pairs(run, data, done, path="") -> str:
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list):
         raise Halt(EXIT_USAGE, "짝 파일은 {\"items\":[…]} 입니다.")
     got = {}
     for i in range(0, max(1, len(items)), 5):       # 상세 사진 주소가 길어 다섯씩 나눠 올린다
         got = run.call("POST", "api/precise/pairs", {"items": items[i:i + 5], "done": bool(done and i + 5 >= len(items))})
+    if done and path and isinstance(data, dict) and data.get("at"):
+        write_json(path, dict(data, sent=True))     # 다음에 찾은 짝과 섞이지 않게
     return "상품결합 %d개를 올렸습니다." % len(items) + (" 아직 모자랍니다 — 다른 메인 상품으로 한 번 더: python3 scripts/pair_find.py next --kind adv" if got.get("more") else "")
 
 
@@ -702,7 +718,7 @@ def command(run, a) -> str:
     if a.cmd == "filled":
         return filled(run, a)
     if a.cmd == "pairs":
-        return pairs(run, _load(a.file), a.done)
+        return pairs(run, _load(a.file), a.done, "" if a.file == "-" else a.file)
     if a.cmd == "window":
         b = run.batch(a.batch)
         if a.pick:                                          # 창을 고를 때마다 새 표 — 앞에서 확인한 것을 다시 쓰지 않는다
