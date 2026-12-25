@@ -66,13 +66,13 @@ def _pair_open(write):
             return _precise_bad("사용자 식별자가 없습니다.", "NO_USER")
         if (health_state(conn).get("features") or {}).get(PAIR_FEATURE[0]) is not True:
             return second_fail({"feature_pending": True, "error": "공급사 상품 목록 받기는 서버 배포 대기 중입니다."})
-        if not via_token:
-            return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
         kind = data.get("kind") or "basic"
         if kind not in PAIR_KINDS or kind == "adv" and not PRECISE_SHOW:
             return _precise_bad("짝의 종류를 확인해 주세요.")
         if kind == "basic" and gift_old_way(conn, x_user):       # 예전 방식 회원 — 짝을 미리 찾지 않고 세트 안에서 고른다
             return second_fail({"feature_pending": True, "error": "최소 마진을 정하면 공급사 상품 전체에서 짝을 찾아요."})
+        if not via_token:                                        # 예전 방식 회원의 세트는 위에서 끝났다 — 서명을 못 해도 그 세트는 막히지 않는다
+            return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
         out = write(conn, x_user, kind, data)
         conn.commit()
         return out

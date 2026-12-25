@@ -3,6 +3,7 @@
   GET  api/next                  지금 할 일 하나 {step, n, total, title, what, button, action, skip, block, done[]}
   POST api/next {ack: 단계}      «확인했어요 · 없어요 · 나중에» — 데이터로 알 수 없는 것만 적는다(START_ACKS)
   POST api/agent-token           스크립트용 토큰(저장하지 않음)
+  POST api/agent-key             스크립트가 앱을 부를 때 서명하는 열쇠
   GET/POST api/sourcing/filter   냥허브 상품 필터(가격대 · 기본 제외) — 앞으로 담는 공급사부터 적용
 
 세트를 끝낸 적이 있는 사람에게는 처음부터 «끝»이다. 화면 카드와 scripts/nyangamo_next.py 가 이 답 하나를 같이 읽는다.
@@ -87,7 +88,7 @@ def filter_text(f):
 def start_next(conn, x_user):
     """→ (응답, 실패 message). 서버 답을 못 받았으면 단계를 지어내지 않고 실패를 그대로 돌려준다."""
     state, user = _start_state(conn, x_user), get_user(conn, x_user)
-    setup = setup_view(_setup_row(conn, x_user))
+    setup = setup_view(conn, x_user)
     markets = setup["state"]["markets"]
     linked = sum(m["status"] == "connected" for m in markets)
     if not state.get("began"):
@@ -152,7 +153,7 @@ def start_next(conn, x_user):
     if key == "account" and login_bad:
         block = "도매매에 로그인하지 못했어요 · 아이디·비밀번호를 다시 확인해 주세요"
     elif key == "market":
-        sub = "contact" if setup["contact"]["missing"] else "template" if waiting else ""
+        sub = "contact" if "as_phone" in setup["contact"]["missing"] else "template" if waiting else ""
         if waiting:
             what, button = "마켓은 연결됐어요 · 상품을 올릴 때 쓸 기본 틀만 만들면 돼요", "기본 틀 만들기"
     elif key == "shipping" and ship:
@@ -193,7 +194,7 @@ def start_guide():
             step = data.get("ack") if isinstance(data, dict) else None
             if step not in START_ACKS:
                 return jsonify(ok=False, code="BAD_REQUEST", error="ack 는 %s 중 하나입니다." % " · ".join(START_ACKS)), 400
-            if step == "shipping" and not any(m["status"] == "connected" for m in setup_view(_setup_row(conn, x_user))["state"]["markets"]):
+            if step == "shipping" and not any(m["status"] == "connected" for m in setup_view(conn, x_user)["state"]["markets"]):
                 return jsonify(ok=False, code="MARKET_FIRST", error="연결된 마켓이 한 곳은 있어야 해요."), 409
             start_ack(conn, x_user, step)
         body, message = start_next(conn, x_user)
@@ -251,6 +252,24 @@ def agent_token():
         if not message.get("ok"):
             return second_fail(message)
         res = jsonify(ok=True, token=message["res"].get("token"), device_name=_text(message["res"].get("device_name"), 64))
+        res.headers["Cache-Control"] = "no-store"
+        return res
+    finally:
+        conn.close()
+
+
+@app.post("/api/agent-key")
+def agent_key_get():
+    """{key} — 스크립트가 서명할 열쇠(회원마다 하나 · 부를 때마다 같다). 부르는 곳은 scripts/live_signal.py 하나(화면에서 쓰지 말 것)."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+    conn = db()
+    try:
+        if not rate_ok(conn, x_user, "agent_key", 20, 600):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        res = jsonify(ok=True, key=agent_key(conn, x_user, make=True))
+        conn.commit()
         res.headers["Cache-Control"] = "no-store"
         return res
     finally:

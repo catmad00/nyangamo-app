@@ -902,7 +902,7 @@ BIZ_TURN_IDLE = 1800                 # 예약 차례인데 이만큼(초) 도는
 
 
 def _biz_main(conn, x_user):
-    """{id: 도매매 아이디, biz, name, wait, turn?: [기본·정밀, 시작한 때], called?: 같은 모양 — 피클에게 이 예약의 로그인으로 바꾸라고 한 때} | {}"""
+    """{id: 도매매 아이디, biz, name, wait, ask?: 피클의 로그인을 아직 이 사업자로 맞추지 않았다, turn?: [기본·정밀, 시작한 때], called?: 같은 모양 — 피클에게 이 예약의 로그인으로 바꾸라고 한 때} | {}"""
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("biz_main:" + x_user,)).fetchone()
     return (_json(row["v"]) if row else None) or {}
 
@@ -913,6 +913,22 @@ def _biz_main_save(conn, x_user, main):
     else:
         conn.execute("DELETE FROM app_meta WHERE k=?", ("biz_main:" + x_user,))
     conn.commit()
+
+
+def vault_seen(conn, x_user, domeme_id):
+    """피클이 지금 이 도매매 로그인을 쓴다고 알려 왔다 — 새 대표와 같으면 맞추기가 끝난 것이다."""
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("vault_id:" + x_user, _login_key(domeme_id), now()))
+    main = _biz_main(conn, x_user)
+    if main.get("ask") and main["id"].lower() == domeme_id.lower():
+        main.pop("ask")
+        _biz_main_save(conn, x_user, main)
+    conn.commit()
+
+
+def _vault_other(conn, x_user, who, old):
+    """피클이 마지막으로 쓴 로그인이 이 사업자의 것이 아닌가. 알려 온 적이 없으면 바꾸기 전의 계정으로 본다."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("vault_id:" + x_user,)).fetchone()
+    return (row["v"] if row else _login_key(old)) != _login_key(who)
 
 
 def _biz_chosen(conn, x_user):
@@ -974,7 +990,7 @@ def biz_settle(conn, x_user):
 
 def _biz_back(conn, x_user, main):
     save_biz_account(conn, x_user, main["id"], main["biz"])
-    _biz_main_save(conn, x_user, {**{k: main[k] for k in ("id", "biz", "name")}, "wait": False})
+    _biz_main_save(conn, x_user, {**{k: main[k] for k in ("id", "biz", "name", "ask") if k in main}, "wait": False})
 
 
 def biz_turn(conn, x_user, kind):
@@ -1065,7 +1081,7 @@ def biz_main():
         wait = bool(other and (turn or biz_busy(conn, x_user, who)))
         if not wait:
             save_biz_account(conn, x_user, who, row["id"])
-        _biz_main_save(conn, x_user, {"id": who, "biz": row["id"], "name": row["name"], "wait": wait, **({"turn": turn} if turn else {})})
+        _biz_main_save(conn, x_user, {"id": who, "biz": row["id"], "name": row["name"], "wait": wait, **({"turn": turn} if turn else {}), **({"ask": True} if _vault_other(conn, x_user, who, old["id"]) else {})})
         return jsonify(ok=True, clean_off=bool(clean and not wait and other), **biz_body(conn, x_user, rows))
     finally:
         conn.close()
@@ -1119,7 +1135,7 @@ def _login_key(domeme_id):
 
 
 def biz_logins(conn, x_user):
-    """{세트 이름표: {마켓: yes|no|skip}} — 금고에 무엇이 들어 있나. 피클이 이름만 보고 알려 준 것이라 값은 없다."""
+    """{세트 이름표: {마켓: yes|no|skip|check}} — 금고에 무엇이 들어 있나. 피클이 이름만 보고 알려 준 것이라 값은 없다."""
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("biz_logins:" + x_user,)).fetchone()
     return (_json(row["v"]) if row else None) or {}
 
@@ -1130,13 +1146,13 @@ def biz_body(conn, x_user, rows):
     ready = order_key_ready(conn, x_user) if ORDER_KEY_SHOW else set()
     order = lambda r: "ready" if r["domeme_id"].strip().lower() in ready else "linked" if r["domeme_linked"] else ""
     return {"businesses": [dict(r, logins=sets.get(_login_key(r["domeme_id"])), order=order(r)) for r in rows],
-            "current": dict(cur, shops=send_shops(conn, x_user), logins=sets.get(_login_key(cur["domeme_id"])), next=main["biz"] if main.get("wait") else "",
+            "current": dict(cur, shops=send_shops(conn, x_user), shop_ask=precise_used(conn, x_user), logins=sets.get(_login_key(cur["domeme_id"])), next=main["biz"] if main.get("wait") else "", ask=main["biz"] if main.get("ask") and not main.get("wait") else "",
                             busy=bool(cur["domeme_id"] and biz_busy(conn, x_user, "")))}
 
 
 @app.post("/api/biz/logins")
 def biz_logins_save():
-    """{sets: [{key, markets: {마켓: yes|no|skip}}]} — scripts/login_sets.py vault 가 알린다. 아이디·비밀번호는 받지 않는다."""
+    """{sets: [{key, markets: {마켓: yes|no|skip|check}}]} — scripts/login_sets.py vault 가 알린다. 아이디·비밀번호는 받지 않는다."""
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
@@ -1146,7 +1162,7 @@ def biz_logins_save():
         marks = s.get("markets") if isinstance(s, dict) else None
         if not isinstance(marks, dict) or not isinstance(s.get("key"), str) or not re.match(r"^[0-9a-f]{64}$", s["key"]):
             return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
-        out[s["key"]] = {m: marks[m] for m in LOGIN_MARKETS if marks.get(m) in ("yes", "no", "skip")}
+        out[s["key"]] = {m: marks[m] for m in LOGIN_MARKETS if marks.get(m) in ("yes", "no", "skip", "check")}
     conn = db()
     try:
         conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("biz_logins:" + x_user, json.dumps(out), now()))
@@ -1214,6 +1230,8 @@ def biz_account():
     try:
         if not rate_ok(conn, x_user, "biz_account", 30, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        if data.get("pick") is not True:             # 바꾸는 중(pick)이면 아래에서 바뀐 뒤에 적는다
+            vault_seen(conn, x_user, domeme_id)
         other = None if data.get("pick") is True else biz_other_main(conn, x_user, domeme_id, booked)
         if other:
             return other
@@ -1221,6 +1239,7 @@ def biz_account():
         if busy:
             return jsonify(ok=False, code="ACCOUNT_BUSY", error=busy), 409
         books = biz_picked(conn, x_user, domeme_id) if data.get("pick") is True else {}
+        vault_seen(conn, x_user, domeme_id)
         if booked and book_owner(conn, x_user, booked):
             biz_turn(conn, x_user, booked)
         linked = connect_biz(conn, x_user, domeme_id)

@@ -22,21 +22,69 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 
+import install_config
 from install_config import app_id
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+from nyangamo_sign import BY_FIELD, by_sign  # noqa: E402
 
 MIN_GAP = 2.0
 SEND_TIMEOUT = 5
 SEND_CAP = 50                      # 60초에 이만큼(AI 신호 몫 10을 남긴다)
 DETAIL_CAP = 30                    # 60초 안에 이만큼 보냈으면 세부 줄부터 버린다
 FAIL_OFF = 2
+BY_PATHS = ("api/precise", "api/pairs/", "api/schedule/booked", "api/curation/template")       # 피클만 부르는 창구 — 여기에만 서명을 싣는다
 
 
 def request(method: str, path: str, body: dict | None = None, timeout: float = SEND_TIMEOUT) -> tuple[int, str]:
-    """미니앱 한 번 부르기 → (종료코드, 출력). 로컬 주소면 HTTP 오류 응답도 본문을 돌려준다."""
+    """미니앱 한 번 부르기 → (종료코드, 출력). 피클만 부르는 창구에는 서명을 싣는다. 열쇠가 바뀌어 거절되면(FORBIDDEN — 아무것도 하지 않은 답) 새로 받아 한 번만 다시 부른다."""
+    if not path.startswith(BY_PATHS):
+        return _request(method, path, body, timeout)
+    key, fresh = _key(timeout)
+    done = _request(method, *_mark(key, method, path, body), timeout)
+    if key and not fresh and "FORBIDDEN" in done[1][:2000]:
+        done = _request(method, *_mark(_key(timeout, new=True)[0], method, path, body), timeout)
+    return done
+
+
+def _mark(key: str, method: str, path: str, body: dict | None):
+    if not key:
+        return path, body                              # 열쇠를 주지 않는 옛 앱 — 예전처럼 부른다
+    mark = by_sign(key, method, path, int(time.time()))
+    if method.upper() == "GET":
+        return f"{path}{'&' if '?' in path else '?'}{BY_FIELD}={mark}", body
+    return path, {**(body or {}), BY_FIELD: mark}
+
+
+def _key(timeout: float, new: bool = False) -> tuple[str, bool]:
+    """(서명 열쇠 | '', 방금 받았나) — 설치 폴더에 두고 쓴다. 값은 찍지 않는다."""
+    path = install_config.state_path("app_key.json")
+    have = "" if new else str(install_config.read_json(path).get("key") or "")
+    if have:
+        return have, False
+    out = _request("POST", "api/agent-key", {}, timeout)[1]
+    try:
+        data = json.loads(out)
+        if isinstance(data.get("data"), dict):         # mini-app call 의 봉투
+            data = data["data"].get("body")
+            data = json.loads(data) if isinstance(data, str) else data
+        key = data["key"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "", True
+    if not (isinstance(key, str) and len(key) == 64):
+        return "", True
+    install_config.write_json(path, {"key": key})
+    os.chmod(path, 0o600)
+    return key, True
+
+
+def _request(method: str, path: str, body: dict | None, timeout: float) -> tuple[int, str]:
+    """로컬 주소면 HTTP 오류 응답도 본문을 돌려준다."""
     url = (os.environ.get("NYANGAMO_LIVE_URL") or "").strip()
     data = None if body is None else json.dumps(body, ensure_ascii=False)
     if url:

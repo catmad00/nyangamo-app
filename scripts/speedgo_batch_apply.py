@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""가공 결과 여러 건 → 검사 → 스피드고 상품 수정 저장(한 번 로그인, 건별 결과). 검사 규칙·순서는 guides/script-rules.md.
+"""가공 결과 여러 건 → 검사 → 스피드고 상품 수정 저장(한 번 로그인, 건별 결과). 검사 규칙·순서는 docs/script-rules.md.
 
 기본은 미리보기 — `--apply` 일 때만 담고 저장한다.
 

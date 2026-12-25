@@ -281,9 +281,49 @@ def _schedule_body(conn, x_user, row):
     if PRECISE_SHOW:
         basic = prog["running"] or prog["resting"]
         view["precise"] = dict(_precise_plan_view(row), wait="기본 세트가 끝나면 이어서 해요" if basic else "", **auto_today(conn, x_user))
+        view["pane"] = _today_pane(conn, x_user)
     view["day"] = schedule_day(conn, x_user, view, view.get("precise"))
     view["book"] = _book_view(conn, x_user, row, view, view.get("precise"))
     return view, prog
+
+
+def _today_pane(conn, x_user):
+    """«오늘 작업»에서 마지막에 고른 쪽과, 다른 예약과 겹쳐 아직 저장하지 못한 값 {side, draft: {basic?, precise?}}.
+    예약 표에 두지 않는다 — 고르기만 해도 예약 줄이 새로 생기면 저장한 적 없는 회원의 기본값이 바뀐다."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("today_pane:" + x_user,)).fetchone()
+    got = (_json(row["v"]) if row else None) or {}
+    return {"side": got.get("side") or "basic", "draft": got.get("draft") or {}}
+
+
+def _today_pane_error(new):
+    if not isinstance(new, dict) or new.get("side") not in ("basic", "precise") or not isinstance(new.get("draft"), dict) or set(new["draft"]) - {"basic", "precise"}:
+        return "보낸 내용을 읽지 못했습니다."
+    for key, v in new["draft"].items():
+        top = SCHEDULE_LOTS_MAX if key == "precise" else SCHEDULE_GOAL_SETS_MAX
+        if not isinstance(v, dict) or not _start_time_ok(_text(v.get("start_time"), 5)) or _int_or_none(v.get("sets")) not in range(1, top + 1) \
+                or _int_or_none(v.get("rest")) not in range(0, SCHEDULE_REST_MAX + 1):
+            return "보낸 내용을 읽지 못했습니다."
+    return ""
+
+
+@app.post("/api/schedule/pane")
+def schedule_pane():
+    """화면이 고른 쪽만 남긴다 — 예약·세트권은 건드리지 않는다."""
+    data = request.get_json(silent=True)
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+    err = _today_pane_error(data)
+    if err:
+        return jsonify(ok=False, code="BAD_REQUEST", error=err), 400
+    pane = {"side": data["side"], "draft": {k: {"start_time": v["start_time"], "sets": int(v["sets"]), "rest": int(v["rest"])} for k, v in data["draft"].items()}}
+    conn = db()
+    try:
+        conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("today_pane:" + x_user, json.dumps(pane), now()))
+        conn.commit()
+        return jsonify(ok=True)
+    finally:
+        conn.close()
 
 
 @app.get("/api/schedule")
@@ -531,7 +571,7 @@ def schedule_run_report():
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
 #   POST api/settings  {"use_flow": false, "min_margin": 30, ...}  보낸 것만 바꾼다
 # --------------------------------------------------------------------------
-# 테마 스펙은 guides/speedgo-curation-rules.md «상단 배너 테마 스펙» 표(미리보기 CSS 도 같은 값)
+# 테마 스펙은 docs/guide-spec.md 표(미리보기 CSS 도 같은 값)
 BANNER_STYLES = ("ai_auto", "premium_dark", "clean_white", "color_block", "split", "soft_pastel", "sale_bold")
 # 첫 판 테마 id → 지금 id (받을 때·옛 DB 둘 다 이 표로 바꾼다)
 BANNER_STYLE_OLD = {"dark_grad": "premium_dark", "light_editorial": "clean_white", "vivid_pop": "color_block",
@@ -879,18 +919,53 @@ SETUP_CONTACT_KEYS = ("shop_name", "as_phone", "as_content")
 SETUP_PHONE_RE = re.compile(r"^\d{2,4}(-?\d{3,4}){1,2}$")       # 02-123-4567 · 010-1234-5678 · 1588-1234
 
 
-def setup_contact_view(raw):
-    got = raw if isinstance(raw, dict) else {}
+SETUP_AS_CONTENT = "상품 수령 후 7일 이내 문의 주시면 빠르게 도와드리겠습니다."
+
+
+def setup_contact(conn, x_user):
+    """대표 템플릿에 넣을 연락처 {shop_name, as_phone, as_content, missing, hint}. 회원이 꼭 적는 것은 전화번호 하나다 — 상점명은 직접 적어 둔 것이 있으면 그것, 없으면 이 사업자의 상점 이름.
+    hint = 앞 사업자의 번호. 칸에 채워 보여 주기만 하고, 회원이 저장하기 전에는 쓰지 않는다."""
+    got = _contact_saved(_setup_row(conn, x_user))
     out = {key: _text(got.get(key), 200).strip() for key in SETUP_CONTACT_KEYS}
-    out["missing"] = [key for key in SETUP_CONTACT_KEYS if not out[key]]
-    return out
+    out["shop_name"] = out["shop_name"] or _contact_shop(conn, x_user)
+    out["as_content"] = out["as_content"] or SETUP_AS_CONTENT
+    return {**out, "missing": [key for key in SETUP_CONTACT_KEYS if not out[key]], "hint": "" if out["as_phone"] else _text(got.get("hint"), 13)}
+
+
+def _contact_saved(row):
+    got = _json(row["contact_json"]) if row else None
+    return got if isinstance(got, dict) else {}
+
+
+def _contact_shop(conn, x_user):
+    """이 사업자의 스마트스토어 이름(스피드고에서 읽은 것 › 냥허브에 적힌 것) › 다른 마켓의 상점 이름 › 사업자 이름. 가린 번호는 이름이 아니다."""
+    read = [s["name"] for s in send_shops(conn, x_user) if s["market"] == "smartstore" and s["state"] in ("same", "ok")]
+    seen = conn.execute("SELECT payload FROM biz_cache WHERE x_user=?", (x_user,)).fetchone()
+    rows = ((_json(seen["payload"]) if seen else None) or {}).get("businesses") or []
+    cur = current_biz(conn, x_user, rows)
+    biz = next((r for r in rows if cur["known"] and r["id"] == cur["id"]), None) or {}
+    hub = sorted((m for m in biz.get("markets") or [] if m.get("shop")), key=lambda m: m.get("market") != "smartstore")
+    return next((n for n in (_text(v, 200).strip() for v in [*read, *(m["shop"] for m in hub), biz.get("name")]) if n and "*" not in n), "")[:30]
+
+
+def contact_swap(conn, x_user, old_id, new_id):
+    """사업자가 바뀐다 — 연락처는 사업자마다 따로다. 새 사업자에 적어 둔 번호가 없으면 비우고 앞 번호를 hint 로만 남긴다."""
+    got = _contact_saved(_setup_row(conn, x_user))
+    if not got:
+        return
+    by, mine = got.get("by") or {}, {key: got[key] for key in SETUP_CONTACT_KEYS if got.get(key)}
+    if mine:
+        by[old_id.lower()] = mine
+    new = by.pop(new_id.lower(), {})
+    out = {**new, "by": by, **({} if new.get("as_phone") else {"hint": mine.get("as_phone") or got.get("hint") or ""})}
+    conn.execute("UPDATE speedgo_setup SET contact_json=? WHERE x_user=?", (json.dumps(out, ensure_ascii=False), x_user))
 
 
 def _setup_contact(raw, old):
-    """보낸 칸만 검사해 old 위에 덮는다 — (연락처, 오류 dict)."""
+    """보낸 칸만 검사해 저장해 둔 것(old) 위에 덮는다 — (연락처, 오류 dict)."""
     if not isinstance(raw, dict) or not raw or set(raw) - set(SETUP_CONTACT_KEYS):
         return None, dict(field="contact", error="contact 는 {shop_name, as_phone, as_content} 입니다.")
-    out = {key: old[key] for key in SETUP_CONTACT_KEYS}
+    out = dict(old)
     for key, value in raw.items():
         if not isinstance(value, str):
             return None, dict(field=key, error="글자로 보내 주세요.")
@@ -950,7 +1025,8 @@ def _setup_write(conn, x_user, state=None, prefs=None, contact=None):
     conn.commit()
 
 
-def setup_view(row):
+def setup_view(conn, x_user):
+    row = _setup_row(conn, x_user)
     state = (_json(row["state_json"]) if row else None) or {}
     prefs = _setup_prefs_from(_json(row["prefs_json"]) if row else None)
     reported = bool(state.get("reported_at"))     # 단계 알림(stage)만 온 상태는 아직 보고 전이다
@@ -963,7 +1039,7 @@ def setup_view(row):
             "effective": effective,                 # template-create 에 그대로 넘기는 마켓별 최종값
             "mismatch": setup_mismatch(state, effective, prefs.get("rate_skip") or ()) if reported else [],   # 대표 템플릿 ≠ 미니앱 배수
             "prefs_saved": bool(row and row["prefs_json"]),     # [세팅 시작] 전에 배수를 한 번은 저장했는지
-            "contact": setup_contact_view(_json(row["contact_json"]) if row else None),   # 비면 missing · [세팅 시작] 막힘
+            "contact": setup_contact(conn, x_user),   # 전화번호가 비면 missing · [세팅 시작] 막힘
             "updated_at": int(row["updated_at"] or 0) if row else 0}
 
 
@@ -974,7 +1050,7 @@ def setup_status():
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
     conn = db()
     try:
-        return jsonify(setup_view(_setup_row(conn, x_user)))
+        return jsonify(setup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1000,6 +1076,7 @@ def setup_report():
         state["reported_at"] = now()
         domeme_id = data.get("domeme_id")
         if isinstance(domeme_id, str) and DOMEME_ID_RE.match(domeme_id):     # 점검한 스피드고의 주인 — 사업자를 여기에 맞춘다
+            vault_seen(conn, x_user, domeme_id)
             other = biz_other_main(conn, x_user, domeme_id)
             if other:
                 return other
@@ -1013,7 +1090,7 @@ def setup_report():
         if prev.get("stage"):
             state["stage"] = prev["stage"]
         _setup_write(conn, x_user, state=state)
-        return jsonify(setup_view(_setup_row(conn, x_user)))
+        return jsonify(setup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1043,7 +1120,7 @@ def setup_stage():
         state["stage"] = {"step": step, "state": st, "exit_code": code,
                           "note": SETUP_SECRETISH_RE.sub("…", " ".join(note.split()))[:80], "at": now()}
         _setup_write(conn, x_user, state=state)
-        return jsonify(setup_view(_setup_row(conn, x_user)))
+        return jsonify(setup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1067,7 +1144,7 @@ def setup_rate_pick():
         prefs = _setup_prefs_from(_json(row["prefs_json"]))
         prefs["rate_skip"] = [k for k, _l in SETUP_MARKETS if k in skip]
         _setup_write(conn, x_user, prefs=prefs)
-        return jsonify(setup_view(_setup_row(conn, x_user)))
+        return jsonify(setup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1114,12 +1191,12 @@ def setup_prefs():
         row = _setup_row(conn, x_user)
         contact = None
         if "contact" in data:
-            contact, err = _setup_contact(data.get("contact"), setup_contact_view(_json(row["contact_json"]) if row else None))
+            contact, err = _setup_contact(data.get("contact"), _contact_saved(row))
             if err:
                 return jsonify(ok=False, code="BAD_REQUEST", **err), 400
         if not ({"rate", "add_price", "markets"} & set(data)):        # 연락처만 — 배수 저장 여부(prefs_saved)는 건드리지 않는다
             _setup_write(conn, x_user, contact=contact)
-            return jsonify(setup_view(_setup_row(conn, x_user)))
+            return jsonify(setup_view(conn, x_user))
         prefs = _setup_prefs_from(_json((row or {"prefs_json": ""})["prefs_json"]))
         if "rate" in data:
             prefs["rate"] = _setup_rate(data.get("rate"))
@@ -1132,7 +1209,7 @@ def setup_prefs():
         if markets is not None:
             prefs["markets"] = markets
         _setup_write(conn, x_user, prefs=prefs, contact=contact)
-        return jsonify(setup_view(_setup_row(conn, x_user)))
+        return jsonify(setup_view(conn, x_user))
     finally:
         conn.close()
 
@@ -1371,7 +1448,7 @@ def _cleanup_wider(old, new):
 
 def cleanup_used(conn, x_user, registered):
     """이 사람이 쓰는 마켓 — 스피드고 세팅에서 연결됐거나 등록 수가 1 이상. 모르면 빈 목록."""
-    state = setup_view(_setup_row(conn, x_user))["state"]
+    state = setup_view(conn, x_user)["state"]
     linked = {m.get("market") for m in state.get("markets") or [] if m.get("status") == "connected"}
     return [k for k in CLEANUP_MARKETS if k in linked or registered.get(k)]
 

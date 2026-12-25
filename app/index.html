@@ -26,7 +26,7 @@
     --r:16px;
     /* 글자 위계는 3단계만 — 화면·섹션 제목 · 줄 제목 · 보조 글 */
     --fs-title:17px; --fs-row:15px; --fs-sub:12px;
-    /* 상단 배너 테마 — guides/speedgo-curation-rules.md «상단 배너 테마 스펙» 표와 같은 값(결과 이미지 색이라 다크 모드에서도 그대로) */
+    /* 상단 배너 테마 — docs/guide-spec.md 표와 같은 값(결과 이미지 색이라 다크 모드에서도 그대로) */
     --bp-white:#FFFFFF; --bp-charcoal:#111827; --bp-sub:#4B5563; --bp-line:#E5E7EB; --bp-photo:#F3F4F6;
     --bp-navy:#0F1B33; --bp-black:#05070D; --bp-sub-dark:#CBD5E1; --bp-glass:rgba(255,255,255,.07); --bp-glass-line:rgba(255,255,255,.22);
     --bp-sale-1:#E11D48; --bp-sale-2:#C2410C; --bp-sale-badge:#FACC15;
@@ -1347,10 +1347,22 @@
     font:inherit; font-size:13px; font-weight:800; color:var(--ink-2); cursor:pointer}
   .lchips button[aria-checked="true"]{border-color:var(--accent); background:var(--accent-soft); color:var(--accent-text)}
   .lchips[aria-invalid="true"] button[aria-checked="true"]{border-color:var(--bad-line); background:var(--bad-soft)}
-  /* 시작 시각 — 폰 기본 휠·시계가 뜨는 칸을 크게(«오전 09:00» 이 잘리지 않게) */
-  .looprow input[type="time"]{margin-left:auto; min-width:150px; min-height:44px; font-family:inherit; font-size:17px; font-weight:800; color:var(--ink);
-    background:var(--card); border:1.3px solid var(--line); border-radius:10px; padding:6px 10px}
-  .looprow input[aria-invalid="true"]{border-color:var(--bad-line); background:var(--bad-soft)}
+  .timebtn{margin-left:auto; min-width:144px; height:44px; padding:0 14px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font:inherit; font-size:13px; font-weight:800; text-align:center; font-variant-numeric:tabular-nums; cursor:pointer}
+  .looprow .timebtn[aria-invalid="true"]{border-color:var(--bad-line); background:var(--bad-soft)}
+  /* 바퀴 — 가운데 줄이 고른 값 */
+  .wheels{position:relative; display:flex; gap:6px; margin:10px 0 0}
+  .wheels::before{content:""; position:absolute; left:0; right:0; top:88px; height:44px; border-radius:12px; background:var(--accent-soft)}
+  .wheel{position:relative; flex:1 1 0; height:220px; overflow-y:auto; scroll-snap-type:y mandatory; overscroll-behavior:contain; scrollbar-width:none; outline:none; border-radius:12px;
+    -webkit-mask-image:linear-gradient(transparent, #000 40%, #000 60%, transparent); mask-image:linear-gradient(transparent, #000 40%, #000 60%, transparent)}
+  .wheel::-webkit-scrollbar{display:none}
+  .wheel::before, .wheel::after{content:""; display:block; height:88px}
+  .wheel span{display:block; height:44px; line-height:44px; scroll-snap-align:center; text-align:center; font-size:17px; font-weight:600; color:var(--ink-2); font-variant-numeric:tabular-nums; cursor:pointer; user-select:none; -webkit-user-select:none}
+  .wheel span.on{font-size:22px; font-weight:800; color:var(--accent-text)}
+  .wheel span.no{opacity:.32}
+  .wheel span.on.no{opacity:.6}
+  .wheel:focus-visible span.on{border-radius:12px; box-shadow:inset 0 0 0 2px var(--accent)}
+  .timesay{word-break:keep-all; min-height:21px; margin:10px 0 0; font-size:13px; font-weight:700; line-height:1.6; color:var(--ink-2); text-align:center}
+  .timesay.bad{color:var(--warn-ink)}
   .loopreg{margin:9px 0 0; font-size:12px; font-weight:800; color:var(--ok-ink)}
   .loopask{display:flex; width:100%; justify-content:center; margin-top:9px}
   .loopask[hidden]{display:none}
@@ -1647,6 +1659,7 @@
   .sbsay{margin:4px 0 0; font-size:13px; line-height:1.5; color:var(--muted); word-break:keep-all; text-wrap:pretty}
   .setbig .field{margin-top:8px}
   #tplCard .field{margin-top:0; border-top:0}
+  .spmore summary{min-height:44px; display:flex; align-items:center; font-size:13.5px; font-weight:700; color:var(--accent-text); cursor:pointer}
   #gsRoom{margin-top:8px}
   .pmtable th small{display:block; font-size:10.5px; font-weight:500}
   .pmtable th{vertical-align:bottom}
@@ -1865,6 +1878,7 @@
       </div>
       <div class="lbar" aria-hidden="true"><i id="todayBar"></i></div>
       <p class="sub" id="todaySub"></p>
+      <a class="biztodo" id="bizSyncNow" data-demo="biz-sync-now" href="prompt:냥아모: 대표 사업자를 바꿨어 — scripts/login_sets.py use --main 출력대로 로그인 맞춰 줘 (냥아모 미니앱)" hidden><span id="bizSyncNowText"></span> ›</a>
       <p class="tchips"><span class="ok">완료 <b id="chipDone">0</b></span> · <span class="ban">금칙어 <b id="chipBan">0</b></span> · <span class="fail">실패 <b id="chipFail">0</b></span></p>
       <div class="loopacts" id="runActs">
         <button class="btn" id="runBuy" type="button" hidden>세트권 구매</button>
@@ -1891,7 +1905,7 @@
         <div class="lchips" id="loopRest" role="radiogroup" aria-labelledby="loopRestLbl"></div>
         <div class="looprow">
           <span class="lbl2" id="loopStartLbl">시작 시각</span>
-          <input id="loopStart" aria-labelledby="loopStartLbl" type="time" min="04:30" value="05:00" step="300">
+          <button class="timebtn" id="loopStart" type="button" aria-haspopup="dialog" aria-labelledby="loopStartLbl loopStart">오전 5:00</button>
         </div>
       </div>
     </div>
@@ -2076,6 +2090,8 @@
       <p class="bizsub" id="bizLine" hidden></p>
       <ul class="bizrows" id="bizRows"></ul>
       <p class="biznext" id="bizNext" role="status" hidden></p>
+      <div id="bizShops"></div>
+      <a class="biztodo" id="bizSync" data-demo="biz-sync" href="prompt:냥아모: 대표 사업자를 바꿨어 — scripts/login_sets.py use --main 출력대로 로그인 맞춰 줘 (냥아모 미니앱)" hidden><span id="bizSyncText"></span> ›</a>
       <a class="biztodo" id="bizFill" href="prompt:냥아모: 지금 사업자의 로그인 채워 줘 — start-ready.md «로그인 한 번에 넣기»대로, 있는 것은 넘어가기 (냥아모 미니앱)" hidden><span id="bizFillText"></span> ›</a>
       <a class="bizplus" id="bizMore" href="prompt:냥아모: 사업자 하나 더 넣어 줘 — guides/playbooks/start-ready.md «사업자 바꾸기 · 하나 더 넣기»대로 (냥아모 미니앱)" hidden>+ 사업자 추가</a>
     </div>
@@ -2103,6 +2119,7 @@
         <span class="lbl2">냥아모 권장가격<b class="fsay" id="fNyangSay" role="status" hidden></b><span id="fNyangSub"></span></span>
         <button class="switch" id="fNyang" type="button" role="switch" aria-checked="false" aria-label="냥아모 권장가격"></button>
       </div>
+      <a class="biztodo" id="tplAhead" data-demo="tpl-ahead" href="prompt:냥아모: 스피드고 전송 템플릿 미리 맞춰 줘 — scripts/speedgo_templates.py ahead --apply 출력대로 (냥아모 미니앱)" hidden>이 가격으로 보낼 준비 미리 해 두기 ›</a>
       <div id="gsRoom" hidden>
         <div class="pmwrap">
           <table class="pmtable">
@@ -2123,19 +2140,16 @@
     <!-- 스피드고 대표 템플릿이 없는 회원만 — 피클은 묻지 않고 api/setup/status 의 contact 를 쓴다(비면 [세팅 시작] 막힘) -->
     <div class="card setbig" id="tplCard" hidden>
       <div class="sbtop"><b>상품 페이지에 넣을 내 정보</b></div>
-      <p class="sbsay">구매자에게 보이는 상점 이름과 문의처예요 · 한 번만 적으면 돼요</p>
-        <div class="field wide">
-          <span class="lbl2" id="spShopLbl">상점명<b class="fsay" id="spShopSay" role="status" hidden></b><span>1~30자</span></span>
-          <input id="spShop" aria-labelledby="spShopLbl" type="text" maxlength="30" autocomplete="organization" placeholder="예: 냥아모 스토어">
-        </div>
+      <p class="sbsay" id="spSay">구매자에게 보이는 문의처예요 · 전화번호 하나만 적으면 돼요</p>
         <div class="field wide">
           <span class="lbl2" id="spPhoneLbl">A/S 전화번호<b class="fsay" id="spPhoneSay" role="status" hidden></b><span>숫자·하이픈 9~13자</span></span>
           <input id="spPhone" aria-labelledby="spPhoneLbl" type="text" inputmode="tel" maxlength="13" autocomplete="tel" placeholder="010-1234-5678">
+          <button class="btn ghost small" id="spPhoneUse" type="button" hidden>앞 사업자와 같은 번호 쓰기</button>
         </div>
-        <div class="field wide">
+        <details class="spmore"><summary>안내문 고치기</summary><div class="field wide">
           <span class="lbl2" id="spAsLbl">A/S 안내문<b class="fsay" id="spAsSay" role="status" hidden></b><span>200자 이하</span></span>
           <textarea id="spAs" aria-labelledby="spAsLbl" maxlength="200" rows="2"></textarea>
-        </div>
+        </div></details>
     </div>
     <div class="card"><button class="setgo" id="setMoreBtn" type="button"><span><b>더 보기</b><small id="setMoreSum">기본값 그대로 써도 돼요</small></span><span class="go" aria-hidden="true">›</span></button></div>
   </section>
@@ -2567,6 +2581,22 @@
     <h3 id="bizTitle">어느 사업자로 만들까요?</h3>
     <p class="desc">다음 작업부터 이 사업자로 만들어요.</p>
     <div id="bizPicks"></div>
+  </div>
+</div>
+
+<!-- 시각 고르기 — 바퀴 셋(오전/오후 · 시 · 분) -->
+<div class="sheet" id="timeSheet" role="dialog" aria-modal="true" aria-labelledby="timeTitle">
+  <div class="scrim" id="timeScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="timeTitle"></h3>
+    <div class="wheels" id="timeWheels">
+      <div class="wheel" id="wheelHalf" role="spinbutton" tabindex="0" aria-label="오전 오후"></div>
+      <div class="wheel" id="wheelHour" role="spinbutton" tabindex="0" aria-label="시"></div>
+      <div class="wheel" id="wheelMin" role="spinbutton" tabindex="0" aria-label="분"></div>
+    </div>
+    <p class="timesay" id="timeSay" role="status"></p>
+    <div class="actions"><button class="btn ghost" id="timeNo" type="button">취소</button><button class="btn" id="timeYes" type="button">이 시간으로</button></div>
   </div>
 </div>
 
@@ -3165,7 +3195,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "ec2871335e67";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "1ff0480f5e38";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3462,6 +3492,7 @@
         }
         var init = {
           method: opts.method || "GET",
+          keepalive: !!opts.keep,                    // 누르고 바로 닫아도 끝까지 간다
           headers: { "Content-Type": "application/json" },
           body: opts.body ? JSON.stringify(opts.body) : undefined
         };
@@ -3694,11 +3725,11 @@
     return clean(u.name || u.nickname || u.id, 40);
   }
   // 잠글 조작은 여기 한 곳 — 저장하거나 서버·피클에 일을 시키는 것. JS 가 그리는 버튼은 만들 때 js-lock 을 붙인다.
-  var LOCK_IDS = ("bizMore bizFill loopOn loopGoal loopStart loopAsk booksMove booksKeep advRun runNext planYes advGo runLink topRun bizRun liveStop stopGo cleanOn cleanAgree cleanAskYes cleanNow"
+  var LOCK_IDS = ("tplAhead bizMore bizSync bizSyncNow bizFill loopOn loopGoal loopStart loopAsk booksMove booksKeep advRun runNext planYes advGo runLink topRun bizRun liveStop stopGo cleanOn cleanAgree cleanAskYes cleanNow"
     + " curSend curMissGo curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
     + " fFlow fBannerStyle fBannerFont fBannerOwn fBannerAuto fBannerColorReset fTopStrip fAutoSend fMargin fCap fNyang nyangYes nyangNo pExtra pShorts pIntro pAttrs"
-    + " spShop spPhone spAs setupRefresh setupStart guideAsk guideKey guideRun guideGo guideSkip flowAsk keyPull ordGo ordAuto ordPw ordUndo"
+    + " spPhone spPhoneUse spAs setupRefresh setupStart guideAsk guideKey guideRun guideGo guideSkip flowAsk keyPull ordGo ordAuto ordPw ordUndo"
     + " cMode cPct cMax cCount cAuto cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
   var OWN_OFF = ["runLink", "advRun", "topRun", "guideRun", "loopAsk", "loopOn", "cleanNow", "sendPrompt", "setupStart", "curSend"];
@@ -5344,6 +5375,7 @@
     var why = !(d && d.ok) ? "상태를 불러온 뒤 시작할 수 있어요."
       : unsaved("contact") ? "바꾼 연락처가 아직 저장되지 않았어요."
       : !d.reported ? "먼저 [상태 새로고침]으로 피클이 지금 상태를 읽어 오게 해 주세요."
+      : lack && d.contact.missing.indexOf("as_phone") < 0 ? "사업자를 먼저 연결해 주세요."
       : lack ? "이 창을 닫고 «상품 페이지에 넣을 내 정보»를 먼저 적어 주세요."
       : "";
     if (lack) { setup.ask = true; paintTpl(); }
@@ -5422,10 +5454,11 @@
     var d = setup.data, has = d && d.ok && ((d.state && d.state.markets) || []).some(function (m) { return !!(m.templates || {})["default"]; });
     $("tplCard").hidden = !(d && d.ok) || !!has && !setup.ask;
   }
-  var SP_AS_DEFAULT = "상품 수령 후 7일 이내 문의 주시면 빠르게 도와드리겠습니다.";
   function fillSetupContact() {
     var c = (setup.data && setup.data.ok && setup.data.contact) || {};
-    for (var id in SP_FIELDS) if (!mine("contact", id)) $(id).value = c[SP_FIELDS[id]] || (id === "spAs" ? SP_AS_DEFAULT : "");
+    for (var id in SP_FIELDS) if (!mine("contact", id)) $(id).value = c[SP_FIELDS[id]] || (id === "spPhone" && c.hint) || "";
+    $("spPhoneUse").hidden = !c.hint || !!c.as_phone;              // 앞 사업자의 번호 — 채워 보이기만 하고, 눌러야 저장된다
+    $("spSay").textContent = "구매자에게 보이는 문의처예요 · " + (c.shop_name ? "상점 이름은 «" + clean(c.shop_name, 30) + "»로 들어가요" : "전화번호 하나만 적으면 돼요");
   }
   function loadSetupContact() {
     return readSaved("contact", "api/setup/status", function (data) {
@@ -5434,13 +5467,13 @@
       paintTpl();
     });
   }
-  var SP_FIELDS = { spShop: "shop_name", spPhone: "as_phone", spAs: "as_content" };
-  // 서버에 비어 있는 다른 칸도 함께 — 처음부터 적혀 있는 기본 안내문도 이때 저장된다
+  var SP_FIELDS = { spPhone: "as_phone", spAs: "as_content" };
+  // 회원이 손댄 칸만 보낸다 — 채워 보이기만 한 앞 사업자의 번호가 따라 저장되지 않게
   function readContact(touched) {
     var bad = {}, body = {}, known = setup.data && setup.data.ok && setup.data.contact;
     for (var id in SP_FIELDS) {
       var v = $(id).value.trim(), key = SP_FIELDS[id];
-      if (!touched[id] && (!known || known[key] || !v)) continue;
+      if (!touched[id]) continue;
       if (!v) bad[id] = "비워 둘 수 없어요";
       else if (id === "spPhone" && !(v.length >= 9 && v.length <= 13 && /^\d{2,4}(-?\d{3,4}){1,2}$/.test(v))) bad[id] = "010-1234-5678 처럼 넣어 주세요";
       else if (!known || known[key] !== v) body[key] = v;
@@ -5449,6 +5482,7 @@
   }
   function doneContact(data) {
     setup.data = data;
+    fillSetupContact();
     if ($("setupSheet").classList.contains("open")) renderSetup();
   }
 
@@ -6367,7 +6401,7 @@
   var loop = { enabled: false, start_time: "05:00", goal_sets: 5, rest_min: 30, book: {}, pick: null, poll: 0,
                today_done_sets: 0, today_done_items: 0, today_ban: 0, today_failed: 0, capped: false, running: false, next_at: 0, stored: false,
                busy: false, n: 0, error: "", loaded: false, migrated: false,
-               bad: "", timer: 0, pending: null, loadFailed: false, day: {}, side: "basic", advAsked: 0, restBtns: [] };
+               bad: "", timer: 0, queue: [], sent: null, kept: null, pane: "", paneBusy: "", loadFailed: false, day: {}, side: "basic", advAsked: 0, restBtns: [] };
 
   function loopSets(v) { var n = goalSetsFrom(v); return n === null ? loop.goal_sets : n; }
   function loopRestFrom(v) {
@@ -6407,6 +6441,7 @@
     if (bookOf(false) === "wait" || bookOf(true) === "wait") loop.poll = setTimeout(bookPoll, BOOK_POLL_MS);
     loop.precise = s.precise || null;
     loop.day = s.day || {};
+    if (s.pane && !loop.pane) paneAdopt(s.pane);
     loop.stopped = !!s.stopped;          // 오늘 마지막 세트에서 [중단하기]를 눌렀다
     loop.capped = !!s.capped;            // 오늘 시작할 수 있는 세트 수를 다 썼다(실패가 이어질 때)
     if (s.running !== undefined) loop.running = !!s.running;
@@ -6533,7 +6568,7 @@
     $("loopGoalVal").textContent = String(v.sets);
     $("loopGoalSub").textContent = "· " + (adv ? "최대 " : "") + fmt(v.sets * (adv ? LOT_ITEMS : SET_SIZE)) + "개";
     $("loopMax").textContent = v.start_time + " 시작 · " + (v.rest ? v.rest + "분 휴식이면" : "쉬지 않으면") + " 하루 최대 " + fits + "세트";
-    if (document.activeElement !== $("loopStart") || !loop.bad && !loop.timer) $("loopStart").value = loop.typed || v.start_time;       // 04:30 앞을 적었으면 그 값을 두고 까닭을 말한다
+    $("loopStart").textContent = timeWord(v.start_time);
     paintRestChips(v.rest, adv);
     markLoopField(loop.bad);
     paintGoalShort();
@@ -6564,7 +6599,7 @@
   function loopPick(v) {
     var adv = isAdv();
     loop.pick = Object.assign({ adv: adv }, pickOf(adv), v);
-    loop.error = loop.bad = loop.typed = "";
+    loop.error = loop.bad = "";
     clearTimeout(loop.timer);
     loop.timer = setTimeout(saveLoop, LOOP_SAVE_DELAY);
     renderLoop();
@@ -6577,17 +6612,6 @@
     loop.error = "오늘 이미 " + low + "세트를 만들었거나 만드는 중이라 더 줄일 수 없어요";
     paintLoopAsk();
   }
-  function pickStart() {
-    var t = String($("loopStart").value || "").trim();
-    if (!/^\d\d:\d\d$/.test(t)) return;
-    if (t >= START_MIN) return loopPick({ start_time: t });
-    clearTimeout(loop.timer);
-    loop.timer = 0;
-    loop.typed = t;
-    loop.error = "시작 시각은 04:30 이후로 정해 주세요 (피클 하루 한도가 04:00에 초기화됩니다).";
-    loop.bad = "start_time";
-    renderLoop();
-  }
   /** 고른 값을 저장한다. 켜 둔 예약과 겹치면 저장하지 않고 까닭만 보인다 */
   function saveLoop() {
     clearTimeout(loop.timer);
@@ -6595,31 +6619,95 @@
     var p = loop.pick, v = p && pickDiff(p.adv);
     if (!p) return paintLoopAsk();
     if (!Object.keys(v).length) loop.pick = null;
-    else if (!(rsvOn(p.adv) && dayClash(p.adv))) loopSave(p.adv ? { precise: v } : v);
+    else if (!stuck(p) && loop.sent !== p) loopSave(p.adv ? { precise: v } : v, null, p);
+    paneSave();
     renderLoop();
   }
+  /** 켜 둔 다른 예약과 겹쳐 저장할 수 없는 값인가 */
+  function stuck(p) {
+    var was = loop.pick, no;
+    loop.pick = p;                                      // 자리 셈은 고르는 중인 값으로 한다
+    no = rsvOn(p.adv) && !!dayClash(p.adv);
+    loop.pick = was;
+    return no;
+  }
 
-  function loopSave(patch, done) {
-    if (loop.busy) { loop.pending = [Object.assign((loop.pending || [{}])[0], patch), done]; return; }
-    var sent = loop.pick;
+  // 마지막에 고른 쪽과 겹쳐서 저장하지 못한 값 — 닫았다 열어도 그대로 보이게 서버에 둔다. 예약·세트권은 건드리지 않는다
+  function paneNow() {
+    var draft = {};
+    [loop.kept, loop.pick].forEach(function (p) { if (p && stuck(p)) draft[p.adv ? "precise" : "basic"] = { start_time: p.start_time, sets: p.sets, rest: p.rest }; });
+    return JSON.stringify({ side: loop.side, draft: draft });
+  }
+  function paneAdopt(got) {
+    var d = got.draft || {};
+    function back(adv) { var v = d[adv ? "precise" : "basic"]; return v ? { adv: adv, start_time: v.start_time, sets: v.sets, rest: v.rest } : null; }
+    loop.side = got.side === "precise" && loop.precise ? "precise" : "basic";
+    loop.pick = back(isAdv());
+    loop.kept = back(!isAdv());
+    loop.pane = JSON.stringify({ side: loop.side, draft: d });
+  }
+  function paneSave() {
+    var want = paneNow();
+    if (!loop.pane || loop.paneBusy || want === loop.pane) return;
+    loop.paneBusy = want;
+    api("api/schedule/pane", { method: "POST", keep: true, body: JSON.parse(want) }).then(function (data) {
+      loop.paneBusy = "";
+      if (data && data.ok) { loop.pane = want; return paneSave(); }      // 그 사이 또 바꿨으면 마지막 것을 한 번 더
+      var side = JSON.parse(loop.pane).side;
+      if (side !== loop.side) { showSide(side); toast("기본·정밀 선택을 저장하지 못했어요 · 다시 눌러 주세요"); }
+      else toast("고친 값을 저장하지 못했어요 · 다시 고쳐 주세요");
+    });
+  }
+  /** 화면이 닫히거나 가려진다 — 손을 멈추길 기다리던 값과 줄 선 저장을 지금 보낸다 */
+  function loopLeave() {
+    if (loop.timer) saveLoop();
+    loop.queue.splice(0).forEach(function (q) { api("api/schedule", { method: "POST", keep: true, body: q[0] }).then(function (data) { loopSaved(data, q); }); });
+    var want = paneNow();
+    if (loop.paneBusy && want !== loop.paneBusy) api("api/schedule/pane", { method: "POST", keep: true, body: JSON.parse(want) });
+  }
+
+  /** pick = 이 저장에 실린, 화면에서 고친 값. 앞 저장이 가는 중이면 줄을 선다 */
+  function loopSave(patch, done, pick) {
+    if (loop.busy) { loop.queue.push([patch, done, pick]); return; }
     loop.busy = true;
+    loop.sent = pick || null;
     loop.n++;
     loop.error = loop.bad = "";
     paintLoopAsk();
-    api("api/schedule", { method: "POST", body: patch }).then(function (data) {
-      var ok = !!(data && data.ok);
+    api("api/schedule", { method: "POST", keep: true, body: patch }).then(function (data) {
       loop.busy = false;
-      loop.n++;
-      if (ok) { if (loop.pick === sent) loop.pick = null; loopAdopt(data); }
-      else {
-        loop.error = (clean(data && (data.hint || data.error)) || "저장하지 못했어요.") + (patch.send ? " 피클에는 보내지 말고 다시 눌러 주세요." : "");
-        loop.bad = (data && data.field) || "";
-        if (patch.send) loop.ask = null;
-      }
-      render();
-      if (loop.pending) { var next = loop.pending; loop.pending = null; loopSave(next[0], next[1]); }
-      else if (ok && done) done();
+      loop.sent = null;
+      loopSaved(data, [patch, done, pick]);
+      if (loop.queue.length) loopSave.apply(null, loop.queue.shift());
+      else if (data && data.ok) keptSave();
     });
+  }
+  function loopSaved(data, q) {
+    var patch = q[0], pick = q[2], ok = !!(data && data.ok), why;
+    loop.n++;
+    if (ok) {
+      if (pick && loop.pick === pick) loop.pick = null;
+      if (pick && loop.kept === pick) loop.kept = null;
+      loopAdopt(data);
+      if (q[1]) q[1]();
+    } else {
+      why = (clean(data && (data.hint || data.error)) || "저장하지 못했어요.") + (patch.send ? " 피클에는 보내지 말고 다시 눌러 주세요." : "");
+      if (pick && pick.adv !== isAdv()) toast((pick.adv ? "정밀" : "기본") + " 예약에 고친 값을 저장하지 못했어요 · " + why);      // 그새 다른 쪽을 보고 있다
+      else { loop.error = why; loop.bad = (data && data.field) || ""; }
+      if (patch.send) loop.ask = null;
+    }
+    render();
+  }
+
+  /** 다른 쪽 예약과 겹쳐 저장하지 못하고 둔 값 — 그쪽을 끄거나 옮겨 자리가 나면 저장한다 */
+  function keptSave() {
+    if (loop.pick) { if (!loop.timer) saveLoop(); return; }
+    var p = loop.kept;
+    if (!p || stuck(p)) return paneSave();
+    loop.pick = p;
+    loop.kept = null;
+    toast((p.adv ? "정밀" : "기본") + " 예약에 고쳐 둔 " + p.start_time + " · " + p.sets + "세트를 저장해요");
+    saveLoop();
   }
 
   /** 예약 켜기 — 피클에 걸 것이 있으면 링크가 열리게 두고(prompt: 는 사람이 누른 <a> 로만 열린다), 이미 그 시각으로 걸려 있으면 막고 저장만 한다 */
@@ -6635,7 +6723,7 @@
     var patch = Object.assign(pickDiff(adv), { start_time: v.start_time });
     patch = adv ? { precise: Object.assign(patch, { on: true }) } : Object.assign(patch, { enabled: true });
     if (need) { loop.ask = { adv: adv, at: Date.now() }; patch.send = adv ? "precise" : "basic"; }
-    loopSave(patch, need ? null : function () { toast("자동 작업을 저장했습니다"); });
+    loopSave(patch, need ? null : function () { toast("자동 작업을 저장했습니다"); }, loop.pick);
   }
   /** 자동 스위치와 [피클에 예약 등록] */
   function rsvTap(ev) {
@@ -6643,6 +6731,7 @@
     if (this.getAttribute("aria-disabled") === "true") return ev.preventDefault();
     if (this.id === "loopOn" && powerOf(adv)[0] === "on") {
       ev.preventDefault();
+      if (loop.timer) saveLoop();
       return loopSave(adv ? { precise: { on: false } } : { enabled: false }, function () { toast("자동 작업을 껐어요", "되돌리기", function () { loopSave(adv ? { precise: { on: true } } : { enabled: true }); }); });
     }
     if (adv && !loop.precise.on && !loop.precise.agreed) { ev.preventDefault(); return askPlan(false); }
@@ -6652,9 +6741,17 @@
   // 정밀은 기본과 겹치면 기본이 끝난 뒤 이어진다(피클은 한 번에 하나만 한다)
   var LOT_ITEMS = 3;                        // 정밀 상품 3개 = 1세트
   function setSide(side) {
+    if (side === loop.side) return;
     saveLoop();
-    loop.pick = null;                                          // 저장하지 못한 값은 두고 가지 않는다
-    loop.error = loop.bad = loop.typed = "";
+    showSide(side);
+    if (loop.pick) saveLoop();             // 앞에서 저장하지 못한 값 — 자리가 났으면 저장하고, 아니면 까닭을 다시 보인다
+    else paneSave();
+  }
+  function showSide(side) {
+    var back = loop.kept;                  // 저장하지 못했거나 가는 중인 값은 버리지 않고 쪽마다 하나씩 둔다
+    loop.kept = loop.pick;
+    loop.pick = back;
+    loop.error = loop.bad = "";
     loop.side = side;
     renderLoop();
     renderToday(!!(me && me.server_deployed));
@@ -6686,6 +6783,65 @@
       renderToday(true);
     });
     renderToday(true);
+  }
+
+  // ---- 시각 고르기 — 바퀴 셋. 다른 예약과 겹치거나 04:30 앞이면 옅게 두고 까닭을 말한다 ----
+  function timeWord(t) { var h = parseInt(t.slice(0, 2), 10); return (h < 12 ? "오전 " : "오후 ") + (h % 12 || 12) + ":" + t.slice(3); }
+  var WHEEL_H = 44, wheel = { precise: false, at: [0, 0, 0], to: [null, null, null], ids: ["wheelHalf", "wheelHour", "wheelMin"], size: [2, 12, 12] };
+  function wheelMins(at) { return (at[0] * 12 + at[1]) * 60 + at[2] * 5; }
+  function wheelWhy(m) {
+    if (m < mins(START_MIN)) return "오전 4:30부터 고를 수 있어요 — 피클 하루 한도가 새벽 4시에 새로 차요";
+    var d = dayPlan(wheel.precise), o = loop.precise && rsvOn(!wheel.precise) ? dayPlan(!wheel.precise) : null;
+    return o && m < o.end && o.start < m + d.end - d.start ? timeWord(clock(o.start)) + "~" + timeWord(clock(o.end)) + "은 " + (wheel.precise ? "기본" : "정밀") + " 예약 자리예요" : "";
+  }
+  function openTime(precise) {
+    var m = mins(pickOf(precise).start_time);
+    wheel.precise = precise;
+    wheel.to = [null, null, null];
+    wheel.at = [m < 720 ? 0 : 1, Math.floor(m / 60) % 12, Math.floor(m % 60 / 5)];
+    $("timeTitle").textContent = (loop.precise ? precise ? "정밀 " : "기본 " : "") + "시작 시각";
+    $("timeSheet").classList.add("open");
+    wheel.ids.forEach(function (id, k) {
+      var box = $(id), n;
+      box.innerHTML = "";
+      for (n = 0; n < wheel.size[k]; n++) box.appendChild(el("span", "", k === 0 ? ["오전", "오후"][n] : k === 1 ? String(n || 12) : ("0" + n * 5).slice(-2)));
+      box.scrollTop = wheel.at[k] * WHEEL_H;
+    });
+    paintWheel();
+    $("wheelHour").focus({ preventScroll: true });
+  }
+  function closeTime() { $("timeSheet").classList.remove("open"); $("loopStart").focus(); }
+  function paintWheel() {
+    var m = wheelMins(wheel.at), why = wheelWhy(m), d = dayPlan(wheel.precise), end = m + d.end - d.start, k;
+    function free(half, hour) { for (var q = 0; q < 12; q++) if (!wheelWhy(wheelMins([half, hour, q]))) return true; return false; }
+    function halfFree(half) { for (var h = 0; h < 12; h++) if (free(half, h)) return true; return false; }
+    wheel.ids.forEach(function (id, w) {
+      var rows = $(id).children;
+      for (k = 0; k < rows.length; k++) {
+        var ok = w === 0 ? halfFree(k) : w === 1 ? free(wheel.at[0], k) : !wheelWhy(wheelMins([wheel.at[0], wheel.at[1], k]));
+        rows[k].className = (k === wheel.at[w] ? "on" : "") + (ok ? "" : " no");
+      }
+      $(id).setAttribute("aria-valuetext", rows[wheel.at[w]].textContent);
+      $(id).setAttribute("aria-valuenow", String(wheel.at[w]));
+      $(id).setAttribute("aria-valuemin", "0");
+      $(id).setAttribute("aria-valuemax", String(wheel.size[w] - 1));
+    });
+    var late = end > (24 + WORKDAY_CUTOFF_HOUR) * 60;
+    $("timeSay").textContent = why || late && "새벽 4시 전에 " + d.sets + "세트를 다 못 해요 — 앞당기거나 세트를 줄여 주세요" || d.sets + "세트 하면 " + (end >= 1440 ? "다음 날 " : "") + timeWord(clock(end)) + "쯤 끝나요";
+    $("timeSay").className = "timesay" + (why || late ? " bad" : "");
+    $("timeYes").disabled = !!why;
+  }
+  function turnWheel(k, n, quiet) {              // quiet = 손으로 굴리는 중 — 자리는 이미 맞다
+    n = Math.max(0, Math.min(wheel.size[k] - 1, n));
+    if (n === wheel.at[k] && quiet) return;
+    if (!quiet) { wheel.to[k] = n; $(wheel.ids[k]).scrollTo({ top: n * WHEEL_H, behavior: "smooth" }); }      // 굴러가는 동안 지나치는 값은 고른 것이 아니다
+    wheel.at[k] = n;
+    paintWheel();
+  }
+  function takeTime() {
+    closeTime();
+    loopPick({ start_time: clock(wheelMins(wheel.at)) });
+    saveLoop();
   }
 
   // ---- 색 고르기 — 색 여덟 가지를 다섯 밝기로, 다른 색은 번호로 ----
@@ -6782,7 +6938,7 @@
     var n = loop.n;
     return api("api/schedule").then(function (data) {
       if (loop.n !== n) return;                  // 그 사이 저장했다 — 이 답은 옛 값
-      if (loopAdopt(data)) { loop.loadFailed = false; loopMigrateLocal(); render(); }
+      if (loopAdopt(data)) { loop.loadFailed = false; loopMigrateLocal(); render(); keptSave(); }
       else { loop.loadFailed = !loop.loaded; renderLoop(); }
     });
   }
@@ -8930,10 +9086,18 @@
       : "";
     $("bizLine").hidden = !line;
     $("bizLine").textContent = line;
+    var ask = cur.known && cur.shop_ask ? shopBox(null, renderBiz) : null;      // 정밀을 쓰는 회원 — 보낼 때 멈추기 전에 여기서 확인한다
+    $("bizShops").innerHTML = "";
+    if (ask) $("bizShops").appendChild(ask);
     var row = !biz.error && cur.known && !cur.why ? bizRow(cur.id) : null, many = !biz.error && biz.list.length > 1;
     var lack = row && cur.logins ? LOGIN_NAMES.filter(function (m) { return cur.logins[m[0]] === "no"; }).map(function (m) { return m[1]; }) : [];
     renderBizAsk();
-    $("bizFill").hidden = !lack.length;
+    var ask = row && cur.ask ? bizRow(cur.ask) : null;
+    ["bizSync", "bizSyncNow"].forEach(function (id) {               // 바꾼 자리(설정·오늘 작업)에 바로 — 피클이 새 대표의 로그인으로 바꿨다고 알리면 사라진다
+      $(id).hidden = !ask;
+      $(id + "Text").textContent = ask ? "피클에게 «" + ask.name + "» 로그인 맞추기" : "";
+    });
+    $("bizFill").hidden = !!ask || !lack.length;
     $("bizFillText").textContent = lack.join("·") + " 로그인 정보를 넣어 주세요";
     $("bizMore").hidden = !cur.known;
     $("bizFind").hidden = !many || biz.list.length < BIZ_FIND_FROM;
@@ -9013,7 +9177,7 @@
     if (!has) { box.textContent = "마켓 로그인은 아직 확인 전이에요"; return; }
     [["", "도매매"]].concat(LOGIN_NAMES).forEach(function (m) {
       var v = m[0] ? has[m[0]] : "yes", s = el("span", v === "yes" ? "yes" : null, m[1]);
-      s.appendChild(el("i", null, v === "yes" ? "✓" : v === "skip" ? "안 씀" : "–"));
+      s.appendChild(el("i", null, v === "yes" ? "✓" : v === "skip" ? "안 씀" : v === "check" ? "확인 필요" : "–"));
       box.appendChild(s);
     });
   }
@@ -9124,7 +9288,7 @@
       }
       bizTake(data);
       loadLoop();
-      toast("대표 사업자를 바꿨어요" + (data.clean_off ? " · 공간 확보는 꺼졌어요. 쓰려면 다시 켜 주세요" : ""));
+      toast("대표 사업자를 바꿨어요" + (biz.cur && biz.cur.ask ? " · 피클의 로그인도 맞춰 주세요" : "") + (data.clean_off ? " · 공간 확보는 꺼졌어요. 쓰려면 다시 켜 주세요" : ""));
       loadMe(true);
     });
   }
@@ -10702,8 +10866,14 @@
   }
 
   // ---------- 상품결합 설정 — 켜기/끄기는 서버 gift_global, 추가 상품 값의 한도는 «최소 마진»(앱 설정) 하나로 서버가 셈한다 ----------
+  /** 정밀 전송에 쓸 템플릿 중 아직 없는 것이 있으면 한 줄로 권한다 — 안 눌러도 보내기 직전에 만들고 확인한다 */
+  function loadAhead() {
+    if (!cset.precise_show || !cset.nyang_price) { $("tplAhead").hidden = true; return; }
+    api("api/curation/template?ahead=1").then(function (r) { $("tplAhead").hidden = !(r.ok && r.ahead); });
+  }
   function loadGiftSettings() {
     var id = bizId();
+    loadAhead();
     if (!id) return Promise.resolve();
     return readSaved("gift", "api/gift/settings?biz_id=" + encodeURIComponent(id), function (data) {
       if (id !== bizId()) return;
@@ -12695,12 +12865,13 @@
   $("stopScrim").addEventListener("click", closeStop);
   $("setupClose").addEventListener("click", closeSetup);
   $("setupScrim").addEventListener("click", closeSetup);
-  [["contact", ["spShop", "spPhone", "spAs"]], ["filter", ["fltMin", "fltMax"]], ["cset", ["fMargin", "fCap"]]].forEach(function (g) {
+  [["contact", ["spPhone", "spAs"]], ["filter", ["fltMin", "fltMax"]], ["cset", ["fMargin", "fCap"]]].forEach(function (g) {
     g[1].forEach(function (id) {
       $(id).addEventListener("input", function () { autosave(g[0], id, true); });
       $(id).addEventListener("change", function () { autosave(g[0], id); });
     });
   });
+  $("spPhoneUse").addEventListener("click", function () { autosave("contact", "spPhone"); });
   $("marketScrim").addEventListener("click", closeMarket);
 
   function tapped(node) { return node.getAttribute("aria-checked") !== "true"; }
@@ -12936,8 +13107,33 @@
   $("curDelNo").addEventListener("click", cancelCurDelete);
   // 자동 작업
   $("loopGoal").addEventListener("input", pickGoal);
-  $("loopStart").addEventListener("input", pickStart);
-  ["loopGoal", "loopStart"].forEach(function (id) { $(id).addEventListener("change", function () { if (!loop.bad) saveLoop(); }); });
+  $("loopGoal").addEventListener("change", function () { if (!loop.bad) saveLoop(); });
+  $("loopStart").addEventListener("click", function () { openTime(isAdv()); });
+  $("timeYes").addEventListener("click", takeTime);
+  $("timeNo").addEventListener("click", closeTime);
+  $("timeScrim").addEventListener("click", closeTime);
+  wheel.ids.forEach(function (id, k) {
+    var turned = 0;
+    $(id).addEventListener("scroll", function () {
+      var n = Math.round(this.scrollTop / WHEEL_H);
+      if (wheel.to[k] === null) turnWheel(k, n, true);
+      else if (n === wheel.to[k]) wheel.to[k] = null;
+    });
+    ["pointerdown", "touchstart"].forEach(function (on) { $(id).addEventListener(on, function () { wheel.to[k] = null; }, { passive: true }); });
+    $(id).addEventListener("click", function (ev) { var n = [].indexOf.call(this.children, ev.target); if (n >= 0) turnWheel(k, n); });
+    $(id).addEventListener("wheel", function (ev) {                     // 마우스 휠은 한 번에 한 칸
+      ev.preventDefault();
+      if (Date.now() - turned < 90 || !ev.deltaY) return;
+      turned = Date.now();
+      turnWheel(k, wheel.at[k] + (ev.deltaY > 0 ? 1 : -1));
+    }, { passive: false });
+    $(id).addEventListener("keydown", function (ev) {
+      var by = { ArrowDown: 1, ArrowUp: -1, PageDown: 3, PageUp: -3, Home: -99, End: 99 }[ev.key];
+      if (by) { ev.preventDefault(); turnWheel(k, wheel.at[k] + by); }
+      else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { ev.preventDefault(); $(wheel.ids[Math.max(0, Math.min(2, k + (ev.key === "ArrowRight" ? 1 : -1)))]).focus({ preventScroll: true }); }
+      else if (ev.key === "Enter" && !$("timeYes").disabled) takeTime();
+    });
+  });
   $("loopSetBtn").addEventListener("click", function () {
     var open = this.getAttribute("aria-expanded") !== "true";
     this.setAttribute("aria-expanded", String(open));
@@ -12954,7 +13150,7 @@
   });
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") return;
-    [["pickSheet", closePick], ["bizSheet", closeBiz], ["colorSheet", closeColor], ["planSheet", closePlan], ["booksSheet", closeBooks]].some(function (s) { var on = $(s[0]).classList.contains("open"); if (on) s[1](); return on; });
+    [["pickSheet", closePick], ["timeSheet", closeTime], ["bizSheet", closeBiz], ["colorSheet", closeColor], ["planSheet", closePlan], ["booksSheet", closeBooks]].some(function (s) { var on = $(s[0]).classList.contains("open"); if (on) s[1](); return on; });
   });
   $("sideBasic").addEventListener("click", function () { setSide("basic"); });
   $("sidePrecise").addEventListener("click", function () { setSide("precise"); });
@@ -12990,7 +13186,8 @@
     if ($("paneSet").hidden) loadCset();
     else loadSettings();
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); keyBack(); if ($("ordSheet").classList.contains("open")) ordLoad(); wake(); askBack(); } else { askAway(); if (loop.ask) loop.ask.sent = true; } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); keyBack(); if ($("ordSheet").classList.contains("open")) ordLoad(); wake(); askBack(); } else { loopLeave(); askAway(); if (loop.ask) loop.ask.sent = true; } });
+  window.addEventListener("pagehide", loopLeave);
   // 예약을 켠 뒤 화면이 피클 대화로 넘어가지 않았는데 앱을 다시 만진다 — [보내기]를 누르지 않고 창을 닫은 것이라 스위치가 꺼짐으로 돌아간다. 뒤늦게 걸렸다는 소식이 오면 그때 켜진다
   document.addEventListener("pointerdown", function () {
     var a = loop.ask;
@@ -13009,7 +13206,7 @@
 
   // ---------- 시작 ----------
   function adoptBoot() {
-    if (boot.schedule) loopAdopt({ ok: true, schedule: boot.schedule });
+    if (boot.schedule && loopAdopt({ ok: true, schedule: boot.schedule })) setTimeout(keptSave, 0);
     // 서버에 저장된 «Google Flow 사용» 이 있으면 그것을 따름( 없으면 기기 값, 그것도 없으면 켜짐)
     if (boot.settings) {
       flow.on = flowFromLocal();

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""네이버 쇼핑 검색 결과 파싱(태그 풀·카테고리 집계)·태그 검사. 판정 기준은 guides/script-rules.md.
+"""네이버 쇼핑 검색 결과 파싱(태그 풀·카테고리 집계)·태그 검사. 판정 기준은 docs/script-rules.md.
 
 네트워크는 쓰지 않는다. 검색 화면을 저장한 파일(HTML 이면 `__NEXT_DATA__` 를 꺼내 쓰고, JSON 이면 그대로)을 `--input` 으로 받는다.
 

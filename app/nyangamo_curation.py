@@ -589,8 +589,26 @@ def curation_list():
         conn.close()
 
 
+def agent_key(conn, x_user, make=False):
+    """이 회원의 스크립트가 서명할 때 쓰는 열쇠 | '' — make 면 없을 때 만든다. 부르는 쪽이 저장(commit)한다."""
+    k = "by_key:" + x_user
+    if make:
+        conn.execute("INSERT OR IGNORE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", (k, uuid.uuid4().hex + uuid.uuid4().hex, now()))
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", (k,)).fetchone()
+    return row["v"] if row else ""
+
+
+def _by_script(conn, x_user):
+    """스크립트가 서명해 부른 것인가(nyangamo_sign.py) — 한 요청에 한 번만 본다. 서명 칸은 떼어 내 창구에 보이지 않는다."""
+    if "by_script" not in g:
+        data = request.args if request.method == "GET" else request.get_json(silent=True)
+        mark = (data.get if request.method == "GET" else data.pop)(BY_FIELD, "") if isinstance(data, dict) else ""
+        g.by_script = bool(mark and x_user) and by_signed(agent_key(conn, x_user), request.method, request.path, mark, now())
+    return g.by_script
+
+
 def curation_writer(conn):
-    """적재 주체 — 앱이 붙인 X-User, 또는 NYANGAMO_AI_TOKEN 을 가진 호출(피클 AI·관리자)."""
+    """(누구 것인가, 피클이 불렀나) — 앱이 붙인 X-User 와 스크립트의 서명, 또는 NYANGAMO_AI_TOKEN 을 가진 호출(헤더를 실을 수 있는 곳)."""
     expected = (os.environ.get("NYANGAMO_AI_TOKEN") or "").strip()
     token = (request.headers.get("X-Nyangamo-Token") or "").strip()
     if expected and token and token == expected:
@@ -600,7 +618,8 @@ def curation_writer(conn):
             return hint, True
         rows = conn.execute("SELECT x_user FROM user_state ORDER BY created_at LIMIT 2").fetchall()
         return (rows[0]["x_user"] if len(rows) == 1 else ""), True
-    return user_key(), False
+    x_user = user_key()
+    return x_user, _by_script(conn, x_user)
 
 
 @app.post("/api/curation/before")

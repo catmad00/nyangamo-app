@@ -17,7 +17,7 @@
 # 새 절은 맞는 조각에 넣고, 조각이 240KB 를 넘으면 또 나눈다(tests/test_app.py TestDeployFiles 가 지킨다).
 import os
 
-_NYANGAMO_PARTS = ("nyangamo_core.py", "nyangamo_biz.py", "nyangamo_hub.py", "nyangamo_price.py", "nyangamo_gift.py",
+_NYANGAMO_PARTS = ("nyangamo_core.py", "nyangamo_biz.py", "nyangamo_sign.py", "nyangamo_hub.py", "nyangamo_price.py", "nyangamo_gift.py",
                    "nyangamo_curation.py", "nyangamo_setup.py", "nyangamo_sets.py", "nyangamo_start.py", "nyangamo_precise.py", "nyangamo_pairs.py", "nyangamo_precise_auto.py", "nyangamo_send.py", "nyangamo_precise_pay.py", "nyangamo_orderkey.py")
 for _nyangamo_part in _NYANGAMO_PARTS:
     _nyangamo_part = os.path.join(os.path.dirname(os.path.abspath(__file__)), _nyangamo_part)

@@ -4,6 +4,8 @@
 
 판매가 배수는 스피드고 템플릿이 정한다. 그래서 배수가 다른 묶음은 템플릿을 따로 두고 나눠 보낸다.
 
+    ahead   [--apply]                        보내기 전에 미리 — 앱에 물어 이 회원이 쓸 단계만 준비하고 앱에 알린다. 만들 것이 없으면 아무것도 하지 않는다
+    report  --input out.json                 prepare 의 출력을 앱에 올린다(앱은 이것을 보고 보낼 템플릿을 정한다)
     prepare --input plan.json [--apply]     마켓마다 맞는 템플릿이 있으면 건너뛰고, 없으면 만들고 다시 읽어 확인한다
     window  --input group.json [--pick]     전송 창에서 실행할 JS — --pick 이면 그 묶음 템플릿을 고르고, 늘 지금 값을 읽어 돌려준다
     check   --input group.json --window read.json    읽은 값이 그 묶음 것인지. 종료코드 0 일 때만 전송한다
@@ -367,13 +369,62 @@ def take_ticket(group: dict) -> dict | None:
     return tick if tick.get("group") == group_key(group) else None
 
 
+AHEAD_SAY = {"would_create": "만들 것", "created": "새로 만듦", "exists": "이미 있음", "own": "쓰시던 대표 템플릿"}
+
+
+def _todo(res: dict) -> None:
+    """보낼 때 막힐 것 — 지금 한 번 알린다."""
+    if res.get("todo"):
+        print("사용자에게 이렇게 말하기(그대로): «보내기 전에 이것만 해 두면 멈추지 않아요. 지금 하실 일: %s.»" % " · ".join(res["todo"]))
+
+
+def ahead(args) -> int:
+    """미리 준비. 전송 직전의 확인(prepare)은 그대로 따로 한다 — 여기서 만든 것은 그때 «이미 있음»이 된다."""
+    from nyangamo_set import app_call
+    res = app_call("GET", "api/curation/template?ahead=1")
+    if not res.get("ok"):
+        print("앱에서 준비할 값을 받지 못했습니다(%s) — 나중에 다시 해도 됩니다. 보내기 직전에 한 번 더 확인합니다." % (res.get("error") or res.get("code")))
+        return EXIT_USAGE
+    if not res.get("ahead"):
+        print("미리 만들 템플릿이 없습니다.")
+        if res.get("look"):                                 # 정밀을 쓰면 어느 상점으로 가는지는 읽어 둔다
+            try:
+                cfg = sst.parse_config(reader(args).config_with_login())
+            except SpeedgoError as exc:
+                print(exc.message)
+                return exc.code
+            res = app_call("POST", "api/curation/template", {"groups": {}, "shops": read_shops(cfg, NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25), login_id()), "ahead": True})
+        _todo(res)
+        return EXIT_OK
+    try:
+        got = prepare(reader(args), res["plan"], NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25))
+    except SpeedgoError as exc:
+        print(exc.message)
+        return exc.code
+    rows, count = [r for g in got["groups"].values() for r in g.values()], {}
+    for r in rows:
+        count[r["status"]] = count.get(r["status"], 0) + 1
+    print("전송 템플릿 미리 준비: " + " · ".join("%s %d" % (say, count[k]) for k, say in AHEAD_SAY.items() if count.get(k)))
+    for gid, g in got["groups"].items():
+        for key, r in g.items():
+            if r["status"] == "needs_ai":
+                print("- %s: 못 만듦(%s) — guides/playbooks/speedgo-send.md 1 의 그 이유대로 한 줄만 알린다. 같은 명령을 되풀이하지 않는다." % (sap.BY_KEY[key]["label"], r["reason"]))
+    if args.apply:
+        back = app_call("POST", "api/curation/template", {"groups": got["groups"], "shops": got["shops"], "ahead": True})
+        if not back.get("ok"):
+            print("앱에 알리지 못했습니다(%s). 만든 템플릿은 그대로 쓸 수 있습니다." % (back.get("error") or back.get("code")))
+            return EXIT_USAGE
+        _todo(back)
+    return sap.EXIT_NEEDS_AI if count.get("needs_ai") else EXIT_OK
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="스피드고 전송 템플릿 준비 · 전송 창 대조(기본 dry-run)")
-    ap.add_argument("command", choices=["prepare", "window", "check"])
-    ap.add_argument("--input", required=True, help="입력 JSON 경로 · - = stdin")
+    ap.add_argument("command", choices=["ahead", "prepare", "report", "window", "check"])
+    ap.add_argument("--input", help="입력 JSON 경로 · - = stdin")
     ap.add_argument("--window", help="check: window 가 읽어 온 JSON 파일")
     ap.add_argument("--pick", action="store_true", help="window: 그 묶음 템플릿을 고른다")
-    ap.add_argument("--apply", action="store_true", help="prepare: 실제로 만든다(없으면 dry-run)")
+    ap.add_argument("--apply", action="store_true", help="prepare·ahead: 실제로 만든다(없으면 dry-run)")
     ap.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
     ap.add_argument("--speedgo-base", default=DEFAULT_SPEEDGO)
     ap.add_argument("--login-base", default=DEFAULT_LOGIN)
@@ -383,8 +434,17 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
+    if args.command == "ahead":
+        return ahead(args)
+    if not args.input:
+        ap.error("--input 에 입력 JSON 경로가 필요합니다.")
     try:
         data = sap.read_input(args.input)
+        if args.command == "report":
+            from nyangamo_set import app_call
+            res = app_call("POST", "api/curation/template", data)
+            print(json.dumps(res, ensure_ascii=False))
+            return EXIT_OK if res.get("ok") else EXIT_USAGE
         if args.command == "window":
             group = read_group(data)
             print(window_js(group, args.pick, give_ticket(group) if args.pick else None))

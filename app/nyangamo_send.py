@@ -5,12 +5,13 @@
 # 상품이 한 번 보내지기 시작하면 그때의 제목·배수를 상품에 적어 두고, 다시 보낼 때도 그것을 쓴다(설정을 바꿔도 값이 섞이지 않게).
 SEND_TPL_FRESH = 30 * 60       # 초 — 템플릿 확인은 이 안의 것만 믿는다(회원이 그새 고쳤을 수 있다)
 SEND_GROUPS = 24               # 한 번에 올리는 템플릿 묶음 — 단계 9개에 설정을 바꾸기 전 것까지
+AHEAD_LOOK = 100               # 미리 만들 단계를 고를 때 보는 요즘 가공 기록 수
 SEND_LOST = 20 * 60            # 초 — 보내는 중인데 이만큼 소식이 없으면 결과를 모르는 것 — 저절로 또 보내지 않는다
 SEND_READY = ("own", "exists", "created")
 SEND_TPL_STATES = SEND_READY + ("would_create", "off", "needs_ai")
 SEND_WHY = {      # 템플릿을 못 만든 까닭 · 전송 창이 안 맞는 까닭 → 회원에게 보이는 글
     "choose_default": "쓰시던 템플릿 중 하나를 스피드고에서 «대표»로 정해 주세요", "no_basic_template": "기본 템플릿이 아직 없어요",
-    "need_shop_name": "설정에 상점명을 넣어 주세요", "need_as_phone": "설정에 A/S 전화번호를 넣어 주세요", "need_as_content": "설정에 A/S 안내문을 넣어 주세요",
+    "need_shop_name": "사업자를 먼저 연결해 주세요", "need_as_phone": "설정에 A/S 전화번호를 넣어 주세요", "need_as_content": "설정의 «상품 페이지에 넣을 내 정보»를 확인해 주세요",
     "basic_blank": "대표 템플릿에 출고지·반품지가 비어 있어요", "no_shipping_place": "마켓에 출고지가 없어요", "no_return_place": "마켓에 반품지가 없어요",
     "no_policy": "마켓에 배송 정책이 없어요", "coupang_identity_unknown": "템플릿을 먼저 만들어 주세요",
     "template_list_unreadable": "스피드고 템플릿 목록을 읽지 못했어요", "save_unverified": "만든 템플릿 값이 달라 쓰지 않았어요", "default_changed": "대표 템플릿이 바뀌었어요 — 확인해 주세요",
@@ -70,7 +71,8 @@ def send_park(conn, x_user, old_id, new_id):
 
 
 def biz_changed(conn, x_user, old_id, new_id):
-    """도매매 계정이 바뀌었다 — 앞 계정에서 읽은 것(마켓 연결·템플릿·등록 수·지우기 확인)을 비운다. 가공 기록·연락처·배수는 남고, 전송 대기는 그 계정으로 돌아오면 되살아난다."""
+    """도매매 계정이 바뀌었다 — 앞 계정에서 읽은 것(마켓 연결·템플릿·등록 수·지우기 확인)을 비운다. 연락처는 사업자마다 따로 두고, 가공 기록·배수는 남고, 전송 대기는 그 계정으로 돌아오면 되살아난다."""
+    contact_swap(conn, x_user, old_id, new_id)
     conn.execute("UPDATE speedgo_setup SET state_json='' WHERE x_user=?", (x_user,))
     conn.execute("UPDATE cleanup_plan SET enabled=0, confirmed=0, last_json='', registered_json='', limits_json='' WHERE x_user=?", (x_user,))
     conn.execute("DELETE FROM app_meta WHERE k IN (?,?,?)", ("send_tpl:" + x_user, "keypull:" + x_user, "okey:" + x_user))
@@ -102,6 +104,46 @@ def _nyang_plan(conn, x_user):
     look = margin_look(conn, x_user)
     rows = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND send_state='queued'", (x_user,)).fetchall() if look["nyang_price"] else []
     return _step_plan(_row_step(look, r)["step"] for r in rows)
+
+
+def _ahead_done(conn, x_user):
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("tpl_ahead:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def precise_used(conn, x_user):
+    """정밀을 쓰는 회원인가 — 예약을 켰거나 정밀로 만든 상품이 있다. 기본만 쓰는 회원에게는 정밀 전송의 준비를 권하지 않는다."""
+    return PRECISE_SHOW and bool(_precise_plan_view(conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone())["on"] or _precise_docs(conn, x_user))
+
+
+def send_todo(conn, x_user):
+    """보내기 전에 막힐 것을 미리 [회원에게 보일 글] — 대표 템플릿을 만들 전화번호가 비었거나, 견주지 못한 상점을 아직 확인하지 않았다."""
+    state = (_json((_setup_row(conn, x_user) or {"state_json": ""})["state_json"]) or {}).get("markets") or []
+    bare = [m for m in state if m.get("switch") is not False and m.get("status") == "connected" and not (m.get("templates") or {}).get("default")]
+    out = ["설정의 «상품 페이지에 넣을 내 정보»에 A/S 전화번호를 넣어 주세요"] if bare and "as_phone" in setup_contact(conn, x_user)["missing"] else []
+    for state, say in (("check", "내 상점이 맞아요"), ("many", "모두 내 상점이 맞아요")):
+        names = [" ".join(filter(None, (s["label"], s["name"]))) for s in send_shops(conn, x_user) if s["state"] == state]
+        if names:
+            out.append("설정의 «연결 상태»에서 상점을 보고 [%s]를 눌러 주세요: %s" % (say, ", ".join(names)))
+    return out + ["%s는 다른 사업자의 상점이에요. 스피드고 [마켓계정관리]에서 바꿔 주세요" % s["label"] for s in send_shops(conn, x_user) if s["state"] == "other"]
+
+
+def _ahead_steps(conn, x_user):
+    """보내기 전에 미리 만들 단계 — 정밀과 권장가격을 쓰는 회원만, 요즘 만든 상품이 지금 설정으로 쓰는 단계만(만든 상품이 없으면 보통 단계). 이 도매매 계정에서 이미 준비한 것은 뺀다.
+    전송 직전의 확인을 대신하지 않는다 — 그때 다시 읽는다."""
+    look = margin_look(conn, x_user)
+    if not look["nyang_price"] or not look["own"] or not precise_used(conn, x_user):
+        return []
+    use, docs = {}, _precise_docs(conn, x_user)
+    for r in conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND archived=0 ORDER BY id DESC LIMIT ?", (x_user, AHEAD_LOOK)).fetchall():
+        step = _row_step(look, {**dict(r), "sent_markets": ""})["step"]
+        use[step] = use.get(step, 0) + 1
+    for d in docs:
+        step = _precise_step(look, d)["step"]
+        use[step] = use.get(step, 0) + 1
+    steps = sorted((s for s in use if s.startswith("nyang")), key=lambda s: -use[s])[:len(PRICE_STEPS)] or [step_id({"tier": "t%d" % s}, look) for s in PRICE_STEPS]
+    done = _ahead_done(conn, x_user).get((_biz_account(conn, x_user).get("id") or "").lower()) or []
+    return [s for s in steps if s not in done]
 
 
 def send_old_way(conn, x_user):
@@ -265,7 +307,7 @@ def send_templates():
     def read(conn, x_user, via_token, data):
         row = _setup_row(conn, x_user)
         plan = {g["id"]: g for g in _nyang_plan(conn, x_user) + _step_plan(g["id"] for g in _send_groups(conn, x_user) if g["kind"] == "nyang")}
-        contact = setup_contact_view(_json(row["contact_json"]) if row else None)
+        contact = setup_contact(conn, x_user)
         return jsonify(ok=True, plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *plan.values()],
                                       "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
     return _precise_open(read)
@@ -279,9 +321,13 @@ def send_basic_template():
         x_user, _ = curation_writer(conn)
         if not x_user:
             return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        ahead = request.args.get("ahead") == "1"
+        steps = _ahead_steps(conn, x_user) if ahead else []
+        if ahead and (not steps or precise_send_open(conn, x_user)):      # 정밀 전송이 잠긴 동안에는 템플릿도 미리 만들지 않는다
+            return jsonify(ok=True, ahead=0, look=precise_used(conn, x_user), todo=send_todo(conn, x_user))
         row = _setup_row(conn, x_user)
-        contact = setup_contact_view(_json(row["contact_json"]) if row else None)
-        return jsonify(ok=True, plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *_nyang_plan(conn, x_user)], "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
+        contact = setup_contact(conn, x_user)
+        return jsonify(ok=True, ahead=len(steps), plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *(_step_plan(steps) if ahead else _nyang_plan(conn, x_user))], "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
     finally:
         conn.close()
 
@@ -306,7 +352,7 @@ def send_template_report():
             return jsonify(ok=False, code="FORBIDDEN", error="피클만 올릴 수 있습니다."), 403
         data = request.get_json(silent=True)
         groups = data.get("groups") if isinstance(data, dict) else None
-        if not isinstance(groups, dict) or not 1 <= len(groups) <= SEND_GROUPS or not all(isinstance(g, dict) and (k == "basic" or STEP_RE.match(str(k))) for k, g in groups.items()):
+        if not isinstance(groups, dict) or not (0 if data.get("ahead") is True else 1) <= len(groups) <= SEND_GROUPS or not all(isinstance(g, dict) and (k == "basic" or STEP_RE.match(str(k))) for k, g in groups.items()):
             return jsonify(ok=False, code="BAD_REQUEST", error="speedgo_templates.py prepare 의 출력을 그대로 보내 주세요."), 400
         kept = _send_report(conn, x_user)
         if now() - kept["at"] >= SEND_TPL_FRESH:
@@ -317,10 +363,14 @@ def send_template_report():
                 want = step_want(gid, k) if gid != "basic" else None
                 if want and v["status"] in SEND_READY and (any(v[n] != want[n] for n in ("rate", "add_price", "discount")) or v["free"] is not True or not v["title"].startswith(SEND_OURS)):
                     v.update(status="needs_ai", reason="save_unverified")
-        kept.update(at=now(), shops=_shop_rows(data.get("shops")))
+        kept.update(at=now() if groups else kept["at"], shops=_shop_rows(data.get("shops")))
+        if data.get("ahead") is True:                       # 못 만든 마켓이 있어도 다시 권하지 않는다 — 까닭은 보낼 때 다시 보인다
+            who, done = (_biz_account(conn, x_user).get("id") or "").lower(), _ahead_done(conn, x_user)
+            done[who] = list(dict.fromkeys((done.get(who) or []) + [g for g in groups if g != "basic"]))[-60:]
+            conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("tpl_ahead:" + x_user, json.dumps(done), now()))
         conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("send_tpl:" + x_user, json.dumps(kept, ensure_ascii=False), now()))
         conn.commit()
-        return jsonify(ok=True, groups={gid: _send_held(conn, x_user, kept, gid) for gid in groups})
+        return jsonify(ok=True, groups={gid: _send_held(conn, x_user, kept, gid) for gid in groups}, todo=send_todo(conn, x_user))
     finally:
         conn.close()
 
