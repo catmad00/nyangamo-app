@@ -169,7 +169,7 @@ def price_of(look, supply, gift=None, item_no="", gift_no="", best=False):
     """상품 하나의 판매가 — price_all 의 답 그대로. gift None = 단품, 숫자 = 그 값의 추가 상품을 붙임(늘 무료배송으로 센다).
     권장가격이면 쿠팡만 회원 템플릿으로 세고 모자라면 쿠팡만 뺀다(skip). 권장가격을 끈 회원은 모든 마켓이 회원 템플릿이고, 빼고 보내지 않으므로 하나라도 모자라면 ok 가 아니다."""
     steps = look["nyang_price"]
-    own = {t["market"]: dict(t, free=gift is not None or t["free"]) for t in look["own"] if t["market"] == "coupang" or not steps}
+    own = {t["market"]: dict(t, free=gift is not None or t["free"]) for t in look["own"] if own_only(t["market"]) or not steps}
     got = price_all(supply, look.get("ships", {}).get(item_no), gift_cost(look, item_no, gift_no, gift) if gift else 0, [t["market"] for t in look["own"]], look["min_margin"], look["margin_cap"], best, own)
     if not steps and got["skip"]:
         got.update(ok=False, tier="", why=got["why"] or got["rows"][got["skip"][0]]["why"], skip=[])
@@ -191,7 +191,7 @@ def pair_cap(look, supply, item_no=""):
 
 def pair_paid(look):
     """추가 상품이 붙은 상품이 배송비를 따로 받는 회원 템플릿으로 나가는 마켓 이름들 — 보내기 전에 알린다. 회원 템플릿은 고치지 않는다."""
-    return [t["label"] for t in look["own"] if not t["free"] and (t["market"] == "coupang" or not look["nyang_price"])]
+    return [t["label"] for t in look["own"] if not t["free"] and (own_only(t["market"]) or not look["nyang_price"])]
 
 
 def margin_view(look):
@@ -203,7 +203,7 @@ def margin_view(look):
         room = pair_cap(look, supply) // GIFT_ROOM_UNIT * GIFT_ROOM_UNIT
         r = price_of(look, supply, room)["rows"][market]
         return {"supply": supply, "gift_room": room, "pay": r["price"], "fee": r["fee"], "left": r["left"]}
-    return {"rows": [row(s) for s in MARGIN_EXAMPLES], "market": SEND_LABELS[market], "ship": PRICE_SHIP, "fee_pct": PRICE_FEE[market] / 10, "guess": any(t["guess"] for t in look["own"] if t["market"] == "coupang" or not look["nyang_price"])}
+    return {"rows": [row(s) for s in MARGIN_EXAMPLES], "market": SEND_LABELS[market], "ship": PRICE_SHIP, "fee_pct": PRICE_FEE[market] / 10, "guess": any(t["guess"] for t in look["own"] if own_only(t["market"]) or not look["nyang_price"])}
 
 
 def send_low(look, supply, gift=0, item_no="", gift_no="", best=False):
@@ -224,12 +224,12 @@ def step_id(got, look):
 
 
 def step_want(step, market):
-    """단계 번호 → 그 마켓에 만들 템플릿 {title, rate, add_price, discount, free} | None(쿠팡은 만드는 스크립트가 아직 없어 회원 템플릿)."""
-    if market == "coupang":
+    """단계 번호 → 그 마켓에 만들 템플릿 {title, rate, add_price, discount, free} | None(회원 템플릿으로만 보내는 마켓)."""
+    if own_only(market):
         return None
     tier, margin, cap = STEP_RE.match(step).groups()
     want = price_tiers(market, int(margin), int(cap))[tier]
-    return {"title": "[냥아모] 권장가 %g배+%s원" % (want["rate"], "{:,}".format(want["add_price"])), **want}
+    return {"title": price_title(want), **want}
 
 
 def step_pick(look, supply, gift=None, item_no="", gift_no="", best=False, kept=""):
@@ -242,7 +242,7 @@ def step_pick(look, supply, gift=None, item_no="", gift_no="", best=False, kept=
         margin, cap = (int(v) for v in STEP_RE.match(kept).groups()[1:])
         extra = gift_cost(look, item_no, gift_no, gift) if gift else 0
         rows = {t["market"]: price_pick(supply, look.get("ships", {}).get(item_no), extra, t["market"], margin, cap, own=step_want(kept, t["market"]) or dict(t, free=gift is not None or t["free"])) for t in look["own"]}
-        if all(r["ok"] for m, r in rows.items() if m != "coupang"):
+        if all(r["ok"] for m, r in rows.items() if not own_only(m)):
             return {"step": kept, "skip": [m for m, r in rows.items() if not r["ok"]], "why": ""}
     return {"step": step_id(got, look) if got["ok"] and got["tier"] != "own" else "basic" if got["ok"] else "", "skip": got["skip"], "why": got["why"]}
 

@@ -462,7 +462,7 @@ def _precise_view(conn, x_user):
     jobs = [d for d in docs if d["go"]]
     sent = [d for d in jobs if d["stage"] == "ok"]
     for d in sent:                                          # 끝난 상품은 이름과 사진만
-        d["cands"]["items"], d["attrs"] = [], {"state": d["attrs"]["state"]}
+        d["cands"]["items"], d["attrs"] = [], {"state": d["attrs"]["state"], "rows": [r for r in d["attrs"].get("rows") or [] if r["market"] == "coupang"]}      # 쿠팡 것은 저장할 때 쓴다
     jobs = [d for d in jobs if d not in sent[:-PRECISE_SENT]]
     pairs = sorted((d for d in docs if not d["go"] and not d.get("off")), key=lambda d: _precise_rank(look, d))
     more, pairs = len(pairs), [d for i, d in enumerate(pairs) if i < PRECISE_PAIRS or d.get("on")]

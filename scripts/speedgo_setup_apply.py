@@ -66,6 +66,8 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+from nyangamo_price import COUPANG_OPEN  # noqa: E402
 import speedgo_setup_status as sst  # noqa: E402
 from speedgo_mybox_delete import (  # noqa: E402
     DEFAULT_JS_LOGIN, DEFAULT_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO,
@@ -83,12 +85,14 @@ NO_SUBMIT_TYPES = {"button", "submit", "reset", "image", "file"}
 # 설계 §2 — 마켓마다 다른 기본값.
 DISCOUNT = {"smartstore": 5, "coupang": 5, "elevenst": 6, "gmkt": 4, "iac": 4, "lotteon": 5}
 BEAIMG = {"smartstore": "2", "gmkt": "2", "iac": "2", "coupang": "1", "elevenst": "1", "lotteon": "1"}
-THIRDIMG = {"smartstore": "5", "coupang": "5", "elevenst": "4", "gmkt": "4", "iac": "4", "lotteon": "4"}
+THIRDIMG = {"smartstore": "5", "coupang": "4", "elevenst": "4", "gmkt": "4", "iac": "4", "lotteon": "4"}
 FREE_DELIVERY = {"coupang"}
+NO_BRAND = {"brands": "", "coupangIdentityAllowedUIDTypes": "", "coupangIdentityUidRequired": "0", "coupangIdentityGtin": "", "coupangIdentityMpn": ""}      # 화면이 «브랜드 없음»일 때 채우는 값(docs/speedgo-coupang-template.md §5)
 MARKET_FIELDS = {
     "smartstore": {"priceCompareSite": True, "sellerTags": True, "manufacturer": False,
                    "channelProductName": False, "regularMemb": "N", "optionDesc": "CRE",
                    "DeliveryCompany": "CJGLS"},
+    # attributeUse = 쿠팡옵션정보수정 — «사용»이어야 상품 수정 화면에 적은 쿠팡 옵션정보가 쓰인다(도매매 공지 752, 처음 값도 «사용»)
     "coupang": {"attributeUse": "1", "outboundShippingTimeDay": "Y", "overseUseYn": "N"},
     "elevenst": {"prcCmpExpYn": "N"},
     "lotteon": {"prcCmprEpsrYn": "Y", "dvRgsprGrpCd": "GN101", "hdcCd": "0002"},
@@ -107,20 +111,29 @@ class NeedsAI(Exception):
 
 
 # ---- 폼 읽기: 브라우저가 submit 할 때와 같은 (name, value) 순서 -------------------
+VOID = {"input", "br", "img", "hr", "meta", "link", "col", "area", "base", "embed", "source", "track", "wbr", "param"}
+TABLE = {"table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"}
+
+
 class _Form(HTMLParser):
+    """브라우저처럼 — 표 안에서 만난 </form> 은 표 밖에서 연 폼을 닫지 못한다(쿠팡 폼 한가운데에 짝 없는 </form> 이 있다). 그 뒤로 폼은 바깥 태그가 닫힐 때까지 이어진다."""
     def __init__(self, form_id: str):
         super().__init__(convert_charrefs=True)
         self.form_id, self.inside, self.found = form_id, False, False
         self.attrs: dict = {}
         self.fields: list[dict] = []
         self._cur: dict | None = None      # 열린 textarea / option
+        self._open: list[str] = []         # 열린 태그 — 폼이 어디서 끝나는지 볼 때만 쓴다
+        self._at = -1                      # 그 안에서 우리 폼의 자리
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v if v is not None else "") for k, v in attrs}
+        if tag not in VOID:
+            self._open.append(tag)
         if tag == "form":
             self.inside = a.get("id") == self.form_id
             if self.inside:
-                self.found, self.attrs = True, a
+                self.found, self.attrs, self._at = True, a, len(self._open) - 1
             return
         if not self.inside:
             return
@@ -143,10 +156,16 @@ class _Form(HTMLParser):
             self._cur["value" if "tag" in self._cur else "text"] += data
 
     def handle_endtag(self, tag):
-        if tag == "form":
-            self.inside = False
-        elif tag in ("textarea", "option"):
+        if tag in ("textarea", "option"):
             self._cur = None
+        for i in range(len(self._open) - 1, -1, -1):
+            if self._open[i] == tag:
+                del self._open[i:]
+                if self.inside and i <= self._at:
+                    self.inside = False
+                return
+            if self._open[i] in ("table", "td", "th", "caption") and tag not in TABLE:      # 표 밖의 것은 여기서 닫지 못한다
+                return
 
 
 def read_form(html: str, form_id: str) -> _Form:
@@ -476,8 +495,8 @@ def build_template(key: str, html: str, inp: dict, ss_address: dict | None) -> t
     }
     if key not in ESM:
         fields.update(asPhone=inp["as_phone"], asContent=inp["as_content"])
-    if key == "coupang":
-        fields["saleStartedAt"] = date.today().isoformat()
+    if key == "coupang":                 # 전화번호에 하이픈이 있으면 쿠팡이 받지 않는다
+        fields.update(NO_BRAND, saleStartedAt=date.today().isoformat(), asPhone=re.sub(r"\D", "", inp["as_phone"]))
     for name, value in fields.items():
         set_field(form, pairs, name, value)
 
@@ -503,13 +522,18 @@ def build_template(key: str, html: str, inp: dict, ss_address: dict | None) -> t
             v = pick_option(form, name, avoid, prefer)
             if v is None:
                 raise NeedsAI(reason)
+            if key == "coupang" and len({o["value"] for f in form.fields if f["name"] == name for o in f["options"] if o["value"].strip()}) > 1:
+                raise NeedsAI("choose_place")          # 어느 출고지·반품지를 쓰는지 모른다 — 첫 것으로 정하지 않는다
             set_field(form, pairs, name, v)
-    if key == "coupang":   # 드롭다운까지 확인한 뒤에 멈춰야 사람이 할 일(출고지 등)이 먼저 보인다
-        # prepareCoupangTemplateIdentity() 가 채우는 hidden 값 규칙 미확인(screens §7) — 추측하지 않는다.
-        raise NeedsAI("coupang_identity_unknown")
     multipart = "multipart" in (form.attrs.get("enctype") or "").lower()
     files = file_names(form)
     return pairs, multipart, files
+
+
+def coupang_gate(client, key: str) -> None:
+    """쿠팡 템플릿은 첫 실제 저장을 눈으로 확인하기 전까지 저절로 만들지 않는다 — app/nyangamo_price.py COUPANG_OPEN. 그 첫 저장은 speedgo_templates.py coupang 만 한다."""
+    if key == "coupang" and not (COUPANG_OPEN or getattr(client, "coupang", False)):
+        raise NeedsAI("coupang_identity_unknown")
 
 
 def template_create(client: ApplyClient, data) -> dict:
@@ -536,6 +560,7 @@ def template_create(client: ApplyClient, data) -> dict:
                 raise NeedsAI("choose_default")     # 회원이 만들어 둔 것이 있다 — 새로 만들지 않고 어느 것을 대표로 쓸지 묻는다
             ss = client.ss_address() if key == "smartstore" else None
             pairs, multipart, files = build_template(key, html, inp, ss)
+            coupang_gate(client, key)
             summary = {"subject": pair_value(pairs, "subject"), "rate": inp["rates"][key],
                        "fields": len(pairs)}
             if not client.apply:
@@ -618,8 +643,7 @@ def template_rate(client: ApplyClient, data) -> dict:
             if old_rate == rate and old_add == add:
                 results[key] = {"status": "unchanged", **summary}
                 continue
-            if key == "coupang":   # prepareCoupangTemplateIdentity() 규칙 미확인 — create 와 같이 멈춘다
-                raise NeedsAI("coupang_identity_unknown")
+            coupang_gate(client, key)
             changes = {"rate": str(rate), "addPrice": str(add), "delPrice": "0"}
             if _dec(pair_value(pairs, "op_rate")) == old_rate:
                 changes["op_rate"] = str(rate)

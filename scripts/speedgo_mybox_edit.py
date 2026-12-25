@@ -30,7 +30,7 @@
    POST {speedgo}/ajax/ajax_template_cdnupload.php?templateNo=<상품번호>
         multipart/form-data, 파일 필드 이름 «image»
         → 위와 같은 {"status":"done","imgLink":...} 형태. 화면은 imgLink 만 모아 두고
-          저장 시에는 file1~file4(hidden)를 그대로 보낸다(이 스크립트는 추가이미지를 저장하지 않는다).
+          저장 시에는 그 주소를 file1~file4(hidden)에 넣어 보낸다(`updateHiddenInputs()`) — Edits.extra 가 같은 일을 한다.
 4. 저장 (= 화면 「저장」 버튼 → `sendForm()` 마지막 줄 `$("#mkForm").submit()`)
    POST {speedgo}/mybox/mb_handleIng.php
         multipart/form-data, mode=editProduct + 폼의 모든 필드
@@ -350,6 +350,37 @@ def encode_keywords(keywords: Sequence[str]) -> tuple[str, str]:
     return quote(arr, safe=""), quote(obj, safe="")
 
 
+# 쿠팡 옵션정보 칸 — 회원의 쿠팡 템플릿이 «쿠팡옵션정보수정 사용»일 때만 수정 화면에 있다(도매매 공지 752). 이름은 화면의 AI 채우기 함수가 쓰는 묶음(class) 그대로.
+COUPANG_OPTS = {"색상": ("colorCls", ""), "사이즈": ("sizeCls", ""), "수량": ("qtyCls", "qtySelectClass"), "용량": ("yongCls", "yongSelectCls"), "중량": ("zhongCls", "zhongSelectCls"),
+                "가로": ("widthCls", "widthSelectClass"), "세로": ("heightCls", "heightSelectClass"), "높이": ("depthCls", "depthSelectClass")}
+
+
+def coupang_fill(html: str, rows: Sequence[dict]) -> tuple[dict[str, list[str]], str]:
+    """상세에서 읽은 쿠팡 속성 → ({칸 이름: [값]}, 한 줄 설명). 비어 있는 칸만, 단위가 화면의 고를 값에 있을 때만 채운다. 옵션이 여럿이면 어느 옵션의 값인지 몰라 두고 간다."""
+    spots: dict[str, list[dict]] = {}
+    for tag in re.findall(r"<(?:input|select)\b[^>]*>", html, re.I):
+        a = _attrs(tag)
+        for cls in (a.get("class") or "").split():
+            if a.get("name"):
+                spots.setdefault(cls, []).append(a)
+    mine = {k: v for k, v in COUPANG_OPTS.items() if spots.get(v[0])}
+    if not mine:
+        return {}, ""
+    now, units = values_of(parse_form_fields(html)), parse_select_options(html)
+    want, out = {r.get("name"): str(r.get("value") or "").strip() for r in rows if r.get("market") == "coupang"}, {}
+    for name, (cls, unit_cls) in mine.items():
+        box, value = spots[cls], want.get(name, "")
+        if len(box) != 1 or not value or now.get(box[0]["name"], "").strip():
+            continue
+        if unit_cls and spots.get(unit_cls):
+            got, unit = re.fullmatch(r"([\d.]+)\s*(\S*)", value), spots[unit_cls][0]["name"]
+            if not got or got[2] not in units.get(unit, []):
+                continue
+            value, out[unit] = got[1], [got[2]]
+        out[box[0]["name"]] = [value]
+    return out, "쿠팡 옵션정보 %d칸 중 %d칸을 채웁니다" % (len(mine), sum(spots[v[0]][0]["name"] in out for v in mine.values()))
+
+
 def alerts_in(html: str) -> list[str]:
     return [m.group(2).strip() for m in _ALERT_RE.finditer(html)]
 
@@ -365,12 +396,16 @@ class Edits:
     keep_og_keywords: bool = False            # True 면 ogkeywordVal(도매매 원본 키워드)은 건드리지 않는다
     og_category: str | None = None            # "01_21_03_00_00"
     ss_category: tuple[str, str] | None = None  # (코드, "A>B>C")
+    extra: list[str] | None = None            # 추가이미지 주소 4장까지 — 네 칸을 통째로 바꾼다(남는 칸은 비운다)
     overrides: dict[str, list[str]] = field(default_factory=dict)   # name -> [values...]
     raw_fields: dict[str, str] = field(default_factory=dict)
 
     def empty(self) -> bool:
         return not any([self.name, self.keywords, self.content, self.image_url,
-                        self.og_category, self.ss_category, self.overrides, self.raw_fields])
+                        self.og_category, self.ss_category, self.extra, self.overrides, self.raw_fields])
+
+
+EXTRA_FIELDS = ("file1", "file2", "file3", "file4")
 
 
 def og_sort_values(og: str) -> dict[str, str]:
@@ -419,6 +454,8 @@ def plan(item_no: str, base_fields: list[tuple[str, str]], edits: Edits,
             desired["ogkeywordVal"] = [okv]
         for i in range(MAX_KEYWORDS):
             desired[f"keyword_input_{i}"] = [kws[i] if i < len(kws) else ""]
+    if edits.extra:
+        desired.update({name: [edits.extra[i] if i < len(edits.extra) else ""] for i, name in enumerate(EXTRA_FIELDS)})
     for name, vals in edits.overrides.items():
         desired[name] = list(vals)
     for name, val in edits.raw_fields.items():

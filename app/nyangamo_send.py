@@ -13,7 +13,7 @@ SEND_WHY = {      # 템플릿을 못 만든 까닭 · 전송 창이 안 맞는 �
     "choose_default": "쓰시던 템플릿 중 하나를 스피드고에서 «대표»로 정해 주세요", "no_basic_template": "기본 템플릿이 아직 없어요",
     "need_shop_name": "사업자를 먼저 연결해 주세요", "need_as_phone": "설정에 A/S 전화번호를 넣어 주세요", "need_as_content": "설정의 «상품 페이지에 넣을 내 정보»를 확인해 주세요",
     "basic_blank": "대표 템플릿에 출고지·반품지가 비어 있어요", "no_shipping_place": "마켓에 출고지가 없어요", "no_return_place": "마켓에 반품지가 없어요",
-    "no_policy": "마켓에 배송 정책이 없어요", "coupang_identity_unknown": "템플릿을 먼저 만들어 주세요",
+    "no_policy": "마켓에 배송 정책이 없어요", "coupang_identity_unknown": "템플릿을 먼저 만들어 주세요", "choose_place": "출고지·반품지가 여럿이에요. 스피드고에서 대표 템플릿을 하나 만들어 주세요",
     "template_list_unreadable": "스피드고 템플릿 목록을 읽지 못했어요", "save_unverified": "만든 템플릿 값이 달라 쓰지 않았어요", "default_changed": "대표 템플릿이 바뀌었어요 — 확인해 주세요",
     "missing": "전송 창에 그 템플릿이 없어요", "leftover": "앞 묶음의 템플릿이 남아 있었어요", "not_selected": "다른 템플릿이 골라져 있었어요", "same_title": "같은 제목의 템플릿이 둘이에요",
     "rate": "배수가 달랐어요", "price": "추가금이나 할인이 달랐어요", "blank": "전송 창의 배수를 읽지 못했어요", "unread": "전송 창을 읽지 못했어요",
@@ -95,8 +95,8 @@ def _row_step(look, row):
 
 
 def _step_plan(steps):
-    """단계 번호들 → 템플릿 준비 값. 쿠팡은 값이 없다 — 만드는 스크립트가 아직 없어 회원의 대표 템플릿을 쓴다."""
-    return [{"id": step, "kind": "nyang", "markets": {k: step_want(step, k) for k in SEND_LABELS if k != "coupang"}} for step in sorted(set(steps) - {"", "basic"})]
+    """단계 번호들 → 템플릿 준비 값. 회원의 대표 템플릿으로만 보내는 마켓은 값이 없다."""
+    return [{"id": step, "kind": "nyang", "markets": {k: step_want(step, k) for k in SEND_LABELS if not own_only(k)}} for step in sorted(set(steps) - {"", "basic"})]
 
 
 def _nyang_plan(conn, x_user):
@@ -268,6 +268,62 @@ def _send_state(send):
     return "failed" if not any(good) else "sent" if all(good) else "partial"
 
 
+# ---------- 전송 뒤 — 스피드고에 칸이 없는 스마트스토어 속성·상품 영상 ----------
+def _fill_what(doc):
+    """판매자센터에서 넣을 것 {attrs, shorts} | None — 만든 것이 하나도 없으면 할 일이 없다."""
+    attrs = [r for r in doc["attrs"].get("rows") or [] if r["market"] == "smartstore"] if doc["attrs"].get("state") == "ready" else []
+    shorts = doc["shorts"].get("file") if doc["shorts"].get("state") == "ready" else ""
+    return {"attrs": attrs, "shorts": shorts or ""} if attrs or shorts else None
+
+
+def _fill_state(send):
+    """want 넣을 차례 · doing 넣는 중 · done 다 넣음 · check 확인 필요 · '' 해당 없음. 오래 끊긴 것은 저장됐는지 몰라 회원이 정한다."""
+    fill = (send or {}).get("fill") or {}
+    return "check" if fill.get("state") == "doing" and now() - fill["at"] > SEND_LOST else fill.get("state", "")
+
+
+@app.route("/api/precise/fill", methods=["GET", "POST"])
+def precise_fill():
+    """스마트스토어에 실제로 간 우리 상품에만. GET → {items:[{item_no, name, state}]} · POST {item_no, start:true} → 넣을 값 · {item_no, product_no, attrs:[넣은 이름], skip:{이름: 까닭}, shorts:bool} 다시 읽어 확인한 결과 · {item_no, why} 못 넣음(피클만)
+    · {item_no, again:true} 회원이 [다시 넣기]."""
+    def write(conn, x_user, via_token, data):
+        biz = send_biz(conn, x_user)[0]
+        docs = {d["item_no"]: d for d in _precise_docs(conn, x_user) if _fill_state(_send_of(d, biz))}
+        name = lambda d: d["naming"].get("name") or d.get("name") or d["title"]
+        if request.method == "GET":
+            return jsonify(ok=True, items=[{"item_no": n, "name": name(d), "state": _fill_state(_send_of(d, biz))} for n, d in docs.items()])
+        doc = docs.get(_item_no(data.get("item_no")))
+        if data.get("again") is not True and not via_token:
+            return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
+        what = _fill_what(doc) if doc else None
+        if not what:
+            return _precise_bad("스마트스토어에 보낸 상품이 아니거나 넣을 것이 없습니다.", "NOT_NOW", 409)
+        fill, state = _send_of(doc, biz)["fill"], _fill_state(_send_of(doc, biz))
+        if data.get("again") is True:
+            if state != "check":
+                return _precise_bad("다시 넣을 것이 없어요.", "NOT_NOW", 409)
+            fill.update(state="want", why="")
+        elif data.get("start") is True:
+            if state != "want":
+                return _precise_bad("지금 넣을 차례가 아닙니다.", "NOT_NOW", 409)
+            fill.update(state="doing", at=now(), why="")
+        elif state != "doing":
+            return _precise_bad("start 를 먼저 부르세요.", "NOT_NOW", 409)
+        elif data.get("why"):
+            fill.update(state="check", why=_label(_no_private(data["why"]), 80) or "넣지 못했어요")
+        else:
+            put, skip = data.get("attrs") if isinstance(data.get("attrs"), list) else [], data.get("skip") if isinstance(data.get("skip"), dict) else {}
+            left = [r["name"] for r in what["attrs"] if r["name"] not in put and r["name"] not in skip]
+            if not re.fullmatch(r"\d{6,14}", str(data.get("product_no") or "")) or left:
+                return _precise_bad("product_no(마켓 상품번호)와 속성마다 넣었는지(attrs)·못 넣은 까닭(skip)이 필요합니다: " + ", ".join(left))
+            ok = not what["shorts"] or data.get("shorts") is True
+            fill.update(state="done" if ok else "check", why="" if ok else "쇼츠를 넣지 못했어요", product_no=str(data["product_no"]), attrs=[n for n in put if isinstance(n, str)][:60],
+                        skip={_label(k, 40): _label(v, 60) for k, v in list(skip.items())[:60]}, shorts=bool(what["shorts"]) and ok)
+        _precise_put(conn, x_user, doc)
+        return jsonify(ok=True, item_no=doc["item_no"], state=fill["state"], name=name(doc), **(what if data.get("start") is True else {}))
+    return _precise_open(write)
+
+
 def _send_auto(conn, x_user):
     """자동 전송을 켰나 — 꺼져 있으면 회원이 [보내기]를 누른 상품만 보낸다."""
     return bool(_settings_values(_settings_row(conn, x_user))["auto_send"])
@@ -287,7 +343,7 @@ def _send_groups(conn, x_user, docs=None):
         g = out.setdefault(gid, {"id": gid, "kind": gid.split("-")[0], **{k: tpl[k] for k in ("title", "rate", "add_price", "discount")}, "items": []})
         g["items"].append({"skip": got["skip"], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
                            "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
-                           "why": got["why"] or (send or {}).get("why", "")})
+                           "fill": _fill_state(send), "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
         g["markets"] = _send_markets(report, g["id"])
         g["why"] = _send_blocked(report, g["markets"], shops) if g["id"] != "none" else "정한 마진이 안 남는 상품이에요"
@@ -499,7 +555,7 @@ def precise_rows(conn, x_user):
                     "after_image": files + d["photo"]["file"] if d["photo"].get("file") else "" if d.get("lean") else (d["thumb"]),
                     "supply_price": d["price"], "keywords": [], "gift_enabled": bool(gift), "gift_summary": gift.get("title", ""), "gift_item_no": gift.get("item_no", ""), "gift_thumb": gift.get("thumb", ""), "way": d["photo"].get("style"),
                     "sent": state in ("sent", "partial"), "send_state": {"sending": "sending", "sent": "sent", "partial": "partial", "failed": "failed"}.get(state, "queued" if state == "wait" and i.get("ask") else ""),
-                    "note": note, "held": state in ("held", "unknown"), "redo": stage not in ("ok", "look"), "missing": [], "shorts": d["shorts"].get("state") == "ready",
+                    "note": note, "held": state in ("held", "unknown"), "redo": stage not in ("ok", "look"), "missing": [], "shorts": d["shorts"].get("state") == "ready", "fill": _fill_state(send), "fill_why": (send.get("fill") or {}).get("why", ""),
                     "sent_markets": {m: v[0] for m, v in (send.get("markets") or {}).items()}, "market_notes": {m: v[1] for m, v in (send.get("markets") or {}).items() if not v[0]},
                     "created_at": d.get("go_at") or made[d["item_no"]], "updated_at": made[d["item_no"]]})
     return out
@@ -527,6 +583,8 @@ def precise_sent():
                     send["markets"][m] = v
             send.update(at=0, why="" if got else SEND_WHY.get(data["reason"], "") or _label(data["reason"], 80))
             docs[n]["ask"] = False                          # 다시 보내는 것은 회원이 또 누를 때만
+            if (send["markets"].get("smartstore") or [False])[0] and not send.get("fill") and _fill_what(docs[n]):
+                send["fill"] = {"state": "want", "why": "", "at": 0}
             if got:
                 docs[n]["tell"] = biz                       # 냥허브에 알릴 결과(pay_sync)
                 if _send_state(send) == "sent":

@@ -6,6 +6,7 @@
 
     ahead   [--apply]                        보내기 전에 미리 — 앱에 물어 이 회원이 쓸 단계만 준비하고 앱에 알린다. 만들 것이 없으면 아무것도 하지 않는다
     report  --input out.json                 prepare 의 출력을 앱에 올린다(앱은 이것을 보고 보낼 템플릿을 정한다)
+    coupang [--step 단계] [--apply]          쿠팡 템플릿 하나만 — 저절로 만들기를 열기 전에 사람이 눈으로 확인하는 첫 저장. 단계를 안 주면 앱이 지금 쓸 첫 단계
     prepare --input plan.json [--apply]     마켓마다 맞는 템플릿이 있으면 건너뛰고, 없으면 만들고 다시 읽어 확인한다
     window  --input group.json [--pick]     전송 창에서 실행할 JS — --pick 이면 그 묶음 템플릿을 고르고, 늘 지금 값을 읽어 돌려준다
     check   --input group.json --window read.json    읽은 값이 그 묶음 것인지. 종료코드 0 일 때만 전송한다
@@ -26,7 +27,7 @@ group.json = POST api/precise/send 답의 group — {"kind","markets":{"smartsto
 - 기본: 회원의 대표 템플릿이 있으면 그대로 쓴다. 템플릿은 있는데 대표가 없으면 만들지 않고 choose_default. 하나도 없을 때만 앱의 기본 배수로 만든다.
 - 권장가격 단계(nyang, 기본·정밀 공용 — 값은 앱의 app/nyangamo_price.py 가 정한다): 그 마켓의 대표 템플릿을 베껴 배수·추가금·할인·배송비 포함·제목만 바꾼다(배송지·반품지·정책·연락처를 지어내지 않는다). 대표로 지정하지 않는다.
 - 저장하면 목록과 값을 다시 읽는다. 다르면 needs_ai — 그 템플릿으로 보내지 않는다.
-🔴 아직 실제 스피드고에서 --apply 를 한 적이 없다. 쿠팡은 저장할 때 화면이 채우는 값을 몰라 늘 needs_ai.
+🔴 쿠팡은 app/nyangamo_price.py COUPANG_OPEN 이 닫혀 있는 동안 저절로 만들지 않는다(coupang_identity_unknown). 첫 저장은 coupang 명령으로만.
 """
 from __future__ import annotations
 
@@ -46,8 +47,8 @@ from speedgo_mybox_delete import (  # noqa: E402
     DEFAULT_JS_LOGIN, DEFAULT_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO, EXIT_OK, EXIT_USAGE, SpeedgoError, login_id)
 import speedgo_who as who  # noqa: E402
 from nyangamo_api_client import API_BASE_DEFAULT, NyangamoClient, NyangamoError  # noqa: E402
-sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 from nyangamo_biz import match_biz  # noqa: E402
+from nyangamo_price import PRICE_CAP, PRICE_MARGIN, price_tiers, price_title  # noqa: E402
 
 TAG = sap.TAG
 KINDS = ("basic", "nyang")
@@ -60,6 +61,7 @@ NEED = {"smartstore": ("shippingAddress", "returnAddress", "DeliveryCompany"),  
         "lotteon": ("outboundShippingPlaceCode", "returnCenterCode", "dvCstPolNo"),
         "gmkt": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId"),
         "iac": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId")}
+KEPT = {"coupang": NEED["coupang"] + ("asPhone", "asContent", "shopName", "attributeUse", "outboundShippingTimeDay", "overseUseYn", "brands", "saleEndedAt")}      # 저장 뒤 그대로 남았는지 다시 읽는 칸
 
 
 # ---- 템플릿 목록 ------------------------------------------------------------
@@ -173,9 +175,11 @@ def prepare_ours(client, key: str, want: dict) -> dict:
     for name, value in (("no", "0"), ("subject", title), ("defaultSet", False), ("freeDelivery", want["free"]), ("rate", _num(want["rate"])), ("op_rate", _num(want["rate"])),
                         ("fee", "0"), ("sellerDiscount", str(want["discount"])), ("addPrice", str(want["add_price"])), ("delPrice", "0")):
         sap.set_field(form, pairs, name, value)
-    plan = {"title": title, "rate": float(want["rate"]), "add_price": want["add_price"], "discount": want["discount"], "free": want["free"]}
     if key == "coupang":
-        raise sap.NeedsAI("coupang_identity_unknown")
+        sap.set_field(form, pairs, "attributeUse", sap.MARKET_FIELDS[key]["attributeUse"])
+        sap.set_field(form, pairs, "asPhone", re.sub(r"\D", "", sap.pair_value(pairs, "asPhone")))
+    plan = {"title": title, "rate": float(want["rate"]), "add_price": want["add_price"], "discount": want["discount"], "free": want["free"]}
+    sap.coupang_gate(client, key)
     if not client.apply:
         return {"status": "would_create", **plan}
     sap.log(f"· {sap.BY_KEY[key]['label']} 템플릿 등록")
@@ -187,7 +191,7 @@ def prepare_ours(client, key: str, want: dict) -> dict:
         raise sap.NeedsAI("save_unverified")
     _, after = sap.edit_form(client.template_edit(key, new[0]), key, new[0], need_default=False)
     got = read_values(after)
-    if got["title"] != title or not same_price(got, want) or any(sap.pair_value(after, n) != sap.pair_value(pairs, n) for n in NEED[key]):
+    if got["title"] != title or not same_price(got, want) or any(sap.pair_value(after, n) != sap.pair_value(pairs, n) for n in KEPT.get(key, NEED[key])):
         raise sap.NeedsAI("save_unverified")
     if sst.parse_default_no(client.template_page(key, default_only=True)) != no:
         raise sap.NeedsAI("default_changed")                # 회원의 대표가 바뀌었다 — 바로 알린다
@@ -276,6 +280,22 @@ def prepare(client, data, hub=None) -> dict:
             except sap.NeedsAI as exc:
                 box[key] = {"status": "needs_ai", "reason": exc.reason}
     return {"groups": out, "shops": read_shops(cfg, hub, login_id()), "_secrets": {**cfg["_values"], **{k: str(v) for k, v in contact.items()}}}
+
+
+def coupang(client, step: str) -> dict:
+    """쿠팡 템플릿 하나 — 회원의 대표를 베껴 만들고 대표는 바꾸지 않는다. step = nyang-<단계>-<최소 마진>-<한도>."""
+    m = re.fullmatch(r"nyang-([a-z0-9+]+)-(\d+)-(\d+)", step)
+    tiers = price_tiers("coupang", int(m[2]), int(m[3])) if m else {}
+    if not m or m[1] not in tiers:
+        raise SpeedgoError(EXIT_USAGE, "단계는 nyang-t18-%d-%d 꼴입니다." % (PRICE_MARGIN, PRICE_CAP))
+    if not sst.parse_config(client.config_with_login())["markets"]["coupang"]["switch"]:
+        return {"status": "off", "reason": "switch_off"}
+    client.coupang, want = True, tiers[m[1]]
+    try:
+        out = prepare_ours(client, "coupang", {"title": price_title(want), **want})
+    except sap.NeedsAI as exc:
+        return {"status": "needs_ai", "reason": exc.reason}
+    return {**out, "default": False, "step": step}
 
 
 # ---- 전송 창 ----------------------------------------------------------------
@@ -418,11 +438,24 @@ def ahead(args) -> int:
     return sap.EXIT_NEEDS_AI if count.get("needs_ai") else EXIT_OK
 
 
+def first_coupang(args) -> int:
+    from nyangamo_set import app_call
+    try:
+        step = args.step or next((g["id"] for g in (app_call("GET", "api/precise/templates").get("plan") or {}).get("groups", []) if g["kind"] == "nyang"), "nyang-t18-%d-%d" % (PRICE_MARGIN, PRICE_CAP))
+        out = coupang(reader(args), step)
+    except SpeedgoError as exc:
+        sap.log(exc.message)
+        return exc.code
+    print(json.dumps({"ok": out["status"] in ("would_create", "created", "exists"), "account": login_id(), **out}, ensure_ascii=False))
+    return sap.EXIT_NEEDS_AI if out["status"] == "needs_ai" else EXIT_OK
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="스피드고 전송 템플릿 준비 · 전송 창 대조(기본 dry-run)")
-    ap.add_argument("command", choices=["ahead", "prepare", "report", "window", "check"])
+    ap.add_argument("command", choices=["ahead", "coupang", "prepare", "report", "window", "check"])
     ap.add_argument("--input", help="입력 JSON 경로 · - = stdin")
     ap.add_argument("--window", help="check: window 가 읽어 온 JSON 파일")
+    ap.add_argument("--step", default="", help="coupang: 만들 단계(안 주면 앱에 묻는다)")
     ap.add_argument("--pick", action="store_true", help="window: 그 묶음 템플릿을 고른다")
     ap.add_argument("--apply", action="store_true", help="prepare·ahead: 실제로 만든다(없으면 dry-run)")
     ap.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
@@ -436,6 +469,8 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8")
     if args.command == "ahead":
         return ahead(args)
+    if args.command == "coupang":
+        return first_coupang(args)
     if not args.input:
         ap.error("--input 에 입력 JSON 경로가 필요합니다.")
     try:

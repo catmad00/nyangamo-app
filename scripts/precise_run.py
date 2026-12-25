@@ -17,6 +17,9 @@
     press --batch B --window F        전송 창에서 읽은 값을 맞춰 보고, 맞을 때만 «눌러도 된다»를 한 번 준다. 두 번째부터는 거절한다
     sent --batch B --file F | --not-sent        마켓별 결과(F = {"markets":{…}} 또는 [{"item_nos":[…],"markets":{…}}]) · 보내지 않았음
 
+    fill --item-no N        스마트스토어에 간 상품의 속성·쇼츠를 판매자센터에서 넣는 순서와 값
+    filled --item-no N --product-no P [--attrs 재질,색상] [--skip "크기=목록에 없음"] [--shorts] | --failed "까닭"      저장한 뒤 다시 열어 본 대로
+
 🔴 전송 단추는 press 가 종료코드 0 으로 끝난 바로 다음에 한 번만 누른다. 그 밖에는 누르지 않는다.
 종료코드: 0 정상 · 2 사용법·거절 · 3 연결 실패(같은 명령 다시) · 4 로그인 실패 · 5 저장·대조 실패 · 10 지금 할 일 없음(기다림) · 14 다른 명령이 도는 중
 """
@@ -36,6 +39,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from PIL import Image  # noqa: E402
 import speedgo_batch_apply as sba  # noqa: E402
 import speedgo_mybox_edit as sme  # noqa: E402
 import speedgo_templates as tpl  # noqa: E402
@@ -51,6 +55,7 @@ FILES = {"cands": ("cands.json",), "naming": ("names.json",), "photo": ("photo.j
 NEED = {"extra": ("extra1.jpg",)}                  # 이것만 있으면 올릴 수 있다 — 나머지는 있는 만큼
 SENT = ".sent.json"                                # 이 폴더의 결과는 이미 앱에 올렸다
 SHORTS_KEEP = 14 * 86400
+EXTRA_MIN, EXTRA_SIDE = 600, 1000                  # 추가 이미지 — 옥션·G마켓이 600px 부터 받는다
 PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
 PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
 SOON = ("NETWORK_ERROR", "UPSTREAM_ERROR", "SERVER_ERROR", "BUSY", "RATE_LIMITED")      # 다시 하면 될 수 있는 실패
@@ -188,6 +193,10 @@ def todo(run) -> str:
         return lost_text(lost)
     if state["busy"] and not state["lost"]:
         raise Halt(EXIT_WAIT, "기본이 도는 중입니다 — 끝나면 이 명령을 다시 실행하세요. 정밀을 먼저 시작하지 않습니다.")
+    fill = next((i for g in view["groups"] for i in g["items"] if i.get("fill") in ("want", "doing")), None)
+    if fill:
+        return "할 일: 스마트스토어 속성·쇼츠 넣기 — %s %s\n  %s" % (fill["item_no"], fill["title"], "%s fill --item-no %s" % (ME, fill["item_no"]) if fill["fill"] == "want" else
+               "넣던 중입니다. 판매자센터에서 그 상품을 열어 들어간 것을 보고 %s filled --item-no %s …" % (ME, fill["item_no"]))
     if (view.get("auto") or {}).get("state") == "run":
         got = run.call("POST", "api/precise/auto", {})
         if got["act"] == "make":
@@ -357,6 +366,19 @@ def upload(run, path) -> str:
     return "piece:" + sha
 
 
+def square(path) -> str:
+    """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 너무 작으면 키워도 흐려 올리지 않는다."""
+    with Image.open(path) as im:
+        w, h = im.size
+        if min(w, h) < EXTRA_MIN or abs(w - h) > max(w, h) * 0.02:
+            raise Halt(EXIT_USAGE, "%s 가 %d×%d 입니다 — 한 변 %dpx 넘는 정사각으로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
+        if (w, h) == (EXTRA_SIDE, EXTRA_SIDE) and im.format == "JPEG":
+            return path
+        out = path[:-4] + "-1000.jpg"
+        im.convert("RGB").resize((EXTRA_SIDE, EXTRA_SIDE), Image.LANCZOS).save(out, "JPEG", quality=92)
+    return out
+
+
 def put(run, no, part, check=None, failed="") -> str:
     job = run.job(no)
     if part not in job["todo"]:
@@ -378,6 +400,8 @@ def put(run, no, part, check=None, failed="") -> str:
             body.update({k: data[k] for k in ("items", "count", "note", "rows") if k in data})
         elif part == "naming":
             body["name"] = names(run, job, read_json(files[0]))["final"]
+        elif part == "extra":
+            body["files"] = [upload(run, square(f)) for f in files if os.path.isfile(f)]
         elif part == "shorts":
             told = read_json(files[2]) or {}
             body.update(files=[upload(run, files[0])], cover=upload(run, files[1]), small=upload(run, files[3]), title=told.get("title", ""), color=told.get("color", ""), font_missed=told.get("font_missed", ""))
@@ -406,9 +430,9 @@ def pairs(run, data, done) -> str:
 
 
 # ---- 마이박스 저장 ---------------------------------------------------------
-def fetch(run, job, part) -> str:
+def fetch(run, job, part, name="") -> str:
     """앱에 있는 그림을 저장에 쓸 파일로 — 작업 폴더가 비었어도(새 채팅) 회원이 확인한 바로 그 그림을 쓴다."""
-    name = job[part].get("file") or ""
+    name = name or job[part].get("file") or ""
     path = os.path.join(run.root, job["item_no"], name)
     if name and not os.path.isfile(path):
         raw, i, n = b"", 0, 1
@@ -469,15 +493,19 @@ def save(run, no, item, apply) -> str:
         html = ed.open_with_login(no)
         sme.remember_form(no, html)                 # 대표이미지는 올리는 순간 바뀐다 — 원본을 먼저 남긴다
         old = sme.values_of(sme.parse_form_fields(html)).get("content", "")
+        rows = job["attrs"].get("rows") or [] if job["attrs"]["state"] == "ready" else []
+        opts, note = sme.coupang_fill(html, rows)
+        pics = (job["extra"].get("files") or [])[:4] if job["extra"]["state"] == "ready" else []
+        extra = [ed.upload_extra(no, fetch(run, job, "extra", f)) for f in pics] if apply else []
         body, image = INTRO_RE.sub("", old), None   # 앞서 저장하다 끊겼으면 세트 소개가 이미 있다 — 두 장이 되지 않게
         if apply and not job["bare"]:
             image = ed.upload_thumb(no, fetch(run, job, "photo"))
             if job["intro"].get("file"):
                 body = '<p style="text-align:center"><img src="%s" alt="%s"></p>\n' % (ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT) + body
-        res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=(plan["code"], plan["label"]), content=body if body != old else None, image_url=image),
-                      confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no})
+        res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=(plan["code"], plan["label"]), content=body if body != old else None, image_url=image, extra=extra or None, overrides=opts),
+                      confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no, *sme.EXTRA_FIELDS, *opts})
         if not apply:
-            return "미리보기: 바뀔 칸 %s (그림은 --apply 때 올립니다)" % (", ".join(c["field"] for c in res.changed) or "없음")
+            return "미리보기: 바뀔 칸 %s · 추가 이미지 %d장%s (그림은 --apply 때 올립니다)" % (", ".join(c["field"] for c in res.changed) or "없음", len(pics), " · " + note if note else "")
         if res.mismatches or no not in ed.present([no]).present:
             raise Halt(EXIT_BAD, "저장한 값이 스피드고에 그대로 남지 않았습니다: %s" % (", ".join(m["field"] for m in res.mismatches) or "마이박스 목록에 없음"))
     except sme.SpeedgoError as exc:
@@ -488,7 +516,31 @@ def save(run, no, item, apply) -> str:
             run.call("POST", "api/precise/auto", {"stop": "도매매 로그인이 풀려 보내지 못했어요. 로그인을 고친 뒤 가공내역에서 다시 보내 주세요"})
         raise Halt(EXIT_AUTH, "%s\n  만든 것은 앱에 그대로 있고 세트권을 또 쓰지 않습니다. 로그인을 고친 뒤 todo 부터 이어 갑니다." % exc.message) from None
     run.call("POST", "api/precise/saved", {"item_no": no, "name": plan["final"]})
-    return "저장했습니다. 다음은 todo."
+    return "저장했습니다(추가 이미지 %d장%s). 다음은 todo." % (len(pics), " · " + note if note else "")
+
+
+# ---- 스마트스토어 속성·쇼츠(전송 뒤) ----------------------------------------
+def fill(run, no) -> str:
+    got = run.call("POST", "api/precise/fill", {"item_no": no, "start": True})
+    film = os.path.abspath(fetch(run, {"item_no": no}, "shorts", got["shorts"])) if got["shorts"] else ""
+    rows = "\n".join("     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in got["attrs"])
+    steps = ["스피드고 전송관리(스마트스토어)에서 상품번호 %s 한 줄의 «마켓상품번호»를 적는다. 없으면 --failed." % no,
+             "스마트스토어센터 [상품 조회/수정]에서 그 번호로 찾는다. 로그인이 풀려 있거나 인증번호·보안문자가 나오면 넘어가지 말고 --failed \"스마트스토어 로그인이 필요해요\".",
+             "한 줄만 나오고 상품명이 «%s» 인지 본 뒤 [수정]. 다르면 닫고 --failed." % got["name"]]
+    if rows:
+        steps.append("속성 — 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip 에 적는다. 이미 고른 값은 두고, 짐작해 고르지 않는다.\n" + rows)
+    if film:
+        steps.append("동영상 [+ 등록] → %s → 뽑힌 컷 하나 → 제목 «%s». 이미 동영상이 있으면 또 올리지 않는다." % (film, got["name"][:20]))
+    steps += ["다른 칸(상품명·가격·옵션·상세·이미지)은 건드리지 않고 [저장하기] 한 번.", "같은 상품을 다시 열어 들어간 것만 적는다: %s filled --item-no %s --product-no <번호>%s%s" % (ME, no, " --attrs 이름,이름 [--skip \"이름=까닭\"]" if rows else "", " --shorts" if film else "")]
+    return "\n".join("%d. %s" % (i, s) for i, s in enumerate(steps, 1)) + "\n못 넣으면: %s filled --item-no %s --failed \"회원에게 보일 까닭 한 줄\" — 되풀이하지 않는다" % (ME, no)
+
+
+def filled(run, a) -> str:
+    body = {"item_no": a.item_no, "why": a.failed} if a.failed else {
+        "item_no": a.item_no, "product_no": a.product_no or "", "attrs": [n.strip() for n in (a.attrs or "").split(",") if n.strip()],
+        "skip": dict((s.split("=", 1) + [""])[:2] for s in a.skip), "shorts": a.shorts}
+    got = run.call("POST", "api/precise/fill", body)
+    return "적었습니다%s. 다음은 todo." % ("" if got["state"] == "done" else " — 앱에 «확인 필요»로 남습니다")
 
 
 # ---- 보내기 ----------------------------------------------------------------
@@ -601,6 +653,14 @@ def _parser():
     p.add_argument("--item-no", required=True)
     p.add_argument("--file")
     p.add_argument("--apply", action="store_true")
+    sub.add_parser("fill").add_argument("--item-no", required=True)
+    p = sub.add_parser("filled")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--product-no")
+    p.add_argument("--attrs")
+    p.add_argument("--skip", action="append", default=[])
+    p.add_argument("--shorts", action="store_true")
+    p.add_argument("--failed", default="")
     sub.add_parser("send").add_argument("--id", required=True)
     p = sub.add_parser("window")
     p.add_argument("--batch", required=True)
@@ -637,6 +697,10 @@ def command(run, a) -> str:
         return start(run, a.item_no, a.part)
     if a.cmd == "put":
         return put(run, a.item_no, a.part, {k: getattr(a, k) for k in ("count", "shape", "size") if getattr(a, k)}, a.failed)
+    if a.cmd == "fill":
+        return fill(run, a.item_no)
+    if a.cmd == "filled":
+        return filled(run, a)
     if a.cmd == "pairs":
         return pairs(run, _load(a.file), a.done)
     if a.cmd == "window":
