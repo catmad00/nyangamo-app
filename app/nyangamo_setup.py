@@ -4,7 +4,7 @@
 # --------------------------------------------------------------------------
 # 자동 작업 — 매일 start_time 부터 1세트씩, rest_min 쉬고, goal_sets 세트 하면 그날 끝
 #
-# 값은 미니앱 DB 에만 둔다. [피클에 예약 등록]을 누르면 피클이 이 값을 읽어 예약을 만들고,
+# 값은 미니앱 DB 에만 둔다. 예약을 켜는 단추를 누르면 피클이 이 값을 읽어 예약을 만들고 schedule/booked 로 알린다.
 # 예약 실행은 매번 GET api/schedule 로 today_done_sets·running 을 보고 돌지 말지 정한다.
 # 세트 시작·끝은 POST api/schedule/run 으로 남긴다(수동 [지금 1세트 실행]도 같은 길).
 # ⛔ start_time 을 04:30 앞으로 열지 말 것 — 피클 하루 한도가 04:00 에 초기화된다.
@@ -20,6 +20,10 @@ SCHEDULE_RUN_STALE = 20 * 60         # 마지막 start/beat 뒤 이만큼 소식
 SCHEDULE_OPEN_DAYS = 7               # 끝 보고 없는 세트를 «열린 세트»로 보는 기간 — 아주 옛 기록이 업데이트를 영원히 막지 않게
 LIVE_LOST_AFTER = 15 * 60            # 작업 화면 «신호가 끊겼어요» — 그림이 다 온 뒤 배너·상세·전송값을 만드는 동안은 명령 사이가 3분을 쉽게 넘는다(그동안은 «마지막 소식 N분 전»만) · 위 20분보다 짧게
 SCHEDULE_RUN_KEEP = 14 * 86400
+SCHEDULE_PRECISE = {"on": False, "start_time": "12:00", "lots": 3, "rest": 0}     # 정밀 예약 — 켜 두면 확인 없이 전송까지 한다(nyangamo_precise_auto.py) · lots = 하루 목표 세트(상품 3개 = 1세트) · rest = 세트 사이 쉬는 분
+SCHEDULE_PRECISE_KEEP = {"agreed": False}         # 켜면 무엇을 하는지 한 번 보고 동의했나
+BOOK_WAIT = 600                      # 보낸 뒤 이만큼(초) 등록 소식이 없으면 «등록 안 됨»
+SCHEDULE_LOTS_MAX = 5
 TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,40}$")
 
@@ -40,14 +44,11 @@ def schedule_view(row):
     """저장값 → 화면·피클이 읽는 모양. 옛 판 레코드(mode·times·interval_min)는 여기서 환산한다."""
     view = {"enabled": False, "start_time": SCHEDULE_DEFAULTS["start_time"],
             "goal_sets": SCHEDULE_DEFAULTS["goal_sets"], "rest_min": SCHEDULE_DEFAULTS["rest_min"],
-            "stored": False, "updated_at": 0, "registered": None}
+            "stored": False, "updated_at": 0}
     if row is not None:
         keys = row.keys()
         view["enabled"] = bool(row["enabled"])
         view["rest_min"] = SCHEDULE_REST_OLD
-        reg = _text(row["registered"], 20).split("|") if "registered" in keys else []
-        if len(reg) == 3 and all(reg):
-            view["registered"] = {"start_time": reg[0], "goal_sets": _int_or_none(reg[1]), "rest_min": _int_or_none(reg[2])}
         view["updated_at"] = int(row["updated_at"] or 0)
         start = _text(row["start_time"], 5).strip() if "start_time" in keys else ""
         if not _start_time_ok(start):
@@ -81,6 +82,139 @@ def schedule_view(row):
     return view
 
 
+def _booking(conn, x_user, row):
+    """피클에 걸린 예약 — 피클이 걸고 나서 알린 것만 믿는다. 옛 판이 남긴 값은 그 시각에 저절로 돈 날이 이틀 있어야 믿는다."""
+    saved = (_json(row["booking"]) if row is not None else None) or {}
+    old = _text(row["registered"], 20)[:5] if row is not None and "basic" not in saved else ""
+    if _start_time_ok(old):
+        days = conn.execute("SELECT COUNT(DISTINCT ymd) AS n FROM schedule_runs WHERE x_user=? AND (started_at + 32400) % 86400 BETWEEN ? AND ?",
+                            (x_user, _hhmm(old) * 60, _hhmm(old) * 60 + 900)).fetchone()["n"]
+        saved = {**saved, "basic": {"at": old if days >= 2 else "", "old": days < 2}}
+    return saved
+
+
+def _book_state(on, start, b):
+    """off · on(그 시각으로 걸려 있다) · wait(보냈고 소식을 기다린다) · late · fail(까닭 있음) · check(옛 판에서 켰는데 걸렸는지 모른다) · ask(보낸 적이 없다)"""
+    if not on:
+        return "off"
+    if b.get("at") == start:
+        return "on"
+    if b.get("why"):
+        return "fail"
+    if b.get("asked"):
+        return "wait" if now() - b["asked"] < BOOK_WAIT else "late"
+    return "check" if b.get("old") else "ask"
+
+
+def _book_view(conn, x_user, row, view, plan=None):
+    saved, own = _booking(conn, x_user, row), book_biz(conn, x_user)
+    out = {}
+    for key, on, start in (("basic", view["enabled"], view["start_time"]), *((("precise", plan["on"], plan["start_time"]),) if plan else ())):
+        b = saved.get(key) or {}
+        out[key] = {"state": _book_state(on, start, b), "at": b.get("at") or "", "why": b.get("why") or "", "biz": own.get(key, {}).get("name", "")}
+    return out
+
+
+def _precise_plan_view(row):
+    """정밀 예약 — 기본 예약과 함께 둘 수 있고, 시간이 겹치면 기본 세트가 끝난 뒤 이어진다(피클은 한 번에 하나만 한다)."""
+    saved = (_json(row["precise"]) if row is not None and "precise" in row.keys() else None) or {}
+    base = {**SCHEDULE_PRECISE, **SCHEDULE_PRECISE_KEEP}
+    out = {**base, **{k: saved[k] for k in base if k in saved}}
+    lock = "준비 중" if PRECISE_LOCK.get("save") or PRECISE_LOCK.get("market") else ""       # 저장·전송이 잠겨 있으면 예약은 끝까지 갈 수 없다
+    if lock:                                  # 켜도 돌지 않는 예약을 켜진 것으로 보이지 않는다
+        out.update(on=False)
+    return dict(out, lots_max=SCHEDULE_LOTS_MAX, lock=lock)
+
+
+def _precise_plan_error(new):
+    """보낸 정밀 예약 값의 오류 글 | ''."""
+    if not isinstance(new, dict) or not new or set(new) - set(SCHEDULE_PRECISE):
+        return "정밀 예약 값을 읽지 못했습니다."
+    if not isinstance(new.get("on", True), bool):
+        return "정밀 예약 값을 읽지 못했습니다."
+    if new.get("on") and (PRECISE_LOCK.get("save") or PRECISE_LOCK.get("market")):
+        return "정밀 예약은 아직 준비 중이에요."
+    if not _start_time_ok(new.get("start_time", "09:00")):
+        return "시작 시각은 04:30 이후로 정해 주세요."
+    if _int_or_none(new.get("lots", 1)) not in range(1, SCHEDULE_LOTS_MAX + 1):
+        return "하루 목표는 1~%d세트입니다." % SCHEDULE_LOTS_MAX
+    if _int_or_none(new.get("rest", 30)) not in range(0, SCHEDULE_REST_MAX + 1):
+        return "세트 사이 쉬는 시간은 0~%d분입니다." % SCHEDULE_REST_MAX
+    return ""
+
+
+# 하루 띠 — 두 예약의 길이·겹침·빈 시간. 분은 그날 0시부터 세고, 작업일이 끝나는 다음 날 04:00 은 28:00 이다(화면 띠는 24:00 을 넘는 만큼 왼쪽 끝에 잇는다).
+SCHEDULE_DAY_END = 28 * 60
+SCHEDULE_SET_MIN = 45                # 기록이 없을 때 세트 하나 — 20개 세트를 돌려 본 어림(하루 최대 세트도 이 값으로 정해 왔다)
+SCHEDULE_LOT_MIN = 60                # 기록이 없을 때 정밀 세트 하나 — 아직 끝까지 재 본 기록이 없어 넉넉히 상품마다 20분 × 3
+SCHEDULE_LOT_ITEMS = 3
+
+
+def _hhmm(text):
+    return int(text[:2]) * 60 + int(text[3:])
+
+
+def _hhmm_text(m):
+    return "%02d:%02d" % (m // 60 % 24, m % 60)
+
+
+def _up5(sec):
+    return max(5, -(-int(sec) // 300) * 5)
+
+
+def _set_minutes(conn, x_user):
+    """세트 하나(20개)의 평균 분 — 끝난 세트 기록에서. 중단한 세트·자투리·네 시간 넘게 열려 있던 것(중간에 멈춰 있던 세트)은 뺀다. (분, 잰 세트 수)"""
+    rows = conn.execute("SELECT ended_at - started_at AS sec, done_items AS n FROM schedule_runs WHERE x_user=? AND ended_at>started_at AND stop_at=0"
+                        " AND done_items>=10 AND ended_at - started_at BETWEEN 300 AND 14400 ORDER BY started_at DESC LIMIT 20", (x_user,)).fetchall()
+    return (_up5(sum(r["sec"] for r in rows) * SCHEDULE_SET_SIZE / sum(r["n"] for r in rows)), len(rows)) if rows else (SCHEDULE_SET_MIN, 0)
+
+
+def _lot_minutes(conn, x_user):
+    """정밀 세트 하나(상품 3개)의 평균 분 — 만들기로 한 것마다 잰 시간이 다 있을 때만 기록을 쓴다. (분, 잰 상품 수)"""
+    prefs, times = _precise_prefs(conn, x_user), _precise_times(conn, x_user)
+    took = [times.get(p) or (times.get("circle") if p == "photo" else None) for p in ["cands"] + [p for p in PRECISE_MAKES if prefs.get(p, True)]]
+    if not all(took):
+        return SCHEDULE_LOT_MIN, 0
+    return _up5(sum(sum(t) / len(t) for t in took) * SCHEDULE_LOT_ITEMS), min(len(t) for t in took)
+
+
+def _day_length(one, count, rest=0):
+    return one * count + rest * (count - 1)
+
+
+def _day_free(length, busy, want):
+    """want(분)에서 가장 가까운 빈 시작 시각 | ''. busy = 다른 예약의 (시작, 끝) | None."""
+    ok = [m for m in range(_hhmm(SCHEDULE_START_MIN), 24 * 60, 5)
+          if m + length <= SCHEDULE_DAY_END and not (busy and m < busy[1] and busy[0] < m + length)]
+    return _hhmm_text(min(ok, key=lambda m: (abs(m - want), m))) if ok else ""
+
+
+def schedule_day(conn, x_user, view, plan):
+    """화면의 띠와 저장할 때의 겹침 검사가 같이 쓰는 값 — 모드마다 {start, one(하나 걸리는 분), n(잰 수), count, rest, length, on, free(겹칠 때 가장 가까운 빈 시각)}."""
+    one, n = _set_minutes(conn, x_user)
+    out = {"basic": {"on": bool(view["enabled"]), "start": _hhmm(view["start_time"]), "one": one, "n": n, "count": int(view["goal_sets"]), "rest": int(view["rest_min"])}}
+    if PRECISE_SHOW:
+        one, n = _lot_minutes(conn, x_user)
+        out["precise"] = {"on": bool(plan["on"]), "start": _hhmm(plan["start_time"]), "one": one, "n": n, "count": int(plan["lots"]), "rest": int(plan["rest"])}
+    for d in out.values():
+        d["length"] = _day_length(d["one"], d["count"], d["rest"])
+    for key, d in out.items():
+        other = out.get("precise" if key == "basic" else "basic")
+        busy = (other["start"], other["start"] + other["length"]) if other and other["on"] else None
+        d["clash"] = bool(busy and d["start"] < busy[1] and busy[0] < d["start"] + d["length"])
+        d["free"] = _day_free(d["length"], busy, d["start"]) if d["clash"] else ""
+    return out
+
+
+def _day_refuse(day, key):
+    """key 예약을 그 자리에 둘 수 없는 까닭 | ''."""
+    d = day[key]
+    if not (d["on"] and d["clash"]):
+        return ""
+    name = "정밀" if key == "basic" else "기본"
+    return "그 시간에는 %s 예약이 있어요. %s" % (name, "가장 가까운 빈 시간은 %s이에요." % d["free"] if d["free"] else "빈 시간이 없어요 — 양을 줄여 주세요.")
+
+
 def schedule_progress(conn, x_user, view=None):
     """오늘(KST) 가공한 상품 수·지금 도는 중인지.
 
@@ -90,7 +224,7 @@ def schedule_progress(conn, x_user, view=None):
     """
     ymd = workday_kst()
     ts = now()
-    runs = conn.execute("SELECT ended_at, stop_at, done_items, results FROM schedule_runs WHERE x_user=? AND ymd=?"
+    runs = conn.execute("SELECT started_at, ended_at, stop_at, done_items, results FROM schedule_runs WHERE x_user=? AND ymd=?"
                         " ORDER BY started_at, rowid", (x_user, ymd)).fetchall()
     ended = sorted((r for r in runs if r["ended_at"] and r["done_items"]), key=lambda r: r["ended_at"])
     counts = [SCHEDULE_SET_SIZE if r["done_items"] < 0 else r["done_items"] for r in ended]      # 개수를 안 보낸 옛 보고 = 꽉 찬 세트
@@ -102,7 +236,7 @@ def schedule_progress(conn, x_user, view=None):
         if isinstance(totals, dict):
             items = max(items, int(_num(totals.get("sets")) or 0) * SCHEDULE_SET_SIZE)
     open_row = conn.execute(
-        "SELECT run_id, MAX(started_at, beat_at) AS seen FROM schedule_runs"
+        "SELECT run_id, started_at, MAX(started_at, beat_at) AS seen FROM schedule_runs"
         " WHERE x_user=? AND ended_at=0 AND MAX(started_at, beat_at)>?"
         " ORDER BY seen DESC LIMIT 1", (x_user, ts - SCHEDULE_RUN_STALE)).fetchone()
     unfinished = conn.execute("SELECT run_id FROM schedule_runs WHERE x_user=? AND ended_at=0 AND MAX(started_at, beat_at)>?"
@@ -119,8 +253,14 @@ def schedule_progress(conn, x_user, view=None):
         if full and not running and not stopped and not capped and items < int(view["goal_sets"]) * SCHEDULE_SET_SIZE:
             next_at = int(last_end) + int(view["rest_min"]) * 60
             resting = next_at > ts
+    starts, made = [], 0                 # 세트(상품 20개)마다 처음 시작한 때 — 작은 블록 여럿이 한 세트일 수 있다. 끝에 만드는 중인 세트가 붙는다
+    for r, n in zip(ended, counts):
+        made += n
+        starts += [r["started_at"]] * ((made - 1) // SCHEDULE_SET_SIZE + 1 - len(starts))
+    if running and len(starts) <= items // SCHEDULE_SET_SIZE:
+        starts.append(open_row["started_at"])
     told = [v for r in runs for v in (_json(r["results"]) or {}).values() if isinstance(v, list) and v]     # queue/finish 의 상품별 결과
-    return {"date": ymd, "today_done_sets": items // SCHEDULE_SET_SIZE, "today_done_items": items,
+    return {"date": ymd, "today_done_sets": items // SCHEDULE_SET_SIZE, "today_done_items": items, "today_starts": starts,
             "today_ban": sum(1 for v in told if len(v) > 1 and v[1] == "banned"),
             "today_failed": sum(1 for v in told if v[0] == "failed"),
             "today_runs": len(runs), "capped": capped,
@@ -134,10 +274,15 @@ def schedule_progress(conn, x_user, view=None):
 def _schedule_body(conn, x_user, row):
     view = schedule_view(row)
     prog = schedule_progress(conn, x_user, view)
-    view.update(today_done_sets=prog["today_done_sets"], today_done_items=prog["today_done_items"],
+    view.update(today_done_sets=prog["today_done_sets"], today_done_items=prog["today_done_items"], today_starts=prog["today_starts"],
                 today_ban=prog["today_ban"], today_failed=prog["today_failed"],
-                capped=prog["capped"], running=prog["running"],
+                capped=prog["capped"], stopped=prog["stopped"], running=prog["running"],
                 resting=prog["resting"], next_at=prog["next_at"])
+    if PRECISE_SHOW:
+        basic = prog["running"] or prog["resting"]
+        view["precise"] = dict(_precise_plan_view(row), wait="기본 세트가 끝나면 이어서 해요" if basic else "", **auto_today(conn, x_user))
+    view["day"] = schedule_day(conn, x_user, view, view.get("precise"))
+    view["book"] = _book_view(conn, x_user, row, view, view.get("precise"))
     return view, prog
 
 
@@ -212,10 +357,32 @@ def schedule_save():
             field = ("start_time" if "시작 시각" in err else "goal_sets" if "하루 목표" in err
                      else "rest_min" if "휴식" in err else None)
             return jsonify(ok=False, code="BAD_REQUEST", error=err, field=field), 400
+        plan, asked, was = _precise_plan_view(row), [], _books_on(conn, x_user)
+        if {"start_time", "goal_sets", "rest_min"} & set(data) or data.get("enabled") is True:
+            asked.append("basic")
+        if PRECISE_SHOW and "precise" in data:
+            err = _precise_plan_error(data["precise"])
+            if err:
+                return jsonify(ok=False, code="BAD_REQUEST", error=err, field="precise"), 400
+            plan.update(data["precise"])
+            plan.update(lots=int(plan["lots"]), rest=int(plan["rest"]), agreed=plan["agreed"] or plan["on"])
+            if {"start_time", "lots", "rest"} & set(data["precise"]) or data["precise"].get("on") is True:
+                asked.append("precise")
+        day = schedule_day(conn, x_user, view, plan)
+        for key in asked:                       # 두 예약은 같은 시간에 둘 수 없다 — 시간을 바꾸거나 켤 때만 본다(끄기·등록은 막지 않는다)
+            err = _day_refuse(day, key)
+            if err:
+                return jsonify(ok=False, code="TIME_TAKEN", error=err, field="start_time" if key == "basic" else "precise", mode=key, free=day[key]["free"]), 409
         _schedule_write(conn, x_user, view, now())
-        if data.get("registered") is True:      # [피클에 예약 등록]을 눌렀다 — 그때 저장돼 있던 값을 남긴다(화면 «예약: … ✓»)
-            conn.execute("UPDATE loop_schedule SET registered=? WHERE x_user=?",
-                         ("%s|%d|%d" % (view["start_time"], int(view["goal_sets"]), int(view["rest_min"])), x_user))
+        if PRECISE_SHOW:
+            conn.execute("UPDATE loop_schedule SET precise=? WHERE x_user=?", (json.dumps({k: plan[k] for k in (*SCHEDULE_PRECISE, *SCHEDULE_PRECISE_KEEP)}), x_user))
+        own = book_biz(conn, x_user)
+        if own and any(k not in was or k not in _books_on(conn, x_user) for k in own):      # 끈 예약의 주인은 잊는다 — 다시 켜면 대표의 것이다
+            book_biz_save(conn, x_user, {k: b for k, b in own.items() if k in was and k in _books_on(conn, x_user)})
+        if data.get("send") in ("basic", "precise"):      # 회원이 피클에 보내는 단추를 눌렀다 — 걸렸는지는 피클이 schedule/booked 로 알린다
+            saved = _booking(conn, x_user, conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone())
+            saved[data["send"]] = {"at": (saved.get(data["send"]) or {}).get("at") or "", "asked": now()}
+            _booking_save(conn, x_user, saved)
         conn.commit()
         saved = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
         view, prog = _schedule_body(conn, x_user, saved)
@@ -225,11 +392,45 @@ def schedule_save():
         conn.close()
 
 
+def _booking_save(conn, x_user, saved):
+    saved = {k: b for k, b in saved.items() if not b.get("old")}
+    conn.execute("UPDATE loop_schedule SET booking=? WHERE x_user=?", (json.dumps(saved, ensure_ascii=False), x_user))
+
+
+@app.post("/api/schedule/booked")
+def schedule_booked():
+    """피클만 — 예약을 실제로 건 뒤 {basic?: "HH:MM", precise?: "HH:MM"}, 못 걸었으면 {fail: 까닭}. 화면은 이 소식이 온 예약만 켜짐으로 보인다."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user or not via_token:
+            return jsonify(ok=False, code="FORBIDDEN", error="피클만 할 수 있습니다."), 403
+        row = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
+        done, why = {k: data[k] for k in ("basic", "precise") if k in data}, _text(data.get("fail"), 120).strip()
+        if row is None or not (done or why) or not all(isinstance(t, str) and _start_time_ok(t) for t in done.values()):
+            return jsonify(ok=False, code="BAD_REQUEST", error="건 예약의 시각(HH:MM)이나 못 건 까닭이 필요합니다."), 400
+        saved, view = _booking(conn, x_user, row), _schedule_body(conn, x_user, row)[0]
+        for key, at in done.items():
+            saved[key] = {"at": at}
+        for key in [k for k, b in view["book"].items() if why and k not in done and b["state"] not in ("off", "on")]:
+            saved[key] = {"at": (saved.get(key) or {}).get("at") or "", "why": why}
+        _booking_save(conn, x_user, saved)
+        conn.commit()
+        view, _prog = _schedule_body(conn, x_user, conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone())
+        return jsonify(ok=True, book=view["book"])
+    finally:
+        conn.close()
+
+
 def run_begin(conn, x_user, run_id):
     """세트 기록을 연다(있으면 그대로) — 시작 보고, 또는 시작 보고 없이 블록부터 받은 때."""
     ts = now()
     if conn.execute("INSERT OR IGNORE INTO schedule_runs(x_user, run_id, ymd, started_at, ended_at) VALUES(?,?,?,?,0)",
                     (x_user, run_id, workday_kst(ts), ts)).rowcount:
+        if PRECISE_SHOW:
+            _precise_note(conn, x_user, "next", "")   # «정밀 끝나면 기본» 예약이 이루어졌다
         conn.commit()                                 # 라이브 신호가 실패해도 세트 기록은 남게 먼저
         live_record_quiet(conn, x_user, "queue")      # 새 세트 → 라이브 라인을 대기열부터
 
@@ -268,6 +469,9 @@ def schedule_run_report():
     try:
         if not rate_ok(conn, x_user, "schedule_run", 120, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        wait = precise_blocks(conn, x_user, run_id) if phase != "end" else ""
+        if wait:
+            return jsonify(ok=False, code="PRECISE_BUSY", error=wait), 409
         ts = now()
         ymd = workday_kst(ts)
         conn.execute("DELETE FROM schedule_runs WHERE x_user=? AND started_at<?",
@@ -292,11 +496,14 @@ def schedule_run_report():
                          (done_items, x_user, run_id))
         conn.commit()
         stop = conn.execute("SELECT stop_at FROM schedule_runs WHERE x_user=? AND run_id=?",
-                            (x_user, run_id)).fetchone()["stop_at"] > 0
+                            (x_user, run_id)).fetchone()["stop_at"] > 0 or precise_passed(conn, x_user, run_id)
         row = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
         view, prog = _schedule_body(conn, x_user, row)
+        if phase == "end":
+            send_state_sync(conn, x_user)                 # 보관·확인 대기까지 — 못 알려도 세트 끝은 그대로다
         return jsonify(ok=True, run_id=run_id, phase=phase, stop=stop, schedule=view, progress=prog,
-                       today_done_sets=prog["today_done_sets"], running=prog["running"])
+                       today_done_sets=prog["today_done_sets"], running=prog["running"],
+                       **({"then": precise_turn(conn, x_user)} if phase == "end" and PRECISE_SHOW else {}))
     finally:
         conn.close()
 
@@ -306,19 +513,23 @@ def schedule_run_report():
 #
 # use_flow: 썸네일 생성 엔진. 켜져 있으면(기본) Flow 로 먼저 만들고 생성 오류·차단일 때만
 #   자체 AI(피클 `images` / 뮤즈 자체 생성)로 넘어간다. 꺼져 있으면 처음부터 자체 AI.
-# name_src_bytes · name_out_bytes: 원본상품명 입력 / 생성상품명 상한(EUC-KR byte, _euc_bytes 와 같은 셈)
-# ban_filter: 금칙어 제거 단계(기본 켬)
+# name_src_bytes · name_out_bytes · ban_filter · precise_rate · precise_add: 화면에서 뺀 값 — 읽는 곳에는 늘 SETTINGS_FIXED 를 준다(옛 DB 의 값은 지우지 않는다)
 # banner_style · banner_font · banner_color: 상단 배너 테마·헤드라인 폰트·강조색(카피는 늘 AI 가 상품마다 쓴다)
 # auto_send: 가공 완료 후 마켓 자동 전송(기본 끔 = 사용자 검수 후 [선택 전송]) — 켜면 curation/log 가 필수값이
 #   다 찬 기록을 바로 전송 대기로 올린다
-# gift_auto_send: 자동 전송일 때 «같은 타겟» 사은품 상품도 확인 없이 보내기(기본 끔 = 남겨 두고 사용자가 [선택 전송])
+# gift_auto_send: 자동 전송일 때 «같은 타겟» 추가 상품 상품도 확인 없이 보내기 — 따로 고르는 칸은 없고 auto_send 를 켜고 끌 때 같이 바뀐다.
+#   예전에 자동 전송만 켜 둔 회원은 다시 켤 때까지 지금처럼 남겨 둔다(모르는 새 전송되지 않게)
 # gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
 # strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
-# precise_rate · precise_add · precise_ratio: 정밀모드 가격(배수·추가금액·서브 상한 %) — 일반 가공에는 쓰지 않는다(nyangamo_gift.py)
+# min_margin: 최소 마진(%) — 수수료·배송비·상품값·추가 상품 값을 모두 뺀 실제 남는 돈. 추가 상품 값의 한도는 기본도 정밀도 이것 하나로 정한다(nyangamo_gift.py)
+# old_way(보내기만): 🔴 최소 마진을 직접 저장한 회원 = 새 방식 전부 · 이 설정이 생기기 전부터 쓰던 회원이 아직 저장하지 않았으면 = 기본모드는 예전 판 그대로
+#   (추가 상품의 한도 = 판매가 비율·최대 금액, 세트 안에서 고르기, 서버의 값을 바꾸지 않기, 전송도 예전 순서). 새 회원은 처음부터 새 방식
+# margin_cap: 비싼 상품 마진 한도(원) — 남길 돈은 최소 마진 %와 이 값 중 작은 쪽
+# nyang_price: 냥아모 권장가격으로 보낸다(처음 켬). 이 설정이 생기기 전부터 쓰던 회원은 꺼 두고 한 번 묻는다(nyang_ask)
 # name_prompt_id: 화면 «쓸 프롬프트»에서 고른 상품명 프롬프트 id(비면 기본 v1.3) — 세트가 `nyangamo_set.py name-prompt` 로
 #   본문을 받는다(AI 토큰 · 미니앱은 id 만 들고 본문은 보지 않는다)
 #   GET  api/load · api/schedule · api/settings → settings.{위 값들}
-#   POST api/settings  {"use_flow": false, "name_src_bytes": 40, ...}  보낸 것만 바꾼다
+#   POST api/settings  {"use_flow": false, "min_margin": 30, ...}  보낸 것만 바꾼다
 # --------------------------------------------------------------------------
 # 테마 스펙은 guides/speedgo-curation-rules.md «상단 배너 테마 스펙» 표(미리보기 CSS 도 같은 값)
 BANNER_STYLES = ("ai_auto", "premium_dark", "clean_white", "color_block", "split", "soft_pastel", "sale_bold")
@@ -330,13 +541,16 @@ BANNER_FONTS = ("Pretendard", "Black Han Sans", "Do Hyeon", "Jua", "Hahmlet", "G
 GIFT_PHOTO_SIZES = ("normal", "large", "xlarge")
 GIFT_PHOTO_SPOTS = ("tr", "tl", "br", "bl")
 GIFT_PHOTO_THEMES = ("basic", "square", "ring", "black")
-SETTINGS_DEFAULTS = {"use_flow": True, "name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True,
+SETTINGS_FIXED = {"name_src_bytes": 50, "name_out_bytes": 60, "ban_filter": True, "precise_rate": 3.0, "precise_add": 1000}
+SETTINGS_GONE = set(SETTINGS_FIXED) | {"gift_auto_send"}          # 옛 화면이 보내도 오류 없이 무시한다
+SETTINGS_DEFAULTS = {"use_flow": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
                      "banner_color": "auto", "auto_send": False, "gift_auto_send": False, "strip_supplier_top_banner": True,
                      "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic", "name_prompt_id": "",
-                     "precise_rate": 3.0, "precise_add": 1000, "precise_ratio": 25}
-PRECISE_SHOW = os.environ.get("NYANGAMO_PRECISE") == "1"      # 정밀모드 칸은 PC 미리보기에서만 보인다 — 1개 시험 전송 전(docs/precise-send-test.md)
-PRECISE_RATES, PRECISE_ADDS, PRECISE_RATIO_MAX = (2.0, 4.0), (500, 1000), 25
+                     "min_margin": 25, "margin_cap": 200000, "nyang_price": True}
+PRECISE_SHOW = os.environ.get("NYANGAMO_PRECISE") != "0"      # 정밀모드 칸(0 = 숨김) · 마켓 전송은 서버 스위치로도 끌 수 있다
+MARGIN_RANGE = (5, 40)
+MARGIN_CAPS = (50000, 1000000, 10000)      # 가장 작은 값 · 가장 큰 값 · 단위
 NAME_PROMPT_RE = re.compile(r"^(?:[A-Za-z0-9_.-]{1,64})?$")      # 냥허브 프롬프트 id(nyangamo_sets PROMPT_ID_RE 와 같은 모양) · '' = 기본
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
@@ -373,40 +587,29 @@ def _bool_or_none(value):
     return None
 
 
-def _bytes_or_none(value):
+def _between(value, low, top, step=1):
+    """low~top 안의 정수(step 단위) — 못 읽거나 벗어나면 None."""
     num = _setup_float(value)
-    return int(num) if num is not None and num == int(num) and 20 <= num <= 100 else None
-
-
-def _between(value, low, top, digits=0):
-    """low~top 안의 수(소수 digits 자리까지) — 못 읽거나 벗어나면 None."""
-    num = _setup_float(value)
-    if num is None or not low <= num <= top or abs(num - round(num, digits)) > 1e-6:
-        return None
-    return round(num, digits) if digits else int(round(num))
+    return int(num) if num is not None and low <= num <= top and num == int(num) and int(num) % step == 0 else None
 
 
 # 필드 → (읽기, 틀렸을 때 안내). 읽기가 None 을 돌려주면 그 필드는 거절한다.
 SETTINGS_FIELDS = {
-    "use_flow": (_bool_or_none, "Google Flow 사용은 켜기/끄기(true/false)입니다."),
-    "name_src_bytes": (_bytes_or_none, "원본상품명 byte 는 20~100 정수입니다."),
-    "name_out_bytes": (_bytes_or_none, "생성상품명 byte 는 20~100 정수입니다."),
-    "ban_filter": (_bool_or_none, "금칙어 제거는 켜기/끄기(true/false)입니다."),
+    "use_flow": (_bool_or_none, "Google Flow 로 그리기는 켜기/끄기(true/false)입니다."),
     "banner_style": (lambda v: v if v in BANNER_STYLES else BANNER_STYLE_OLD.get(v) if isinstance(v, str) else None,
                      "배너 테마를 목록에서 골라 주세요."),
     "banner_font": (lambda v: v if v in BANNER_FONTS else None, "배너 폰트를 목록에서 골라 주세요."),
     "banner_color": (banner_color_of, "강조 컬러는 auto(자동) 또는 #RRGGBB 입니다."),
     "auto_send": (_bool_or_none, "가공 완료 후 마켓 자동 전송은 켜기/끄기(true/false)입니다."),
-    "gift_auto_send": (_bool_or_none, "사은품 상품 바로 전송은 켜기/끄기(true/false)입니다."),
     "strip_supplier_top_banner": (_bool_or_none, "공급사 홍보 배너 빼기는 켜기/끄기(true/false)입니다."),
     "gift_photo_size": (lambda v: v if v in GIFT_PHOTO_SIZES else None, "추가 상품 사진 크기를 목록에서 골라 주세요."),
     "gift_photo_pos": (lambda v: v if v in GIFT_PHOTO_SPOTS else None, "추가 상품 사진 자리를 네 귀퉁이에서 골라 주세요."),
     "gift_photo_theme": (lambda v: v if v in GIFT_PHOTO_THEMES else None, "추가 상품 사진 테마를 목록에서 골라 주세요."),
     "name_prompt_id": (lambda v: "" if v is None else v.strip() if isinstance(v, str) and NAME_PROMPT_RE.match(v.strip()) else None,
                        "상품명 프롬프트를 목록에서 골라 주세요."),
-    "precise_rate": (lambda v: _between(v, *PRECISE_RATES, digits=1), "정밀모드 배수는 2.0~4.0 입니다."),
-    "precise_add": (lambda v: _between(v, *PRECISE_ADDS), "정밀모드 추가금액은 500~1,000원입니다."),
-    "precise_ratio": (lambda v: _between(v, 0, PRECISE_RATIO_MAX), "정밀모드 서브 상한은 0~25% 입니다."),
+    "min_margin": (lambda v: _between(v, *MARGIN_RANGE), "최소 마진은 5~40% 입니다."),
+    "margin_cap": (lambda v: _between(v, *MARGIN_CAPS), "비싼 상품 마진 한도는 5만~100만 원, 1만 원 단위입니다."),
+    "nyang_price": (_bool_or_none, "냥아모 권장가격은 켜기/끄기(true/false)입니다."),
 }
 
 
@@ -415,13 +618,18 @@ def _settings_values(row):
     if row is not None:
         for name in SETTINGS_DEFAULTS:
             out[name] = bool(row[name]) if isinstance(SETTINGS_DEFAULTS[name], bool) else row[name]
+    out.update(SETTINGS_FIXED)
+    if row is not None and not row["margin_set"]:              # 예전 방식 회원 — 화면에서 뺀 값도 저장해 둔 그대로
+        out.update(name_src_bytes=int(row["name_src_bytes"]), name_out_bytes=int(row["name_out_bytes"]), ban_filter=bool(row["ban_filter"]))
+    if not PRECISE_SHOW:
+        out["nyang_price"] = False                             # 1개 시험 전송 전 — 실제 전송에는 쓰지 않는다
     return out
 
 
 def settings_view(row):
     """화면·자동 루프가 함께 읽는 모양. engine 은 «무엇으로 먼저 만드는지»다."""
     out = _settings_values(row)
-    out.update(precise_show=PRECISE_SHOW, engine="flow_first" if out["use_flow"] else "pickle_first",
+    out.update(old_way=row is not None and not row["margin_set"], nyang_ask=PRECISE_SHOW and row is not None and not row["nyang_asked"] and not row["nyang_price"], precise_show=PRECISE_SHOW, order_key_show=ORDER_KEY_SHOW, engine="flow_first" if out["use_flow"] else "pickle_first",
                # Flow 로 먼저 만들 때만 대체가 있다(꺼져 있으면 이미 자체 AI 다).
                fallback="pickle" if out["use_flow"] else None,
                updated_at=0 if row is None else int(row["updated_at"] or 0))
@@ -438,7 +646,7 @@ def _settings_write(conn, x_user, values, updated):
     """values(이미 검사한 필드 일부)만 쓴다 — 동시에 온 다른 저장의 필드는 건드리지 않는다(읽고 통째로 덮어쓰기 금지)."""
     first = dict(SETTINGS_DEFAULTS, **values)
     names = list(SETTINGS_DEFAULTS)
-    conn.execute("INSERT INTO app_settings(x_user, updated_at, %s) VALUES(?,?%s) ON CONFLICT(x_user) DO UPDATE SET %s"
+    conn.execute("INSERT INTO app_settings(x_user, updated_at, margin_set, nyang_asked, %s) VALUES(?,?,1,1%s) ON CONFLICT(x_user) DO UPDATE SET %s"
                  % (", ".join(names), ",?" * len(names), ", ".join("%s=excluded.%s" % (n, n) for n in ["updated_at"] + list(values))),
                  [x_user, updated] + [int(first[n]) if isinstance(first[n], bool) else first[n] for n in names])
 
@@ -464,7 +672,7 @@ def settings_save():
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
-    if not set(SETTINGS_FIELDS) & set(data):
+    if not (set(SETTINGS_FIELDS) | SETTINGS_GONE) & set(data):
         return jsonify(ok=False, code="BAD_REQUEST", error="바꿀 설정이 없습니다."), 400
     values = {}
     for name, (read, msg) in SETTINGS_FIELDS.items():
@@ -474,7 +682,19 @@ def settings_save():
                 return jsonify(ok=False, code="BAD_REQUEST", field=name, error=msg), 400
     conn = db()
     try:
-        _settings_write(conn, x_user, values, now())
+        if not PRECISE_SHOW:
+            values.pop("nyang_price", None)                    # 아직 안 보이는 칸
+        if "auto_send" in values:
+            values["gift_auto_send"] = values["auto_send"]
+        if values:
+            _settings_write(conn, x_user, values, now())
+        if "nyang_price" in values:
+            conn.execute("UPDATE app_settings SET nyang_asked=1 WHERE x_user=?", (x_user,))
+        if "min_margin" in values or values.get("nyang_price"):     # 권장가격은 최소 마진으로 셈한다 — 켜는 것도 정한 것이다
+            conn.execute("UPDATE app_settings SET margin_set=1 WHERE x_user=?", (x_user,))
+        if {"min_margin", "margin_cap", "nyang_price"} & set(values):       # 한도가 바뀌면 «줄 만한 것 없음»도 다시 본다(묶음배송 불가는 그대로)
+            conn.execute("DELETE FROM gift_fit WHERE x_user=? AND kind='none'", (x_user,))
+            conn.execute("DELETE FROM gift_cache WHERE x_user=? AND cache_key='settings'", (x_user,))      # 다음에 설정을 읽을 때 서버에도 적는다
         conn.commit()
         return jsonify(ok=True, settings=settings_view(_settings_row(conn, x_user)))
     finally:
@@ -555,7 +775,7 @@ def _setup_tpl_default(raw):
         return None
     return {"rate": round(rate, 2), "add_price": _setup_count(raw.get("add_price")),
             "del_price": _setup_count(raw.get("del_price")),
-            "discount": _setup_discount(raw.get("discount"))}
+            "discount": _setup_discount(raw.get("discount")), "free": _setup_flag(raw.get("free"))}
 
 
 def _setup_market(key, label, raw):
@@ -613,8 +833,8 @@ def _setup_apply_merge(state, apply):
             continue
         reason = r.get("reason") if isinstance(r.get("reason"), str) and SETUP_REASON_RE.match(r["reason"]) \
             else "apply_" + r["status"]
-        text = "스피드고에 적힌 판매자와 다른 계정이라 저장하지 않았어요" if reason == "other_seller" \
-            else "%s 에서 사람 확인 필요 (%s)" % (cmd, reason)
+        text = {"other_seller": "스피드고에 적힌 판매자와 다른 계정이라 저장하지 않았어요",
+                "choose_default": "쓰시던 템플릿 중 하나를 스피드고에서 «대표»로 정해 주세요"}.get(reason) or "%s 에서 사람 확인 필요 (%s)" % (cmd, reason)
         m.update(status="needs_human", reason=reason, reason_text=text[:80])
     state["summary"] = {s: sum(1 for m in state["markets"] if m["status"] == s) for s in SETUP_STATUSES}
 
@@ -778,14 +998,21 @@ def setup_report():
         if "apply" in data:
             _setup_apply_merge(state, data.get("apply"))
         state["reported_at"] = now()
+        domeme_id = data.get("domeme_id")
+        if isinstance(domeme_id, str) and DOMEME_ID_RE.match(domeme_id):     # 점검한 스피드고의 주인 — 사업자를 여기에 맞춘다
+            other = biz_other_main(conn, x_user, domeme_id)
+            if other:
+                return other
+            busy = biz_busy(conn, x_user, domeme_id)
+            if busy:
+                return jsonify(ok=False, code="ACCOUNT_BUSY", error=busy), 409
+            save_biz_account(conn, x_user, domeme_id)                         # 계정이 바뀌었으면 앞 계정의 점검값을 먼저 비운다
+            connect_biz(conn, x_user, domeme_id)                              # 못 닿으면 화면이 사업자를 읽을 때 다시 한다
         row = _setup_row(conn, x_user)
         prev = (_json(row["state_json"]) if row else None) or {}
         if prev.get("stage"):
             state["stage"] = prev["stage"]
         _setup_write(conn, x_user, state=state)
-        domeme_id = data.get("domeme_id")
-        if isinstance(domeme_id, str) and DOMEME_ID_RE.match(domeme_id):     # 점검한 스피드고의 주인 — 사업자를 여기에 맞춘다
-            save_biz_account(conn, x_user, domeme_id)
         return jsonify(setup_view(_setup_row(conn, x_user)))
     finally:
         conn.close()
@@ -1490,7 +1717,7 @@ def live_run_view(conn, x_user):
         results = {}
     results = results if isinstance(results, dict) else {}
     skips, nos = run_skips(run), _json(run["nos"]) or []
-    # 카드 결과 = 사은품으로 건너뛴 블록 상품(완료 보고 전에도 «건너뜀·사은품») + 완료 보고
+    # 카드 결과 = 추가 상품으로 건너뛴 블록 상품(완료 보고 전에도 «건너뜀·추가 상품») + 완료 보고
     marks = dict({no: ["excluded", why, ""] for no, why in skips.items() if no in nos}, **results)
     if marks:                                            # 완료 보고(finish)에 온 상품별 결과를 카드에도 — 신호가 없던 상품은 카드를 더한다
         known = {i["item_no"] for i in items}
@@ -1524,8 +1751,8 @@ def live_run_view(conn, x_user):
 
 
 def _live_skipped(skips, results, nos, total):
-    """«작업 17/20 · 건너뜀 3 — 사은품 1 · 품절 1 · 이미 전송 1» — 칸(cell) = 받은 블록 + 서버가 칸에서 뺀 것.
-    건너뜀 = 칸에서 뺀 것 ∪ 사은품 ∪ 완료 보고의 제외(한 상품은 한 번만 · 앞의 사유가 이긴다). 없으면 None."""
+    """«작업 17/20 · 건너뜀 3 — 추가 상품 1 · 품절 1 · 이미 전송 1» — 칸(cell) = 받은 블록 + 서버가 칸에서 뺀 것.
+    건너뜀 = 칸에서 뺀 것 ∪ 추가 상품 ∪ 완료 보고의 제외(한 상품은 한 번만 · 앞의 사유가 이긴다). 없으면 None."""
     why = dict(skips)
     for no, v in results.items():
         if isinstance(v, list) and v and v[0] == "excluded":
@@ -1590,7 +1817,7 @@ def live_view(conn, x_user):
     avg = {k: int(sum(spans[k]) / len(spans[k])) if spans.get(k) else v for k, v in LIVE_AVG_DEFAULT.items()}
     return {"ok": True, "live": cur, "run": live_run_view(conn, x_user), "today": _live_today(conn, x_user),
             "avg": avg, "idle_after": LIVE_IDLE_SEC, "now": ts,
-            "sending": send_summary(conn, x_user)}
+            "sending": send_summary(conn, x_user), "pairing": pairing_view(conn, x_user), **({"precise": precise_bar(conn, x_user)} if PRECISE_SHOW else {})}
 
 
 @app.get("/api/live")
@@ -1600,7 +1827,9 @@ def live_get():
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
     conn = db()
     try:
-        return jsonify(live_view(conn, x_user))
+        body = live_view(conn, x_user)
+        conn.commit()
+        return jsonify(body)
     finally:
         conn.close()
 
@@ -1664,7 +1893,7 @@ def live_post():
         elif stage:
             _live_item_signal(conn, x_user, run, data)
         conn.commit()
-        return jsonify(ok=True, stop=bool(run and run["stop_at"]))
+        return jsonify(ok=True, stop=bool(run and (run["stop_at"] or precise_passed(conn, x_user, run["run_id"]))))
     finally:
         conn.close()
 
@@ -1722,7 +1951,7 @@ def curation_img(name):
 #   POST api/import {schema, app_settings, schedules, curation_logs}
 #
 # 비밀값(API 토큰·도매꾹 계정·쿠키·세션·연락처)은 스냅샷에 넣지 않는다 — 가공 기록과
-# use_flow·예약 설정, 사은품 여부·요약만 담는다. 스냅샷 안의 x_user 는 무시하고 늘
+# use_flow·예약 설정, 추가 상품 여부·요약만 담는다. 스냅샷 안의 x_user 는 무시하고 늘
 # 이 요청의 사용자(X-User / 뮤즈 세션)에게 적재한다(남의 키로 쓰이지 않게).
 # --------------------------------------------------------------------------
 STATE_SCHEMA = "nyangamo-state/1"
@@ -1986,6 +2215,8 @@ def _snapshot_settings(conn, x_user, snap, ts):
     # 틀린 값은 그 필드만 기존 값 유지 · 읽을 수 있는 필드가 하나도 없으면 심지 않는다
     values = {name: read(raw[name]) for name, (read, _msg) in SETTINGS_FIELDS.items() if name in raw}
     values = {name: v for name, v in values.items() if v is not None}
+    if "auto_send" in values:                                  # 남겨 두고 확인하던 회원은 옮긴 뒤에도 그대로
+        values["gift_auto_send"] = bool(values["auto_send"] and _bool_or_none(raw.get("gift_auto_send")))
     if not values or _snapshot_older(raw, _settings_row(conn, x_user)):
         return 0
     _settings_write(conn, x_user, values, _epoch(raw.get("updated_at")) or ts)

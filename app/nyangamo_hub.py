@@ -2,23 +2,21 @@
 # (피클 미니앱 업로드가 파일당 약 256KB 라 기능별로 나눈다.)
 
 # ==========================================================================
-# 2차 — 사업자 · 도매매 키워드 소싱 · 자동 발주 설정 · 사은품 규칙
+# 2차 — 사업자 · 도매매 키워드 소싱 · 자동 발주 설정 · 추가 상품 규칙
 #
 # 계약: biz_list · domea_sourcing · supplier_quick_add ·
 # supplier_queue_list · order_owner · order_settings · gift_supplier_* · gift_pick ·
 # gift_pick_clear. 서버가 아직 이 기능을 안 올렸으면(features false 또는
 # UNKNOWN_ACTION/404) 크래시 없이 {ok:false, feature_pending:true} 로 답한다.
-# order_verify · order_report · gift_order 는 예약 실행(피클 AI)이 직접 부르는 몫이라
-# 미니앱 라우트를 두지 않는다(계약서에만 기록).
 # ==========================================================================
 SOURCING_SIZE = 20          # domea_sourcing 은 20개 단위
 DOMEME_ID_RE = re.compile(r"^[A-Za-z0-9._@-]{2,64}$")
 BIZ_TTL = 300               # 사업자 목록
 SOURCING_TTL = 300          # 도매매 검색 결과(서버도 5분 캐시)
-GIFT_TTL = 60               # 공급사 사은품 목록
-GIFT_CAND_TTL = 600         # 공급사별 사은품 후보(세트 하나가 같이 쓴다)
+GIFT_TTL = 60               # 공급사 추가 상품 목록
+GIFT_CAND_TTL = 600         # 공급사별 추가 상품 후보(세트 하나가 같이 쓴다)
 GIFT_PROMPT_MAX, GIFT_PROMPT_NAME = 40, 24    # AI 에 넘기는 후보 줄 수 · 이름 글자 수
-GIFT_SUPPLIERS_MAX = 200         # 사업자당 공급사 사은품 상한(서버와 같음)
+GIFT_SUPPLIERS_MAX = 200         # 사업자당 공급사 추가 상품 상한(서버와 같음)
 QUICK_ADD_PER_MIN = 10      # supplier_quick_add 분당 상한(계약)
 
 PENDING_CODES = {"UNKNOWN_ACTION", "BAD_ACTION", "NOT_IMPLEMENTED", "FEATURE_DISABLED",
@@ -29,18 +27,19 @@ ERROR_NUMBERS = ("need", "have", "need_items", "free_sets", "free_items", "items
 
 ERROR_STATUS = {
     "FORBIDDEN_BIZ": 403, "BIZ_NOT_FOUND": 403,
+    "BIZ_EMPTY_SAME_NAME": 409, "BIZ_OTHER_ACCOUNT": 409, "DOMEME_DUP": 409, "BIZ_HAS_RECORDS": 409, "BIZ_ACCOUNT": 409, "BIZ_NO_ACCOUNT": 409,
     # 2차 최종 계약: 앱에서 올리기·자동 켜기는 웹 전용 → 403 WEB_ONLY
     "WEB_ONLY": 403,
     "DUPLICATE": 409, "DAILY_CAP": 409, "DOMEGGOOK_KEY_REQUIRED": 409,
     # 대기열 조작: 순서·칸이 그사이 바뀜 / 다른 PC 작업 중 / 그 항목 없음
-    "CONFLICT": 409, "CELL_ACTIVE": 409, "NOT_ENABLED": 409, "NOT_FOUND": 404,
+    "CONFLICT": 409, "CELL_ACTIVE": 409, "NOT_ENABLED": 409, "NOT_FOUND": 404, "NOTHING_FAILED": 409,
     "BAD_INPUT": 400, "BAD_MARKET": 400, "BAD_RECEIVER": 400,
     "RATE_LIMITED": 429, "TOO_MANY_REQUESTS": 429,
     # 도매매 베스트100 · 공급사 상품
     "DOMEME_UNAVAILABLE": 503,
     "BAD_REQUEST": 400, "BAD_VERSION": 400, "INVALID_PARAM": 400,
     "CAPS_REQUIRED": 400, "GIFT_RULE_LIMIT": 409, "RULE_EXISTS": 409,
-    # 공급사 사은품(gift_supplier_*) — 사은품 상품 품절·못 씀 / 도매매 읽기 실패 / 사업자당 상한
+    # 공급사 추가 상품(gift_supplier_*) — 추가 상품 품절·못 씀 / 도매매 읽기 실패 / 사업자당 상한
     "GIFT_GONE": 409, "GIFT_UNUSABLE": 409, "GIFT_RULES_FULL": 409, "ITEM_READ_FAILED": 502,
 }
 
@@ -52,6 +51,7 @@ SECOND_MESSAGES = {
     "DUPLICATE": "이미 발주된 주문입니다.",
     "CELL_ACTIVE": "다른 PC에서 이 칸을 작업 중입니다. 그쪽이 끝난 뒤 다시 시도해 주세요.",
     "CONFLICT": "목록이 그사이 바뀌었습니다. 새로 고친 뒤 다시 시도해 주세요.",
+    "NOTHING_FAILED": "다시 할 상품이 없어요.",
     "NOT_FOUND": "대기열에서 그 항목을 찾지 못했습니다. 목록을 새로 고쳐 주세요.",
     "NOT_ENABLED": "이 계정은 칸 방식이 아니라 칸 조작을 쓸 수 없습니다.",
 }
@@ -60,8 +60,7 @@ FEATURE_WAIT = {
     "queue_edit": "냥허브 대기열 조작은 서버 배포 대기 중입니다. 배포되면 여기서 바로 바꿀 수 있습니다.",
     "businesses": "사업자 연동(2차)은 서버 배포 대기 중입니다. 배포되면 이 화면이 바로 열립니다.",
     "sourcing": "도매매 키워드 소싱(2차)은 서버 배포 대기 중입니다. 배포되면 여기서 바로 찾을 수 있습니다.",
-    "orders": "자동 발주 설정(2차)은 서버 배포 대기 중입니다.",
-    "gift_supplier": "공급사 사은품은 서버 배포 대기 중입니다. 배포되면 여기서 바로 정할 수 있습니다.",
+    "gift_supplier": "공급사 추가 상품은 서버 배포 대기 중입니다. 배포되면 여기서 바로 정할 수 있습니다.",
 }
 
 # 응답에 절대 싣지 않는 키(본문·자격증명 계열)
@@ -227,6 +226,10 @@ def cell_view(cell, tip_limit=200):
     version = _int_or_none(cell.get("version"))
     if version is not None:
         out["version"] = version
+    retry = cell.get("retry")
+    if isinstance(retry, dict) and (_set_count(retry.get("n")) or 0) > 0:      # 끝난 칸의 못 만든 상품 — [실패한 상품만 다시 하기]
+        out["retry"] = {"n": _set_count(retry["n"]), "free": _set_count(retry.get("free")) or 0, "charge": _set_count(retry.get("charge")) or 0,
+                        "state": retry.get("state") if retry.get("state") in ("waiting", "running") else ""}
     out = _slim(out)
     out["id"] = _id_value(cell.get("id"))          # null 이어도 남긴다 — «아직 서버 행 없음»
     return out
@@ -375,6 +378,15 @@ def error_now_text(value, limit=QUEUE_ERROR_LIMIT):
     return " ".join(value.split())[:limit]
 
 
+LIST_ORDERS = ("popular", "newest", "price_high")      # 메인 상품을 받는 순서 — 대기열 전체에 하나
+
+
+def scan_view(scan):
+    """공급사 상품 받기 진행 — 메인만 보인다. {state: waiting|scanning|ready|failed|off, main: {got, goal}}"""
+    main = scan.get("main") if isinstance(scan.get("main"), dict) else {}
+    return {"state": _text(scan.get("state"), 12), "main": {k: _int_or_none(main.get(k)) for k in ("got", "goal")}}
+
+
 def queue_view(item, tip_limit=200):
     """대기열 줄 — 화면이 실제로 쓰는 값만 남긴다(응답 경량화).
 
@@ -414,12 +426,43 @@ def queue_view(item, tip_limit=200):
     out["id"] = _id_value(item.get("id"))
     out["position"] = _int_or_none(item.get("position"))
     out["age"] = age_view(item.get("age"))
+    if isinstance(item.get("scan"), dict):       # 서버가 이 공급사 상품을 어디까지 받았나(features.supplier_scan)
+        out["scan"] = scan_view(item["scan"])
     out.setdefault("cells", [])
     out.setdefault("cell_counts", {})
     out["cell_total"] = _int_or_none(item.get("cell_total"))
+    mine = {k: v for k, v in (_counts_view(item.get("biz")) or {}).items() if k in QUEUE_BIZ_COUNTS}      # 지금 사업자의 진행(계약 §34)
+    if mine:
+        out["biz"] = mine
     if "finished" in item:                       # 이 키가 곧 «새 서버» 표시 — 거짓도 남긴다(다시 켜기·멈춘 칸 다시 하기를 보일지)
         out["finished"] = bool(item["finished"])
     return out
+
+
+ITEM_BIZ_STATES = ("todo", "made", "sent", "live", "gone", "unknown", "excluded", "failed")
+QUEUE_BIZ_COUNTS = ITEM_BIZ_STATES + ("total", "others", "ready")
+
+
+def progress_biz(conn, x_user):
+    """대기열 진행을 사업자별로 물을 때 싣는 사업자 — 서버가 «지금» 켰다고 알렸고 어느 사업자인지 알 때만. 아니면 ""(예전 그대로)."""
+    feats = health_state(conn, stale_ok=True).get("features")
+    return (send_biz(conn, x_user)[0] or "") if isinstance(feats, dict) and feats.get("biz_progress") is True else ""
+
+
+def queue_biz_view(raw):
+    """대기열 맨 위의 지금 사업자 {id, skip_others, first, redo_charge} — first=False 면 칸이 아니라 상품 수로 진행한다 · 없거나 모양이 다르면 None."""
+    biz_id = _text(raw.get("id"), 64).strip() if isinstance(raw, dict) else ""
+    charge = raw.get("charge") if biz_id and isinstance(raw.get("charge"), dict) else {}
+    return {"id": biz_id, "skip_others": raw.get("skip_others") is True, "first": raw.get("first") is not False, "redo_charge": charge.get("redo") is not False} if biz_id else None
+
+
+def item_biz_view(raw):
+    """상품 하나의 사업자별 진행 {state, at?, redo?, others[{id, state}]} — 모르는 상태면 None."""
+    if not isinstance(raw, dict) or raw.get("state") not in ITEM_BIZ_STATES:
+        return None
+    others = [{"id": _text(o.get("id"), 64), "state": o["state"]} for o in (raw.get("others") if isinstance(raw.get("others"), list) else [])[:8]
+              if isinstance(o, dict) and o.get("id") and o.get("state") in ("made", "sent", "live")]
+    return {"state": raw["state"], **({"at": _text(raw["at"], 10)} if raw.get("at") else {}), **({"redo": True} if raw.get("redo") is True else {}), **({"others": others} if others else {})}
 
 
 def next_cell_no(item, start):
@@ -517,6 +560,11 @@ def queue_payload(conn, res, offset=0, limit=None):
         "start": start,
         "queue_edit": queue_edit_enabled(conn, res),
     }
+    mine = queue_biz_view(res.get("biz"))
+    if mine:
+        out["biz"] = mine
+    if res.get("list_order") in LIST_ORDERS:
+        out["list_order"] = res["list_order"]
     if has_more:
         out["has_more"] = True
         out["next_offset"] = max(0, offset) + len(page or [])
@@ -604,7 +652,7 @@ def second_call(conn, x_user, names, action, payload=None, deadline=None,
         mark_feature(conn, names, True)
         return {"ok": True, "res": res}
     code = str(res.get("code") or "")
-    pending = (res.get("_http") == 404 and not code.endswith("_NOT_FOUND")) or code in PENDING_CODES
+    pending = (res.get("_http") == 404 and not code.endswith(("_NOT_FOUND", "_NONE"))) or code in PENDING_CODES
     if pending and code == "NOT_FOUND" and not not_found_is_pending and res.get("_http") != 404:
         pending = False              # 서버가 살아 있는데 «그 항목이 없다»고 답한 것
     if pending:
@@ -618,7 +666,7 @@ def second_call(conn, x_user, names, action, payload=None, deadline=None,
     message = SECOND_MESSAGES.get(code) or prompt_error_text(res)
     return {"ok": False, "code": code or "UPSTREAM_ERROR",
             "error": message,
-            "why": _label(res.get("why")) or None,         # 사은품 못 씀(409) 같은 사유 한 줄
+            "why": _label(res.get("why")) or None,         # 추가 상품 못 씀(409) 같은 사유 한 줄
             "server_error": _text(res.get("error") or "", 200) or None,
             **{k: res[k] for k in ERROR_NUMBERS if isinstance(res.get(k), (int, float))},
             "notice": key_notice_view(res) if code == KEY_NEEDED else None,
@@ -677,6 +725,9 @@ def biz_view(item):
         "name": _text(item.get("name"), 80),
         "domeme_id": _text(item.get("domeme_id"), 64),
         "domeme_linked": bool(item.get("domeme_linked")),
+        "tone": (_int_or_none(item.get("tone")) or 0) % 8,          # 냥허브와 같은 색 번호
+        "markets": [{"market": _text(m.get("market"), 20), "name": _label(m.get("name"), 20), "shop": _label(m.get("shop"), 40) or _label(m.get("label"), 40)}
+                    for m in (item.get("markets") if isinstance(item.get("markets"), list) else [])[:20] if isinstance(m, dict)],       # 로그인 아이디는 가린 값도 옮기지 않는다
     }
 
 
@@ -756,19 +807,19 @@ def _gift_price(value):
 
 
 def gift_supplier_view(raw):
-    """공급사 사은품 한 줄(화이트리스트) — 켜짐 · 가격대 · 붙은 상품 수. 사은품은 상품마다 AI 가 고른다."""
+    """공급사 추가 상품 한 줄(화이트리스트) — 켜짐 · 가격대 · 붙은 상품 수. 추가 상품은 상품마다 AI 가 고른다."""
     if not isinstance(raw, dict):
         return None
     sid = _label(raw.get("supplier_id"), 64)
     if not sid:
         return None
-    live = _gift_price(raw.get("active_items"))            # 지금 사은품이 실리는 상품 수 — 옛 서버엔 없다(picked_count 로 대신)
+    live = _gift_price(raw.get("active_items"))            # 지금 추가 상품이 실리는 상품 수 — 옛 서버엔 없다(picked_count 로 대신)
     return {"supplier_id": sid, "supplier_name": _label(raw.get("supplier_name"), 80),
             "active": raw.get("active") is not False,
             "min_price": _gift_price(raw.get("min_price")) or 0, "max_price": _gift_price(raw.get("max_price")),
             "picked_count": _gift_price(raw.get("picked_count")) or 0,
             **({"active_items": live} if live is not None else {}),
-            "mergeable": raw.get("mergeable") is not False,       # 묶음배송 안 되는 공급사(서버 gift_global) — 사은품 못 붙임
+            "mergeable": raw.get("mergeable") is not False,       # 묶음배송 안 되는 공급사(서버 gift_global) — 추가 상품 못 붙임
             "updated_at": _text(raw.get("updated_at"), 40)}
 
 
@@ -811,18 +862,233 @@ def _biz_rows(conn, x_user, force=False):
 
 
 def _biz_account(conn, x_user):
-    """스크립트가 알려 준 도매매 아이디 {id, biz} — biz 는 같은 아이디의 사업자가 여럿일 때 정해 준 것."""
+    """스크립트가 알려 준 도매매 아이디 {id, biz, choices?, notice?} — biz 는 정해진 사업자, choices 는 서버가 못 정해 회원이 고를 사업자들, notice 는 저절로 이었다고 아직 알리는 중."""
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("domeme:" + x_user,)).fetchone()
     return (_json(row["v"]) if row else None) or {}
 
 
-def save_biz_account(conn, x_user, domeme_id, biz=""):
+def save_biz_account(conn, x_user, domeme_id, biz="", **more):
+    """more = 서버가 방금 답한 것(choices · notice). 안 주면 같은 아이디의 것을 그대로 둔다."""
     old = _biz_account(conn, x_user)
-    if old.get("id", "").lower() == domeme_id.lower() and not biz:
-        biz = old.get("biz") or ""
+    if old.get("id", "").lower() == domeme_id.lower():
+        biz = biz or ("" if "choices" in more else old.get("biz") or "")
+        more = more or {k: old[k] for k in ("choices", "notice") if k in old}
+    elif old.get("id"):
+        _biz_swap(conn, x_user, old["id"], domeme_id)
     conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)",
-                 ("domeme:" + x_user, json.dumps({"id": domeme_id, "biz": biz}), now()))
+                 ("domeme:" + x_user, json.dumps({"id": domeme_id, "biz": biz, **more}), now()))
     conn.commit()
+
+
+def _biz_swap(conn, x_user, old_id, new_id):
+    """도매매 계정이 바뀐다 — 앞 계정의 스피드고 점검값은 적어 두고, 새 계정에서 전에 읽은 것이 있으면 되살린다(대표를 오갈 때마다 2분 점검을 다시 하지 않게). 공간 확보는 지우는 일이라 꺼진 채로 둔다."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("setup_park:" + x_user,)).fetchone()
+    parks, seen = (_json(row["v"]) if row else None) or {}, _setup_row(conn, x_user)
+    if seen and seen["state_json"]:
+        parks[old_id.lower()] = seen["state_json"]
+    biz_changed(conn, x_user, old_id, new_id)
+    back = parks.pop(new_id.lower(), "")
+    if back:
+        conn.execute("UPDATE speedgo_setup SET state_json=? WHERE x_user=?", (back, x_user))
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("setup_park:" + x_user, json.dumps(parks, ensure_ascii=False), now()))
+
+
+# ---------- 대표 사업자 — 회원이 앱에서 고른 것 ----------
+# 앱의 사업자는 그 자리에서 바뀌고, 스피드고 로그인은 피클이 다음 작업을 시작할 때 맞춘다(biz_other_main → scripts/login_sets.py use --biz).
+# 도는 작업이 있으면 wait 로 적어 두고, 끝난 뒤 처음 읽거나 시작할 때 바꾼다.
+# 예약은 저절로 따라가지 않는다 — 켜 둔 예약이 있으면 «예약도 바꾸기 / 예약은 그대로»를 묻는다. 그대로 둔 예약의 주인이 book_biz 이고,
+# 그 예약이 시작할 때만 앱의 사업자가 잠깐 그리로 갔다가(turn) 끝나면 대표로 돌아온다. 피클의 예약 문구에는 사업자가 없어 다시 보낼 것이 없다.
+BIZ_TURN_IDLE = 1800                 # 예약 차례인데 이만큼(초) 도는 것이 없으면 대표로 돌아온다 — 로그인 바꾸기와 점검에 몇 분 걸린다
+
+
+def _biz_main(conn, x_user):
+    """{id: 도매매 아이디, biz, name, wait, turn?: [기본·정밀, 시작한 때], called?: 같은 모양 — 피클에게 이 예약의 로그인으로 바꾸라고 한 때} | {}"""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("biz_main:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def _biz_main_save(conn, x_user, main):
+    if main:
+        conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("biz_main:" + x_user, json.dumps(main, ensure_ascii=False), now()))
+    else:
+        conn.execute("DELETE FROM app_meta WHERE k=?", ("biz_main:" + x_user,))
+    conn.commit()
+
+
+def _biz_chosen(conn, x_user):
+    """지금의 대표 {id, biz, name} — 앱에서 고른 적이 없으면 쓰고 있는 사업자."""
+    main = _biz_main(conn, x_user)
+    if main:
+        return {k: main[k] for k in ("id", "biz", "name")}
+    cur = current_biz(conn, x_user, _biz_rows(conn, x_user)[0] or [])
+    return {"id": cur["domeme_id"], "biz": cur["id"], "name": cur["name"]}
+
+
+def book_biz(conn, x_user):
+    """대표를 따라가지 않는 예약의 주인 {basic?: {id, biz, name}, precise?: …}. 냥허브에서 사라진 사업자의 것은 없는 것으로 친다(대표를 따라간다)."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("book_biz:" + x_user,)).fetchone()
+    kept = (_json(row["v"]) if row else None) or {}
+    rows = _biz_rows(conn, x_user)[0] if kept else None
+    return kept if rows is None else {k: b for k, b in kept.items() if any(r["domeme_id"].strip().lower() == b["id"].lower() for r in rows)}
+
+
+def book_biz_save(conn, x_user, kept):
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("book_biz:" + x_user, json.dumps(kept, ensure_ascii=False), now()))
+    conn.commit()
+
+
+def _books_on(conn, x_user):
+    """켜 둔 예약 {basic?: 시각, precise?: 시각}."""
+    row = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
+    view, plan = schedule_view(row), _precise_plan_view(row) if PRECISE_SHOW else {}
+    return {**({"basic": view["start_time"]} if view["enabled"] else {}), **({"precise": plan["start_time"]} if plan.get("on") else {})}
+
+
+def _books_leave(conn, x_user, who):
+    """대표가 who 로 바뀔 때 다른 사업자의 것으로 남을 예약 {종류: 주인}."""
+    kept, chosen = book_biz(conn, x_user), _biz_chosen(conn, x_user)
+    owner = {k: kept.get(k) or chosen for k in _books_on(conn, x_user)}
+    return {k: b for k, b in owner.items() if b["id"] and b["id"].lower() != who.lower()}
+
+
+def _book_live(conn, x_user, turn):
+    """이 예약의 오늘 차례가 아직 이어지고 있나 — 도는 중 · 세트 사이 쉬는 중 · 막 시작하려는 중."""
+    kind, at = turn
+    row = conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone()
+    if kind == "precise":
+        a, bar = precise_auto(conn, x_user), auto_bar(conn, x_user)
+        return bar["state"] == "run" if a.get("state") == "run" else a.get("at", 0) < at and now() - at < BIZ_TURN_IDLE
+    view = schedule_view(row)
+    prog = schedule_progress(conn, x_user, view)
+    if prog["running"] or prog["resting"]:
+        return True
+    return view["enabled"] and not (prog["stopped"] or prog["capped"]) and prog["today_done_items"] < view["goal_items"] and now() - max(at, prog["last_end_at"] + view["rest_min"] * 60) < BIZ_TURN_IDLE
+
+
+def biz_settle(conn, x_user):
+    """기다리던 대표를 이제 바꿔도 되면 바꾼다."""
+    main = _biz_main(conn, x_user)
+    if main.get("wait") and not biz_busy(conn, x_user, main["id"]) and not (main.get("turn") and _book_live(conn, x_user, main["turn"])):
+        _biz_back(conn, x_user, main)
+
+
+def _biz_back(conn, x_user, main):
+    save_biz_account(conn, x_user, main["id"], main["biz"])
+    _biz_main_save(conn, x_user, {**{k: main[k] for k in ("id", "biz", "name")}, "wait": False})
+
+
+def biz_turn(conn, x_user, kind):
+    """이 예약의 차례를 연다 — 끝나면 돌아갈 대표를 적어 둔다."""
+    main = {**_biz_chosen(conn, x_user), **_biz_main(conn, x_user)}
+    main.pop("called", None)
+    if main["id"].lower() != book_biz(conn, x_user)[kind]["id"].lower():
+        _biz_main_save(conn, x_user, dict(main, wait=True, turn=[kind, now()]))
+
+
+def book_owner(conn, x_user, kind):
+    """예약이 시작하려 한다 → 그대로 두기로 한 주인 | None(대표를 따라간다). 회원이 방금 [지금 시작]을 누른 정밀은 예약이 아니다."""
+    if kind == "precise" and now() - (_json(_precise_note(conn, x_user, "auto_now")) or 0) < PRECISE_NOW_KEEP:
+        return None
+    return book_biz(conn, x_user).get(kind) if kind else None
+
+
+def biz_other_main(conn, x_user, domeme_id, booked=""):
+    """피클이 알려 온 로그인이 지금 할 일의 사업자와 다른가 → 409 답 | None. booked = 예약이 시작하는 것이면 basic·precise.
+    어느 사업자의 것도 아니면 아이디를 바꾼 것이라 막지 않는다."""
+    biz_settle(conn, x_user)
+    main, own = _biz_main(conn, x_user), book_owner(conn, x_user, booked)
+    if booked and not own and main.get("wait") and not biz_busy(conn, x_user, main["id"]):       # 앞 예약의 차례가 남아 있어도, 대표를 따라가는 예약은 대표로
+        _biz_back(conn, x_user, main)
+        main = _biz_main(conn, x_user)
+    want = own or (main if main and not main.get("wait") else None)
+    if not want or want["id"].lower() == domeme_id.lower():
+        return None
+    rows = _biz_rows(conn, x_user)[0]
+    if rows is not None and not any(r["domeme_id"].strip().lower() == domeme_id.lower() for r in rows):
+        _biz_main_save(conn, x_user, None)
+        return None
+    if own:
+        _biz_main_save(conn, x_user, {**_biz_chosen(conn, x_user), "wait": False, **main, "called": [booked, now()]})
+    return jsonify(ok=False, code="ACCOUNT_MAIN", biz={"id": want["biz"], "name": want["name"]},
+                   error=("이 예약은 «%s» 사업자의 것이에요." if own else "회원이 앱에서 대표 사업자를 «%s»(으)로 바꿨어요.") % want["name"] + " 그 사업자의 로그인으로 바꾼 뒤 다시 해 주세요."), 409
+
+
+def biz_picked(conn, x_user, domeme_id):
+    """피클이 로그인을 바꿨다(login_sets.py use) → 앞 사업자로 남긴 예약들. 앱이 시켜서 맞춘 것이면 대표는 그대로, 회원이 채팅에서 바꾼 것이면 그것이 새 대표다."""
+    main, kept = _biz_main(conn, x_user), book_biz(conn, x_user)
+    kind, at = main.get("called") or ["", 0]
+    if kind in kept and now() - at < BIZ_TURN_IDLE and kept[kind]["id"].lower() == domeme_id.lower():
+        biz_turn(conn, x_user, kind)
+        return {}
+    if main and main["id"].lower() == domeme_id.lower():
+        return {}
+    left = _books_leave(conn, x_user, domeme_id)       # 채팅으로 바꿔도 예약은 모르는 사이에 따라가지 않는다
+    book_biz_save(conn, x_user, left)
+    _biz_main_save(conn, x_user, None)
+    return left
+
+
+@app.post("/api/biz/main")
+def biz_main():
+    """{biz_id, books?: move|keep} — 앱에서 대표를 골랐다(화면에서 회원만). → 사업자 목록 응답 + clean_off(켜 두었던 공간 확보가 꺼졌다).
+    켜 둔 예약이 다른 사업자의 것으로 남게 되면 books 없이는 409 BOOKS_ASK {books: [{kind, at, name}], clean}."""
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user or via_token:
+            return jsonify(ok=False, code="FORBIDDEN", error="화면에서 직접 눌러 주세요."), 403
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        rows, fail = _biz_rows(conn, x_user)
+        if fail:
+            return second_fail(fail)
+        row = next((r for r in rows if r["id"] == _biz_id_from(data)), None)
+        if row is None:
+            return jsonify(ok=False, code="BIZ_OTHER", error="사업자 목록이 바뀌었어요. 새로고침한 뒤 다시 눌러 주세요."), 409
+        who, old = row["domeme_id"].strip(), _biz_account(conn, x_user)
+        if not DOMEME_ID_RE.match(who):
+            return jsonify(ok=False, code="BIZ_NO_ID", error="도매매 아이디가 없는 사업자예요. 냥허브에서 아이디를 먼저 적어 주세요."), 409
+        if not old.get("id"):
+            return jsonify(ok=False, code="BIZ_NO_ACCOUNT", error="첫 점검이 끝난 뒤에 바꿀 수 있어요."), 409
+        biz_settle(conn, x_user)
+        old = _biz_account(conn, x_user)
+        clean = conn.execute("SELECT 1 FROM cleanup_plan WHERE x_user=? AND enabled=1", (x_user,)).fetchone()
+        left, on = _books_leave(conn, x_user, who), _books_on(conn, x_user)
+        same = who.lower() == _biz_chosen(conn, x_user)["id"].lower()        # 이미 대표다 — 남겨 둔 예약을 다시 묻지 않는다
+        if left and not same and data.get("books") not in ("move", "keep"):
+            return jsonify(ok=False, code="BOOKS_ASK", error="켜 둔 예약을 어떻게 할지 골라 주세요.", clean=bool(clean),
+                           books=[{"kind": k, "at": on[k], "name": b["name"]} for k, b in left.items()]), 409
+        left = left if data.get("books") == "keep" or same and data.get("books") != "move" else {}
+        book_biz_save(conn, x_user, left)
+        other = who.lower() != old["id"].lower()
+        turn = next(([k, now()] for k, b in left.items() if b["id"].lower() == old["id"].lower() and _book_live(conn, x_user, [k, 0])), None) if other else None      # 오늘 돌던 예약은 마저 그 사업자로
+        wait = bool(other and (turn or biz_busy(conn, x_user, who)))
+        if not wait:
+            save_biz_account(conn, x_user, who, row["id"])
+        _biz_main_save(conn, x_user, {"id": who, "biz": row["id"], "name": row["name"], "wait": wait, **({"turn": turn} if turn else {})})
+        return jsonify(ok=True, clean_off=bool(clean and not wait and other), **biz_body(conn, x_user, rows))
+    finally:
+        conn.close()
+
+
+def connect_biz(conn, x_user, domeme_id, seen=False):
+    """이 도매매 아이디의 사업자를 서버가 정한다(biz_connect) → None 옛 서버 | {"ok": False, …} | {"ok": True, "biz": 사업자 id 또는 ""}. 정한 것은 적어 두고 사업자 목록을 다시 받는다."""
+    message = second_call(conn, x_user, ("biz_connect",), "biz_connect", dict({"domeme_id": domeme_id}, **({"seen": True} if seen else {})))
+    if not message.get("ok"):
+        return None if message.get("feature_pending") else message
+    res = message["res"]
+    got = _text(res["biz"].get("id"), 64).strip() if isinstance(res.get("biz"), dict) else ""
+    more = {"notice": True} if got and res.get("notice") else {}
+    if not got:
+        more["choices"] = [_text(c, 64) for c in (res.get("choices") if isinstance(res.get("choices"), list) else [])[:50] if isinstance(c, (str, int))]
+    save_biz_account(conn, x_user, domeme_id, got, **{"notice": False, **more})
+    conn.execute("UPDATE biz_cache SET expires_at=0 WHERE x_user=?", (x_user,))
+    conn.commit()
+    _biz_rows(conn, x_user)                       # 빈 칸을 채웠거나 새로 만들었을 수 있다 — 못 받으면 다음에 읽을 때 다시
+    return {"ok": True, "biz": got}
+
+
+BIZ_WAIT_TTL = 86400          # 사업자를 못 정해 멈춘 세트를 «멈춘 세트 시작하기»로 이어 줄 기간
 
 
 def current_biz(conn, x_user, rows):
@@ -833,11 +1099,61 @@ def current_biz(conn, x_user, rows):
         hit, why = match_biz(rows, domeme_id, account.get("biz") or "")
         if why == "other":                           # 정해 둔 사업자가 사라졌다 — 아이디로 다시 찾는다
             hit, why = match_biz(rows, domeme_id)
+        if not hit and "choices" in account:
+            why = "choose"
     else:
         last = conn.execute("SELECT biz_id FROM curation_logs WHERE x_user=? ORDER BY updated_at DESC, id DESC LIMIT 1", (x_user,)).fetchone()
         hit, why = next((r for r in rows if last and r["id"] == last["biz_id"]), rows[0] if len(rows) == 1 else None), ""
     return {"id": hit["id"] if hit else "", "name": hit["name"] if hit else "",
-            "domeme_id": domeme_id, "known": bool(domeme_id), "why": why}
+            "domeme_id": domeme_id, "known": bool(domeme_id), "why": why,
+            **({"notice": True} if hit and account.get("notice") else {}), **({"choices": account["choices"]} if why == "choose" else {}),
+            "waiting": conn.execute("SELECT 1 FROM app_meta WHERE k=? AND updated_at>?", ("biz_wait:" + x_user, now() - BIZ_WAIT_TTL)).fetchone() is not None}
+
+
+LOGIN_MARKETS = ("smartstore", "coupang", "elevenst", "esm", "lotteon")
+
+
+def _login_key(domeme_id):
+    """로그인 세트의 이름표 — scripts/speedgo_mybox_delete.py account_key 와 같은 값."""
+    return hashlib.sha256(domeme_id.strip().lower().encode("utf-8")).hexdigest() if domeme_id.strip() else ""
+
+
+def biz_logins(conn, x_user):
+    """{세트 이름표: {마켓: yes|no|skip}} — 금고에 무엇이 들어 있나. 피클이 이름만 보고 알려 준 것이라 값은 없다."""
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("biz_logins:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def biz_body(conn, x_user, rows):
+    """사업자 목록 응답 — 줄마다, 그리고 지금 것에 logins(모르면 None)."""
+    sets, cur, main = biz_logins(conn, x_user), current_biz(conn, x_user, rows), _biz_main(conn, x_user)
+    ready = order_key_ready(conn, x_user) if ORDER_KEY_SHOW else set()
+    order = lambda r: "ready" if r["domeme_id"].strip().lower() in ready else "linked" if r["domeme_linked"] else ""
+    return {"businesses": [dict(r, logins=sets.get(_login_key(r["domeme_id"])), order=order(r)) for r in rows],
+            "current": dict(cur, shops=send_shops(conn, x_user), logins=sets.get(_login_key(cur["domeme_id"])), next=main["biz"] if main.get("wait") else "",
+                            busy=bool(cur["domeme_id"] and biz_busy(conn, x_user, "")))}
+
+
+@app.post("/api/biz/logins")
+def biz_logins_save():
+    """{sets: [{key, markets: {마켓: yes|no|skip}}]} — scripts/login_sets.py vault 가 알린다. 아이디·비밀번호는 받지 않는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True)
+    raw, out = data.get("sets") if isinstance(data, dict) else None, {}
+    for s in raw[:99] if isinstance(raw, list) else []:
+        marks = s.get("markets") if isinstance(s, dict) else None
+        if not isinstance(marks, dict) or not isinstance(s.get("key"), str) or not re.match(r"^[0-9a-f]{64}$", s["key"]):
+            return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
+        out[s["key"]] = {m: marks[m] for m in LOGIN_MARKETS if marks.get(m) in ("yes", "no", "skip")}
+    conn = db()
+    try:
+        conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("biz_logins:" + x_user, json.dumps(out), now()))
+        conn.commit()
+        return jsonify(ok=True, count=len(out))
+    finally:
+        conn.close()
 
 
 @app.get("/api/biz/list")
@@ -853,14 +1169,39 @@ def biz_list():
         rows, fail = _biz_rows(conn, x_user, force)
         if fail:
             return second_fail(fail)
-        return jsonify(ok=True, businesses=rows, current=current_biz(conn, x_user, rows))
+        biz_settle(conn, x_user)
+        cur = current_biz(conn, x_user, rows)
+        if cur["known"] and cur["why"] and (force or cur["why"] != "choose") and (connect_biz(conn, x_user, cur["domeme_id"]) or {}).get("ok"):
+            rows, fail = _biz_rows(conn, x_user)
+            if fail:
+                return second_fail(fail)
+        return jsonify(ok=True, **biz_body(conn, x_user, rows))
+    finally:
+        conn.close()
+
+
+@app.post("/api/biz/seen")
+def biz_seen():
+    """«○○에 연결했어요»를 회원이 닫았다 — 서버에도 알려 다시 보이지 않게 한다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        domeme_id = _biz_account(conn, x_user).get("id") or ""
+        done = connect_biz(conn, x_user, domeme_id, seen=True) if domeme_id else None
+        if done and not done["ok"]:
+            return second_fail(done)
+        rows, fail = _biz_rows(conn, x_user)
+        return second_fail(fail) if fail else jsonify(ok=True, **biz_body(conn, x_user, rows))
     finally:
         conn.close()
 
 
 @app.post("/api/biz/account")
 def biz_account():
-    """{domeme_id, biz_id?} — 세트를 시작할 때 스크립트가 금고의 도매매 아이디를 알린다 → {biz:{id, name}}. 맞는 사업자가 없으면 409."""
+    """{domeme_id, biz_id?, pick?, booked?: basic|precise(예약이 시작한다)} — 세트를 시작할 때 스크립트가 금고의 도매매 아이디를 알린다 → {biz:{id, name}}. 맞는 사업자가 없으면 409.
+    pick = 회원이 채팅에서 이 사업자로 바꾸겠다고 했다(login_sets.py use) — 앱에서 고른 대표보다 이것이 나중이다."""
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
@@ -868,22 +1209,81 @@ def biz_account():
     domeme_id = data.get("domeme_id") if isinstance(data, dict) else None
     if not isinstance(domeme_id, str) or not DOMEME_ID_RE.match(domeme_id.strip()):
         return jsonify(ok=False, code="BAD_REQUEST", error="도매매 아이디(domeme_id)가 필요합니다."), 400
-    domeme_id, wanted = domeme_id.strip(), _biz_id_from(data)
+    domeme_id, wanted, booked = domeme_id.strip(), _biz_id_from(data), data.get("booked") if data.get("booked") in ("basic", "precise") else ""
     conn = db()
     try:
         if not rate_ok(conn, x_user, "biz_account", 30, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
-        rows, fail = _biz_rows(conn, x_user, True)
+        other = None if data.get("pick") is True else biz_other_main(conn, x_user, domeme_id, booked)
+        if other:
+            return other
+        busy = biz_busy(conn, x_user, domeme_id)
+        if busy:
+            return jsonify(ok=False, code="ACCOUNT_BUSY", error=busy), 409
+        books = biz_picked(conn, x_user, domeme_id) if data.get("pick") is True else {}
+        if booked and book_owner(conn, x_user, booked):
+            biz_turn(conn, x_user, booked)
+        linked = connect_biz(conn, x_user, domeme_id)
+        if linked and not linked["ok"]:
+            return second_fail(linked)
+        rows, fail = _biz_rows(conn, x_user, not linked)
         if fail:
             return second_fail(fail)
         hit, why = match_biz(rows, domeme_id, wanted)
+        if linked and wanted and wanted != linked["biz"]:
+            hit, why = None, "other"
         if why != "other":                           # 틀린 사업자 번호는 정해 둔 것을 바꾸지 않는다
             save_biz_account(conn, x_user, domeme_id, wanted)
             now_biz = current_biz(conn, x_user, rows)
             hit, why = (now_biz if now_biz["id"] else None), now_biz["why"]
+        if data.get("start") is True:                # 세트를 시작하던 중 — 멈춘 적이 있으면 연결한 자리에서 이어 갈 수 있게 적어 둔다
+            conn.execute("DELETE FROM app_meta WHERE k=?", ("biz_wait:" + x_user,))
+            if not hit and why in ("empty", "none", "choose"):
+                conn.execute("INSERT INTO app_meta(k, v, updated_at) VALUES(?,'1',?)", ("biz_wait:" + x_user, now()))
+            conn.commit()
         if not hit:
+            if why == "choose" or why in ("empty", "none") and feature_state(conn, ("biz_link",)):
+                return jsonify(ok=False, code="BIZ_" + why.upper(), in_app=True,
+                               error=biz_why("choose", domeme_id)), 409
             return jsonify(ok=False, code="BIZ_" + why.upper(), error=biz_why(why, domeme_id)), 409
-        return jsonify(ok=True, biz={"id": hit["id"], "name": hit["name"]})
+        return jsonify(ok=True, biz={"id": hit["id"], "name": hit["name"]}, **({"books": [{"kind": k, "name": b["name"]} for k, b in books.items()]} if books else {}))
+    finally:
+        conn.close()
+
+
+@app.post("/api/biz/link")
+def biz_link():
+    """{biz_id} — [이 사업자에 연결]: 지금 도매매 아이디를 비어 있는 사업자에 넣는다. 아이디는 화면이 보낸 값이 아니라 점검 때 받아 둔 것만 쓴다."""
+    return _biz_edit("biz_link", lambda data: {"biz_id": _biz_id_from(data)})
+
+
+@app.post("/api/biz/add")
+def biz_add():
+    """{name} — [새 사업자로 추가]: 지금 도매매 아이디로 새 사업자를 만든다. 쓰던 사업자는 고치지 않는다. 같은 아이디가 이미 있으면 서버가 그것과 잇는다."""
+    return _biz_edit("biz_add", lambda data: {"name": _label((data or {}).get("name"), 40)})
+
+
+def _biz_edit(action, build):
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        data = request.get_json(silent=True)
+        domeme_id, body = _biz_account(conn, x_user).get("id") or "", build(data if isinstance(data, dict) else {})
+        if not domeme_id or not all(body.values()):
+            return jsonify(ok=False, code="BAD_REQUEST", error="사업자 이름을 적어 주세요." if domeme_id and action == "biz_add" else "스피드고 점검을 먼저 해 주세요."), 400
+        message = second_call(conn, x_user, ("biz_link",), action, dict(body, domeme_id=domeme_id))
+        if not message.get("ok"):
+            return second_fail(message)
+        made = message["res"].get("biz")
+        conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)",          # 회원이 정했다 — 고를 것도 알릴 것도 없다
+                     ("domeme:" + x_user, json.dumps({"id": domeme_id, "biz": _text(made.get("id"), 64) if isinstance(made, dict) else ""}), now()))
+        conn.commit()
+        rows, fail = _biz_rows(conn, x_user, True)
+        if fail:
+            return second_fail(fail)
+        return jsonify(ok=True, **biz_body(conn, x_user, rows))
     finally:
         conn.close()
 
@@ -1186,6 +1586,7 @@ def supplier_item_view(item):
         "link": "https://domeme.domeggook.com/s/" + item_no,
         **({"state": item["state"]} if item.get("state") in SUPPLIER_ITEM_STATES else {}),
         **({"cell_no": _int_or_none(item["cell_no"])} if item.get("cell_no") else {}),
+        **({"biz": biz} if (biz := item_biz_view(item.get("biz"))) else {}),
     }
 
 
@@ -1281,9 +1682,10 @@ def sourcing_supplier_items():
     offset = max(0, min(SUPPLIER_ITEMS_MAX, offset))
     at = _int_or_none(request.args.get("at"))
     force = request.args.get("refresh") in ("1", "true", "yes")
-    cache_key = "supplier_items3|%s|%s|%d" % (supplier_id, queue_id or "", page)
     conn = db()
     try:
+        biz = progress_biz(conn, x_user)
+        cache_key = "supplier_items3|%s|%s|%d" % (supplier_id, queue_id or "", page) + ("|" + biz if biz else "")      # 사업자를 바꾸면 다른 진행이다
         payload = None
         cached_hit = False
         if offset > 0:
@@ -1296,7 +1698,7 @@ def sourcing_supplier_items():
             if not isinstance(payload, dict) or at is None or _int_or_none(payload.get("fetched_at")) != at:
                 return jsonify(ok=False, code="RESTART", restart=True,
                                error="공급사 상품 목록이 새로 바뀌어 처음부터 다시 받습니다."), 200
-            return jsonify(ok=True, cached=True, **supplier_items_slice(payload, offset))
+            return jsonify(ok=True, cached=True, **made_marks(conn, x_user, supplier_items_slice(payload, offset)))
         if not force:
             cached = conn.execute(
                 "SELECT * FROM sourcing_cache WHERE x_user=? AND cache_key=?",
@@ -1307,7 +1709,7 @@ def sourcing_supplier_items():
         if not cached_hit:
             # 이 액션은 서버가 약 9초 걸린다(실측) — 앱 요청 한도(10초) 안쪽으로 넉넉히 준다
             message = second_call(conn, x_user, ("sourcing",), "supplier_items",
-                                  {"supplier_id": supplier_id, "page": page, **({"queue_id": queue_id} if queue_id else {})},
+                                  {"supplier_id": supplier_id, "page": page, **({"queue_id": queue_id} if queue_id else {}), **({"biz_id": biz} if biz else {})},
                                   deadline=time.time() + SUPPLIER_ITEMS_BUDGET,
                                   read_timeout=SUPPLIER_ITEMS_BUDGET)
             if not message.get("ok"):
@@ -1329,6 +1731,9 @@ def sourcing_supplier_items():
             counts = _counts_view(res.get("state_counts"))
             if counts and _int_or_none(res.get("queue_id")) == queue_id:      # 옛 서버는 queue_id 를 모른다 — 상태 칩을 숨긴다
                 payload["state_counts"] = counts
+            mine = _counts_view(res.get("biz_counts"))
+            if biz and mine:
+                payload["biz_counts"] = mine
             conn.execute("DELETE FROM sourcing_cache WHERE x_user=? AND expires_at<?", (x_user, now()))
             conn.execute(
                 "INSERT OR REPLACE INTO sourcing_cache(x_user, cache_key, payload, fetched_at, expires_at)"
@@ -1336,9 +1741,24 @@ def sourcing_supplier_items():
                 (x_user, cache_key, json.dumps(payload, ensure_ascii=False), now(),
                  now() + SUPPLIER_ITEMS_TTL))
             conn.commit()
-        return jsonify(ok=True, cached=cached_hit, **supplier_items_slice(payload, offset))
+        return jsonify(ok=True, cached=cached_hit, **made_marks(conn, x_user, supplier_items_slice(payload, offset)))
     finally:
         conn.close()
+
+
+def made_marks(conn, x_user, body):
+    """상품마다 이 앱이 어디로 올렸나 — made: basic(기본) · adv(정밀) · doing(정밀로 만드는 중). 기록이 없으면 붙이지 않는다(서버만 아는 전송 = 화면의 «확인 안 됨»)."""
+    biz = send_biz(conn, x_user)[0]
+    adv = {}
+    for d in _precise_docs(conn, x_user) if PRECISE_SHOW else []:
+        if d["go"]:
+            adv[d["item_no"]] = "adv" if _send_state(_send_of(d, biz)) in ("sent", "partial") else "doing"
+    nos = [i.get("item_no") for i in body["items"]]
+    basic = {r["item_no"] for at in range(0, len(nos), 500) for r in conn.execute(
+        "SELECT item_no FROM curation_logs WHERE x_user=? AND (? IS NULL OR biz_id=?) AND sent=1 AND item_no IN (%s)" % ",".join("?" * len(nos[at:at + 500])),
+        [x_user, biz, biz] + nos[at:at + 500])}
+    body["items"] = [dict(i, made=mark) if mark else i for i, mark in ((i, adv.get(i.get("item_no")) or ("basic" if i.get("item_no") in basic else "")) for i in body["items"])]
+    return body
 
 
 def supplier_items_slice(payload, offset=0, budget=SUPPLIER_ITEMS_BUDGET_BYTES):
@@ -1362,6 +1782,8 @@ def supplier_items_slice(payload, offset=0, budget=SUPPLIER_ITEMS_BUDGET_BYTES):
             "fetched_at": payload.get("fetched_at")}
     if payload.get("state_counts"):
         body["state_counts"] = payload["state_counts"]
+    if payload.get("biz_counts"):
+        body["biz_counts"] = payload["biz_counts"]
     if end < len(items):                                   # 같은 장에 남은 것
         body.update(has_more=True, next_page=page, next_offset=end)
     # ⛔ 걸러 낸 개수(items)로 다음 장을 판정하지 말 것 — 번호 없는 행을 버리면 200 미만이 되어 나머지가 사라진다
@@ -1393,6 +1815,9 @@ def sourcing_queue():
         body = {}
         if status:
             body["status"] = status
+        biz = progress_biz(conn, x_user)
+        if biz:
+            body["biz_id"] = biz
         message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", body)
         if not message.get("ok"):
             return second_fail(message)
@@ -1644,6 +2069,9 @@ def queue_write(x_user, action, body, read_timeout=None):
             return jsonify(ok=False, code="RATE_LIMITED", retryable=True,
                            error="대기열 조작은 분당 %d회까지 됩니다. 잠시 뒤 다시 시도해 주세요."
                            % QUEUE_WRITE_PER_MIN), 429
+        biz = progress_biz(conn, x_user)
+        if biz:
+            body = dict(body, biz_id=biz)            # 답으로 오는 목록에도 그 사업자의 진행이 실리게
         message = second_call(conn, x_user, ("queue_edit", "sourcing"), action, body,
                               not_found_is_pending=False, read_timeout=read_timeout)
         if not message.get("ok"):
@@ -1743,6 +2171,145 @@ def sourcing_queue_cell_reset():
 def sourcing_queue_cell_redo():
     """끝난 칸을 보낸 상품까지 다시 — 다음 세트가 한 번 먼저 받는다(시작점은 그대로)."""
     return queue_cell_write("supplier_queue_cell_redo")
+
+
+@app.post("/api/sourcing/queue/cell-retry")
+def sourcing_queue_cell_retry():
+    """끝난 칸에서 못 만든 상품만 다시 — 다음 세트가 먼저 받는다. charge = 화면에 보인 값(서버 값과 다르면 409 CONFLICT, 다시 읽어 보인다)."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True) or {}
+    cell_id, charge = _queue_id(data.get("cell_id")), data.get("charge")
+    if cell_id is None or type(charge) is not int or not 0 <= charge <= 1000:
+        return jsonify(ok=False, code="BAD_REQUEST", error="다시 할 칸이 없습니다."), 400
+    conn = db()
+    try:
+        biz = send_biz(conn, x_user)[0]
+    finally:
+        conn.close()
+    return queue_write(x_user, "supplier_queue_retry_failed", {"cell_id": cell_id, "charge": charge, **({"biz_id": biz} if biz else {})})
+
+
+@app.post("/api/sourcing/queue/order")
+def sourcing_queue_order():
+    """{order} — 메인 상품을 받는 순서. 이미 받은 상품은 그대로, 다음에 받는 몫부터 바뀐다."""
+    x_user, order = user_key(), (request.get_json(silent=True) or {}).get("order")
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    if order not in LIST_ORDERS:
+        return jsonify(ok=False, code="BAD_REQUEST", error="순서를 다시 골라 주세요."), 400
+    conn = db()
+    try:
+        message = second_call(conn, x_user, ("supplier_scan",), "supplier_queue_order_set", {"order": order})
+        if not message.get("ok"):
+            return second_fail(message)
+        saved = message["res"].get("list_order")
+        return jsonify(ok=True, list_order=saved if saved in LIST_ORDERS else order)
+    finally:
+        conn.close()
+
+
+@app.post("/api/sourcing/queue/biz-skip")
+def sourcing_queue_biz_skip():
+    """{biz_id, skip_others} — 다른 사업자가 한 상품을 지금 사업자에서 건너뛸지. biz_id = 화면에 보이던 사업자(그새 바뀌었으면 저장하지 않는다)."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True) or {}
+    if type(data.get("skip_others")) is not bool:
+        return jsonify(ok=False, code="BAD_REQUEST", error="skip_others 는 true·false 입니다."), 400
+    return queue_biz_write(x_user, data, "supplier_queue_biz_set", {"skip_others": data["skip_others"]},
+                           lambda biz, res: {"skip_others": data["skip_others"]})
+
+
+@app.post("/api/sourcing/queue/biz-redo")
+def sourcing_queue_biz_redo():
+    """{biz_id, queue_id, item_no, cancel?} — 지워졌거나 실패한 상품 하나를 지금 사업자에서 다시. 다음 블록에 먼저 나간다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True) or {}
+    queue_id, no = _queue_id(data.get("queue_id")), _item_no(data.get("item_no"))
+    if queue_id is None or not no:
+        return jsonify(ok=False, code="BAD_REQUEST", error="다시 할 상품이 없습니다."), 400
+    return queue_biz_write(x_user, data, "supplier_queue_biz_redo", {"queue_id": queue_id, "nos": [no], **({"cancel": True} if data.get("cancel") is True else {})},
+                           lambda biz, res: {"changed": _int_or_none(res.get("changed")) or 0})
+
+
+QUEUE_CHECK_MAX = 500
+
+
+@app.get("/api/sourcing/queue/check-list")
+def sourcing_queue_check_list():
+    """스피드고에 물어볼 상품번호(scripts/speedgo_check.py) — ?limit=N 물은 지 오래된 것부터 · ?next=1 다음 세트로 받을 번호.
+    사업자별 진행이 꺼져 있거나 지금 사업자를 모르거나 사업자가 하나뿐이면 {off: true} — 하나면 저절로 맞춰 보지 않는다."""
+    conn = db()
+    try:
+        x_user, _ = _sets_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+        health_state(conn)                       # 화면을 연 적이 없어도 지금 깃발로 본다
+        biz = progress_biz(conn, x_user)
+        if not biz or len(_biz_rows(conn, x_user)[0] or []) < 2:
+            return jsonify(ok=True, off=True, nos=[], left=0)
+        ahead, nos = request.args.get("next") == "1", None
+        if ahead:
+            message = second_call(conn, x_user, QUEUE_FEATURE, "supplier_queue_next", {"peek": True, "biz_id": biz})
+            if not message.get("ok"):
+                return second_fail(message)
+            nos = (queue_take_view(message["res"])["block"] or {}).get("nos") or []
+        if nos == []:
+            return jsonify(ok=True, biz_id=biz, nos=[], left=0)
+        limit = 1 if ahead else min(QUEUE_CHECK_MAX, max(1, _int_or_none(request.args.get("limit")) or QUEUE_CHECK_MAX))
+        message = second_call(conn, x_user, ("biz_progress",), "supplier_queue_check_list", {"biz_id": biz, "limit": limit}, not_found_is_pending=False)
+        if not message.get("ok"):
+            return queue_fail(message)
+        res = message["res"]
+        if nos is None:
+            nos = [n for n in map(_item_no, (res.get("nos") if isinstance(res.get("nos"), list) else [])[:limit]) if n.isdigit()]
+        return jsonify(ok=True, biz_id=biz, nos=nos, left=_int_or_none(res.get("left")) or 0, control=_item_no(res.get("control")) or None, account=_text(res.get("account"), 64).strip())
+    finally:
+        conn.close()
+
+
+@app.post("/api/sourcing/queue/check-put")
+def sourcing_queue_check_put():
+    """{biz_id, account, asked, complete, control_ok, rows:[{no, markets, flags}]} — 물은 답. 맞는지는 서버가 가른다(묻지 않은 번호가 있으면 통째로 거절)."""
+    conn = db()
+    try:
+        x_user, data = _sets_writer(conn)
+    finally:
+        conn.close()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    asked, rows = data.get("asked"), data.get("rows")
+    if not (isinstance(asked, list) and 0 < len(asked) <= QUEUE_CHECK_MAX and all(isinstance(n, str) and n.isdigit() for n in asked)
+            and isinstance(rows, list) and len(rows) <= len(asked) and all(isinstance(r, dict) for r in rows)
+            and all(isinstance(data.get(k), bool) for k in ("complete", "control_ok")) and isinstance(data.get("account"), str)):
+        return jsonify(ok=False, code="BAD_REQUEST", error="물은 번호와 답의 모양이 다릅니다."), 400
+    body = {"account": data["account"][:64], "asked": asked, "complete": data["complete"], "control_ok": data["control_ok"],
+            "rows": [{k: r.get(k) for k in ("no", "markets", "flags")} for r in rows]}
+    return queue_biz_write(x_user, data, "supplier_queue_check_put", body, lambda biz, res: {k: _int_or_none(res.get(k)) or 0 for k in ("live", "gone", "kept")})
+
+
+def queue_biz_write(x_user, data, action, body, view):
+    """사업자별 진행 쓰기 — 화면에 보이던 사업자가 지금도 선택돼 있을 때만."""
+    conn = db()
+    try:
+        if not rate_ok(conn, x_user, action, QUEUE_WRITE_PER_MIN):
+            return jsonify(ok=False, code="RATE_LIMITED", retryable=True, error="잠시 뒤 다시 시도해 주세요."), 429
+        biz = progress_biz(conn, x_user)
+        if not biz or biz != _biz_id_from(data):
+            return jsonify(ok=False, code="BIZ_CHANGED", error="선택된 사업자가 바뀌었어요. 대기열을 새로 고친 뒤 다시 해 주세요."), 409
+        message = second_call(conn, x_user, ("biz_progress",), action, dict(body, biz_id=biz), not_found_is_pending=False)
+        if not message.get("ok"):
+            return queue_fail(message)
+        conn.execute("DELETE FROM sourcing_cache WHERE x_user=? AND cache_key LIKE 'supplier_items3|%'", (x_user,))
+        conn.commit()
+        return jsonify(ok=True, **view(biz, message["res"]))
+    finally:
+        conn.close()
 
 
 def queue_item_write(action, *extra):

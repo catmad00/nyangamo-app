@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""스피드고 전송 템플릿 — 기본·정밀이 함께 쓰는 «준비» 한 단계와, 전송 창에서 «고르고 다시 읽어 맞춰 보기».
+
+판매가 배수는 스피드고 템플릿이 정한다. 그래서 배수가 다른 묶음은 템플릿을 따로 두고 나눠 보낸다.
+
+    prepare --input plan.json [--apply]     마켓마다 맞는 템플릿이 있으면 건너뛰고, 없으면 만들고 다시 읽어 확인한다
+    window  --input group.json [--pick]     전송 창에서 실행할 JS — --pick 이면 그 묶음 템플릿을 고르고, 늘 지금 값을 읽어 돌려준다
+    check   --input group.json --window read.json    읽은 값이 그 묶음 것인지. 종료코드 0 일 때만 전송한다
+
+plan.json  = GET api/precise/templates 의 plan 그대로
+  {"groups":[{"kind":"basic","markets":{"smartstore":{"rate":1.8,"add_price":1000},…}},
+             {"kind":"nyang","id":"nyang-t24-25-200000","markets":{"smartstore":{"title":"[냥아모] 권장가 2.4배+2,000원","rate":2.4,"add_price":2000,"discount":5,"free":true},…}}],
+   "contact":{"shop_name","as_phone","as_content"}}      contact 는 기본 템플릿을 새로 만들 때만 쓴다
+group.json = POST api/precise/send 답의 group — {"kind","markets":{"smartstore":{"title","rate","add_price","discount"},…}}
+출력(stdout 한 줄) = {"ok", "groups":{묶음:{마켓:{status, title, rate, add_price, discount, reason}}}}
+  status  own 회원이 쓰던 대표 템플릿 · exists 이미 있음 · would_create · created · off 꺼 둔 마켓 · needs_ai 못 만듦(reason)
+  shops 켠 마켓마다 {match, name, fp} — 스피드고에 적힌 상점이 냥허브의 이 사업자 것인가. match = same 같음 · other 다른 상점(보내지 않는다) · check 견줄 값이 없음(회원이 name 을 눈으로 확인) · many 한 마켓에 상점이 여럿(모두 이 사업자 것인지 회원이 확인하기 전에는 보내지 않는다)
+        name 은 스토어 이름이나 가린 번호, fp 는 그 상점의 지문(번호가 바뀌면 달라진다). 번호 원문은 냥허브에 «같은 가게인가»를 물을 때만 간다
+  own·exists·created 만 보낼 수 있다. 그 밖의 마켓이 하나라도 있으면 그 묶음은 보내지 않는다
+
+지키는 것
+- 회원 것(제목이 [냥아모]·[피클AI] 로 시작하지 않는 템플릿)은 읽기만 한다. 우리 것도 고치거나 지우지 않는다 — 값이 다르면 새 제목으로 하나 더 만든다.
+- 기본: 회원의 대표 템플릿이 있으면 그대로 쓴다. 템플릿은 있는데 대표가 없으면 만들지 않고 choose_default. 하나도 없을 때만 앱의 기본 배수로 만든다.
+- 권장가격 단계(nyang, 기본·정밀 공용 — 값은 앱의 app/nyangamo_price.py 가 정한다): 그 마켓의 대표 템플릿을 베껴 배수·추가금·할인·배송비 포함·제목만 바꾼다(배송지·반품지·정책·연락처를 지어내지 않는다). 대표로 지정하지 않는다.
+- 저장하면 목록과 값을 다시 읽는다. 다르면 needs_ai — 그 템플릿으로 보내지 않는다.
+🔴 아직 실제 스피드고에서 --apply 를 한 적이 없다. 쿠팡은 저장할 때 화면이 채우는 값을 몰라 늘 needs_ai.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from decimal import Decimal
+from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import speedgo_setup_apply as sap  # noqa: E402
+import speedgo_setup_status as sst  # noqa: E402
+from speedgo_mybox_delete import (  # noqa: E402
+    DEFAULT_JS_LOGIN, DEFAULT_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO, EXIT_OK, EXIT_USAGE, SpeedgoError, login_id)
+import speedgo_who as who  # noqa: E402
+from nyangamo_api_client import API_BASE_DEFAULT, NyangamoClient, NyangamoError  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+from nyangamo_biz import match_biz  # noqa: E402
+
+TAG = sap.TAG
+KINDS = ("basic", "nyang")
+READY = ("own", "exists", "created")
+LIST_PAGES = 20                     # 목록을 끝까지 못 읽으면 «없다»고 하지 않는다
+PREFIX = {"smartstore": "sm", "coupang": "cp", "elevenst": "es", "lotteon": "lo", "iac": "iac", "gmkt": "gmkt"}     # 전송 창 칸 이름의 앞글자
+NEED = {"smartstore": ("shippingAddress", "returnAddress", "DeliveryCompany"),                                      # 비면 저장이 막히는 칸
+        "coupang": ("outboundShippingPlaceCode", "returnCenterCode"),
+        "elevenst": ("outboundShippingPlaceCode", "returnCenterCode", "dlvSendCloseTmpltNo"),
+        "lotteon": ("outboundShippingPlaceCode", "returnCenterCode", "dvCstPolNo"),
+        "gmkt": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId"),
+        "iac": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId")}
+
+
+# ---- 템플릿 목록 ------------------------------------------------------------
+class _Rows(HTMLParser):
+    """목록 표의 행 → [(번호, 행 글자)]."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows, self.no, self.text, self.inside = [], "", "", False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "tr":
+            self.no, self.text, self.inside = "", "", True
+        elif self.inside and tag == "input" and a.get("name") == "qq1" and (a.get("value") or "").isdigit():
+            self.no = a["value"]
+
+    def handle_data(self, data):
+        if self.inside:
+            self.text += data
+
+    def handle_endtag(self, tag):
+        if tag == "tr" and self.inside:
+            if self.no:
+                self.rows.append((self.no, " ".join(self.text.split())))
+            self.inside = False
+
+
+def all_templates(client, key: str) -> list[tuple[str, str]]:
+    """그 마켓의 템플릿 전부. 총 개수만큼 못 읽으면 NeedsAI — 있는 것을 «없다»고 보고 또 만들지 않게."""
+    found: dict = {}
+    for page in range(LIST_PAGES):
+        html = client.template_list(key, page)
+        total = sst.parse_template_total(html)
+        if total is None:
+            raise sap.NeedsAI("template_list_unreadable")
+        p = _Rows()
+        p.feed(html)
+        p.close()
+        before = len(found)
+        found.update(p.rows)
+        if len(found) >= total:
+            return list(found.items())
+        if len(found) == before:
+            break
+    raise sap.NeedsAI("template_list_unreadable")
+
+
+def read_values(pairs: list) -> dict:
+    num = lambda name, blank=None: sap._dec(sap.pair_value(pairs, name) or (blank if blank is not None else ""))
+    add, cut = num("addPrice", "0"), num("delPrice", "0")
+    return {"title": sap.pair_value(pairs, "subject").strip(), "rate": num("rate"), "op_rate": num("op_rate"),
+            "add_price": None if add is None or cut is None else add - cut, "discount": num("sellerDiscount"), "free": sap.pair_value(pairs, "freeDelivery") != "", "fee": num("fee", "0")}
+
+
+def same_price(got: dict, want: dict) -> bool:
+    return got["free"] is want["free"] and all(got[k] is not None and got[k] == Decimal(str(v)) for k, v in
+               (("rate", want["rate"]), ("op_rate", want["rate"]), ("add_price", want["add_price"]), ("discount", want["discount"]), ("fee", 0)))
+
+
+def outline(values: dict) -> dict:
+    """보고에 싣는 값 — 연락처·주소는 싣지 않는다."""
+    out = {"title": values["title"], "free": values["free"]}
+    for k in ("rate", "add_price", "discount"):
+        if values[k] is not None:
+            out[k] = float(values[k]) if k == "rate" else int(values[k])
+    return out
+
+
+# ---- 준비 -------------------------------------------------------------------
+def prepare_basic(client, key: str, want: dict | None, contact: dict) -> dict:
+    no = sst.parse_default_no(client.template_page(key, default_only=True))
+    made = False
+    if not no:
+        if all_templates(client, key):
+            raise sap.NeedsAI("choose_default")            # 쓰시던 것이 있다 — 어느 것으로 보낼지는 회원이 정한다
+        if not want:
+            raise sap.NeedsAI("no_basic_rate")
+        missing = [k for k in ("shop_name", "as_phone", "as_content") if not str(contact.get(k) or "").strip()]
+        if missing:
+            raise sap.NeedsAI("need_" + missing[0])
+        r = sap.template_create(client, {**{k: contact[k] for k in ("shop_name", "as_phone", "as_content")}, "markets": {key: want}})["results"][key]
+        if r["status"] == "needs_ai":
+            raise sap.NeedsAI(r["reason"])
+        if r["status"] != "created":
+            return {"status": r["status"], "title": r.get("subject", ""), "rate": float(want["rate"]), "add_price": want["add_price"], "discount": sap.DISCOUNT[key], "free": key in sap.FREE_DELIVERY}
+        made, no = True, sst.parse_default_no(client.template_page(key, default_only=True))
+    _, pairs = sap.edit_form(client.template_edit(key, no), key, no)
+    got = read_values(pairs)
+    return {"status": "created" if made else "exists" if got["title"].startswith(sap.OURS) else "own", **outline(got)}
+
+
+def prepare_ours(client, key: str, want: dict) -> dict:
+    rows = all_templates(client, key)
+    stem, titles = want["title"].rsplit(" ", 1)[0], set()
+    for no, text in rows:
+        if not any(tag in text for tag in sap.OURS):
+            continue                                        # 회원 것 — 열어 보지도 않는다
+        _, pairs = sap.edit_form(client.template_edit(key, no), key, no, need_default=False)
+        got = read_values(pairs)
+        titles.add(got["title"])
+        if got["title"].startswith(stem) and same_price(got, want) and all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
+            return {"status": "exists", **outline(got)}
+    no = sst.parse_default_no(client.template_page(key, default_only=True))
+    if not no:
+        raise sap.NeedsAI("choose_default" if rows else "no_basic_template")
+    form, pairs = sap.edit_form(client.template_edit(key, no), key, no)
+    blank = next((n for n in NEED[key] if not sap.pair_value(pairs, n).strip()), "")
+    if blank:
+        raise sap.NeedsAI("basic_blank")
+    title = next(t for t in [want["title"]] + ["%s (%d)" % (want["title"], i) for i in range(2, 99)] if t not in titles)
+    for name, value in (("no", "0"), ("subject", title), ("defaultSet", False), ("freeDelivery", want["free"]), ("rate", _num(want["rate"])), ("op_rate", _num(want["rate"])),
+                        ("fee", "0"), ("sellerDiscount", str(want["discount"])), ("addPrice", str(want["add_price"])), ("delPrice", "0")):
+        sap.set_field(form, pairs, name, value)
+    plan = {"title": title, "rate": float(want["rate"]), "add_price": want["add_price"], "discount": want["discount"], "free": want["free"]}
+    if key == "coupang":
+        raise sap.NeedsAI("coupang_identity_unknown")
+    if not client.apply:
+        return {"status": "would_create", **plan}
+    sap.log(f"· {sap.BY_KEY[key]['label']} 템플릿 등록")
+    client.write(sap.TEMPLATE_ACTION.format(key), pairs, f"{client.speedgo}{sst.TEMPLATE_LIST_PATH}?types={key}",
+                 "multipart" in (form.attrs.get("enctype") or "").lower(), sap.file_names(form))
+    old = {n for n, _ in rows}
+    new = [n for n, _ in all_templates(client, key) if n not in old]
+    if len(new) != 1:
+        raise sap.NeedsAI("save_unverified")
+    _, after = sap.edit_form(client.template_edit(key, new[0]), key, new[0], need_default=False)
+    got = read_values(after)
+    if got["title"] != title or not same_price(got, want) or any(sap.pair_value(after, n) != sap.pair_value(pairs, n) for n in NEED[key]):
+        raise sap.NeedsAI("save_unverified")
+    if sst.parse_default_no(client.template_page(key, default_only=True)) != no:
+        raise sap.NeedsAI("default_changed")                # 회원의 대표가 바뀌었다 — 바로 알린다
+    return {"status": "created", **outline(got)}
+
+
+def _num(value) -> str:
+    return "%g" % float(value)
+
+
+def read_plan(data) -> tuple[list, dict]:
+    groups = data.get("groups") if isinstance(data, dict) else None
+    ok = isinstance(groups, list) and groups and all(isinstance(g, dict) and g.get("kind") in KINDS for g in groups)
+    for g in groups if ok else []:
+        rows = list((g.get("markets") or {}).values())
+        ok = ok and all(isinstance(r, dict) and isinstance(r.get("rate"), (int, float)) and 1 <= r["rate"] <= 5 and isinstance(r.get("add_price"), int) for r in rows)
+        if g["kind"] != "basic":
+            ok = ok and rows and all(str(r.get("title") or "").startswith(TAG) and isinstance(r.get("discount"), int) and isinstance(r.get("free"), bool) for r in rows)
+    if not ok:
+        raise SpeedgoError(EXIT_USAGE, "입력은 GET api/precise/templates 의 plan 그대로입니다.")
+    return groups, data.get("contact") if isinstance(data.get("contact"), dict) else {}
+
+
+# ---- 어느 상점으로 가나 ------------------------------------------------------
+SELLER = {"coupang": "cpVendorId", "elevenst": "esUserId", "lotteon": "loTrNo", "gmkt": "gmarketId", "iac": "auctionId"}      # 냥허브가 견줄 수 있는 번호 칸
+HUB = {"gmkt": "esm", "iac": "esm"}
+
+
+def hub_match(hub, biz_id: str, sellers: dict) -> dict:
+    """{스피드고 마켓: 번호} → {스피드고 마켓: same|other}. 견주지 못한 마켓은 없다. 옥션·G마켓은 냥허브에서 한 마켓이라 따로 묻는다."""
+    out = {}
+    for ask in ({k: v for k, v in sellers.items() if k != "iac"}, {k: v for k, v in sellers.items() if k == "iac"}):
+        if not ask:
+            continue
+        try:
+            rows = {r.get("market"): r.get("seller_match") for r in hub.biz_market_status(biz_id, {HUB.get(k, k): v for k, v in ask.items()}).get("markets") or [] if isinstance(r, dict)}
+        except NyangamoError:
+            continue
+        out.update({k: rows[HUB.get(k, k)] for k in ask if rows.get(HUB.get(k, k)) in ("same", "other")})
+    return out
+
+
+def read_shops(cfg: dict, hub, domeme_id: str) -> dict:
+    """켠 마켓마다 {match, name, fp}. 확실히 같을 때만 same — 냥허브에 못 물으면 check, 계정이 여럿이면 어느 것으로 갈지 몰라 many."""
+    vals, on = cfg["_values"], [m for m in sst.MARKETS if cfg["markets"][m["key"]]["switch"]]
+    biz = None
+    try:
+        biz = match_biz([b for b in (hub.biz_list().get("businesses") or []) if isinstance(b, dict)], domeme_id)[0] if hub and domeme_id else None
+    except NyangamoError:
+        pass
+    one = {m["key"]: len(cfg["markets"][m["key"]]["account_slots"]) == 1 for m in on}
+    got = hub_match(hub, biz["id"], {m["key"]: vals[SELLER[m["key"]]] for m in on if one[m["key"]] and vals.get(SELLER.get(m["key"], ""))}) if biz else {}
+    mine = {s for b in [biz or {}] for m in b.get("markets") or [] if isinstance(m, dict) and m.get("market") == "smartstore" for s in [_shop(m.get("shop"))] if s}
+    out = {}
+    for m in on:
+        key, name = m["key"], str(vals.get("ssShopID") or "").strip() if m["key"] == "smartstore" else ""
+        if key == "smartstore" and one[key] and len(mine) == 1 and _shop(name) in mine:
+            got[key] = "same"                               # 번호 종류가 달라 이름으로만 견준다. 이름이 다르면 «다른 상점»이라 하지 않는다(바꿔 적었을 수 있다)
+        slots = cfg["markets"][key]["account_slots"]
+        if len(slots) > 1:
+            got[key] = "many"
+            name = " · ".join(str((vals.get("ssShopID" + ("" if n == 1 else str(n))) if key == "smartstore" else "") or sst.mask_id(vals.get(m["slots"][n - 1], ""))) for n in slots)
+        raw = "|".join([key, domeme_id.lower()] + [str(vals.get(f) or "") for f in dict.fromkeys([*m["fields"], *m["slots"]]) if "Key" not in f] + [str(n) for n in slots])
+        out[key] = {"match": got.get(key, "check"), "name": name or sst.mask_id(vals.get(SELLER.get(key) or m["seller"], "")), "fp": hashlib.sha256(raw.encode()).hexdigest()[:16]}
+    return out
+
+
+def _shop(name) -> str:
+    return re.sub(r"\s+", "", str(name or "")).lower()
+
+
+def prepare(client, data, hub=None) -> dict:
+    groups, contact = read_plan(data)
+    cfg = sst.parse_config(client.config_with_login())
+    out: dict = {g.get("id") or g["kind"]: {} for g in groups}
+    for g in sorted(groups, key=lambda g: KINDS.index(g["kind"])):      # 기본 먼저 — 나머지는 그 대표를 베낀다
+        for key in sap.MARKET_KEYS:
+            box = out[g.get("id") or g["kind"]]
+            if not cfg["markets"][key]["switch"]:
+                box[key] = {"status": "off", "reason": "switch_off"}
+                continue
+            try:
+                want = (g.get("markets") or {}).get(key)
+                own = g["kind"] == "basic" or not want      # 권장가격 단계에 값이 없는 마켓(쿠팡)은 회원의 대표 템플릿 그대로
+                box[key] = prepare_basic(client, key, want, contact) if own else prepare_ours(client, key, want)
+            except sap.NeedsAI as exc:
+                box[key] = {"status": "needs_ai", "reason": exc.reason}
+    return {"groups": out, "shops": read_shops(cfg, hub, login_id()), "_secrets": {**cfg["_values"], **{k: str(v) for k, v in contact.items()}}}
+
+
+# ---- 전송 창 ----------------------------------------------------------------
+FIELDS = (("rate", "rate"), ("op_rate", "op_rate"), ("add", "addPrice"), ("cut", "delPrice"), ("discount", "sellerDiscount"))
+# 마켓을 켜는 체크 칸(실제 전송 창에서 읽음, 12-24 — 창의 bulkProductMarkets 와 같다). sstore·cstore… 는 체크 칸이 아니라 «어느 상점 계정으로» 고르는 칸이다
+BOXES = {"smartstore": "we1", "coupang": "we2", "elevenst": "we3", "lotteon": "we6", "iac": "we9", "gmkt": "we10"}
+
+
+def window_js(group: dict, pick: bool, tick: dict | None = None) -> str:
+    """전송 창에서 실행할 JS. 제목이 글자까지 똑같은 것이 하나뿐일 때만 고르고, 마켓마다 지금 값을 읽어 JSON 으로 돌려준다. 전송은 누르지 않는다.
+    tick(고를 때만) = 이 창의 스피드고가 누구 것인지도 읽기 시작한다(speedgo_who.py)."""
+    want = {k: {"p": PREFIX[k], "box": BOXES.get(k, ""), "title": (group["markets"].get(k) or {}).get("title", "")} for k in sap.MARKET_KEYS}
+    return (who.load_js(tick["nonce"]) if tick else "") + """(function(W,PICK,F){var q=function(n){return document.querySelector('[name="'+n+'"]')},t=function(o){return o?(o.textContent||'').trim():''},out={};
+Object.keys(W).forEach(function(m){var w=W[m],s=q(w.p+'_template'),r={},b=w.box?q(w.box):null;if(!s){out[m]=null;return}
+var hit=[].filter.call(s.options,function(o){return w.title&&t(o)===w.title});r.options=hit.length;
+if(PICK&&hit.length===1){s.value=hit[0].value;s.dispatchEvent(new Event('change',{bubbles:true}))}
+r.title=t(s.options[s.selectedIndex]);r.checked=b?!!b.checked:null;F.forEach(function(f){var e=q(w.p+'_'+f[1]);r[f[0]]=e?String(e.value).trim():''});out[m]=r});
+return JSON.stringify({markets:out,who:%s})})(%s,%s,%s)""" % (who.READ_JS, json.dumps(want, ensure_ascii=False), json.dumps(bool(pick)), json.dumps(FIELDS))
+
+
+def check_window(group: dict, window) -> list[dict]:
+    """읽은 전송 창 ↔ 보낼 묶음 → 틀린 것 [{market, reason}] (빈 목록 = 보내도 됨). 못 읽은 값은 «맞음»이 아니다."""
+    wins, bad = (window or {}).get("markets") if isinstance(window, dict) else None, []
+    wins = wins if isinstance(wins, dict) else {}
+    dec = lambda v: sap._dec(str(v)) if v is not None and str(v).strip() else None
+    for key in sap.MARKET_KEYS:
+        want, got = group["markets"].get(key), wins.get(key)
+        if not want:
+            if isinstance(got, dict) and got.get("checked"):
+                bad.append({"market": key, "reason": "extra_market"})      # 이번에 안 보낼 마켓이 켜져 있다
+            continue
+        title = str(got.get("title") or "").strip() if isinstance(got, dict) else ""
+        if not isinstance(got, dict):
+            why = "unread"
+        elif title != want["title"]:
+            why = "leftover" if title.startswith(sap.OURS) else "missing" if not got.get("options") else "not_selected"
+        elif got.get("options") != 1:
+            why = "same_title"                                          # 같은 제목이 둘 — 어느 것인지 모른다
+        elif got.get("checked") is not True:
+            why = "unchecked" if got.get("checked") is False else "check_unread"
+        elif any(dec(got.get(k)) is None for k in ("rate", "add", "discount")):
+            why = "blank"
+        elif dec(got["rate"]) != Decimal(str(want["rate"])):
+            why = "rate"
+        elif dec(got["add"]) - (dec(got.get("cut")) or 0) != want["add_price"] or dec(got["discount"]) != want["discount"]:
+            why = "price"
+        else:
+            continue
+        bad.append({"market": key, "reason": why})
+    return bad if group["markets"] else [{"market": "", "reason": "no_market"}]
+
+
+def read_group(data) -> dict:
+    markets = data.get("markets") if isinstance(data, dict) else None
+    if not isinstance(markets, dict) or set(markets) - set(sap.MARKET_KEYS) or not all(
+            isinstance(m, dict) and m.get("title") and all(isinstance(m.get(k), (int, float)) for k in ("rate", "add_price", "discount")) for m in markets.values()):
+        raise SpeedgoError(EXIT_USAGE, "입력은 POST api/precise/send 답의 group 그대로입니다.")
+    return data
+
+
+def reader(args):
+    return sap.ApplyClient(speedgo_base=args.speedgo_base, login_base=args.login_base, session_cache=args.session_cache,
+                           js_login_url=args.js_login_url, apply=args.apply, delay=tuple(args.delay))
+
+
+def who_file() -> str:
+    """기본 전송에서 «누구 창인가» 표를 두는 곳 — window --pick 이 쓰고 check 가 한 번 쓰고 지운다."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".nyangamo", "send_who.json")
+
+
+def group_key(group: dict) -> str:
+    return hashlib.sha256(json.dumps(group, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def give_ticket(group: dict) -> dict:
+    tick = dict(who.ticket(), group=group_key(group))
+    os.makedirs(os.path.dirname(who_file()), exist_ok=True)
+    with open(who_file(), "w", encoding="utf-8") as fh:
+        json.dump(tick, fh)
+    return tick
+
+
+def take_ticket(group: dict) -> dict | None:
+    """한 번 쓰면 없어진다 — 앞 묶음에서 확인한 것을 다음 묶음에 쓰지 않게."""
+    try:
+        with open(who_file(), encoding="utf-8") as fh:
+            tick = json.load(fh)
+        os.remove(who_file())
+    except (OSError, ValueError):
+        return None
+    return tick if tick.get("group") == group_key(group) else None
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="스피드고 전송 템플릿 준비 · 전송 창 대조(기본 dry-run)")
+    ap.add_argument("command", choices=["prepare", "window", "check"])
+    ap.add_argument("--input", required=True, help="입력 JSON 경로 · - = stdin")
+    ap.add_argument("--window", help="check: window 가 읽어 온 JSON 파일")
+    ap.add_argument("--pick", action="store_true", help="window: 그 묶음 템플릿을 고른다")
+    ap.add_argument("--apply", action="store_true", help="prepare: 실제로 만든다(없으면 dry-run)")
+    ap.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
+    ap.add_argument("--speedgo-base", default=DEFAULT_SPEEDGO)
+    ap.add_argument("--login-base", default=DEFAULT_LOGIN)
+    ap.add_argument("--js-login-url", default=DEFAULT_JS_LOGIN)
+    ap.add_argument("--session-cache", default=DEFAULT_SESSION_CACHE)
+    args = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    try:
+        data = sap.read_input(args.input)
+        if args.command == "window":
+            group = read_group(data)
+            print(window_js(group, args.pick, give_ticket(group) if args.pick else None))
+            return EXIT_OK
+        if args.command == "check":
+            if not args.window:
+                raise SpeedgoError(EXIT_USAGE, "--window 에 전송 창에서 읽은 JSON 이 필요합니다.")
+            group, look = read_group(data), sap.read_input(args.window)
+            tick, bad = take_ticket(group), check_window(group, look)
+            if not bad:                                     # 창이 맞을 때만 묻는다 — 스피드고를 한 번 더 읽는 일이다
+                reason = who.why((look or {}).get("who"), tick, who.mine(reader(args)))
+                bad = [{"market": "", "reason": reason}] if reason else []
+                if reason:
+                    sap.log(who.WHY[reason] + " — " + who.HOW)
+            print(json.dumps({"ok": not bad, "bad": bad}, ensure_ascii=False))
+            return sap.EXIT_NEEDS_AI if bad else EXIT_OK
+        res = prepare(reader(args), data, NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25))
+    except SpeedgoError as exc:
+        sap.log(exc.message)
+        print(json.dumps({"ok": False, "code": exc.code, "error": exc.message}, ensure_ascii=False))
+        return exc.code
+    bad = any(r["status"] == "needs_ai" for g in res["groups"].values() for r in g.values())
+    out = sst.scrub({"ok": not bad, "dry_run": not args.apply, "groups": res["groups"], "shops": res["shops"]}, {k: v for k, v in res["_secrets"].items() if not k.startswith("ssShopID")})      # 스토어 이름은 회원이 보고 확인한다
+    print(json.dumps(out, ensure_ascii=False))
+    return sap.EXIT_NEEDS_AI if bad else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

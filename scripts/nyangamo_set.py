@@ -87,6 +87,7 @@ LAYOUT = {
 }
 ROOT = os.environ.get("NYANGAMO_WORK") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work")
 KST = timezone(timedelta(hours=9))
+LOOK_MAX, RECHECKS = 20, 5               # 세트 받기 전 스피드고 확인 한 번의 최대 초 · «확인 필요»로 다시 물어보는 최대 횟수
 START_BUDGET = 40                       # start 가 새 요청을 시작하는 마지막 초(셸 기본 60초)
 NEXT_GUIDE = os.path.join(INSTALL_DIR, "guides", "set-next.md")
 NAMER_DEFAULT = os.path.join(INSTALL_DIR, "guides", "prompts", "nyangamo_namer_v1.3.txt")     # 고른 것이 없거나 못 받을 때
@@ -95,6 +96,7 @@ FETCH_LIMIT = 15 * 60                   # 블록 목록을 기다리는 전체 �
 CHECK_GAP, LEASE_GAP = 60, 8 * 60       # 중단·끝 확인 · 블록 점유(2시간) 연장 간격
 LOCK_WAIT = 30
 GIFT_TRIES = 4
+GIFT_PICK_SEC = 25                      # 한 명령이 정한 짝을 적는 데 쓰는 최대 초
 WATCH_MAX, WATCH_GAP, WATCH_TAIL = 280, 8, 30
 FLOW_FILE = re.compile(r"^(\d{5,10})(?:\D[^.]*)?\.(png|jpe?g|webp)$", re.I)     # Flow 도구가 내려받은 그림 «<상품번호>.png»(같은 이름이면 «… (1).png»)
 FLOW_COPY = re.compile(r"(?:-\d+| ?\(\d+\))\.\w+$")      # 같은 그림을 두 번 받아 붙은 꼬리 «-2»·«(1)» — 꼬리 없는 원본을 먼저 쓴다(실측)
@@ -535,7 +537,7 @@ def gift_step(work: Work) -> None:
         note_time(state, "gift", work.clock())
         state["gift"]["retry_at"] = work.clock() + 60    # 부르는 동안 다른 명령이 겹쳐 부르지 않게
         work.save(state)
-    if os.path.exists(work.path("gifts")):               # 이미 받아 둔 후보가 있다
+    if os.path.exists(work.path("gifts")) and "decided" not in state:      # 이미 받아 둔 후보가 있다
         return _gift_set(work, "done", "")
     biz, sid = state.get("biz_id"), state.get("supplier_id")      # 시작할 때 정한 사업자를 끝까지 쓴다
     if not biz:                                          # 앞 판이 사업자 없이 시작한 세트
@@ -547,13 +549,11 @@ def gift_step(work: Work) -> None:
             return _gift_set(work, "wait", f"사은품으로 쓰는 상품을 확인하지 못함({res.get('code')})")
         skips = [str(n) for n in res.get("skipped") or []]
         work.update(lambda s: s.update(skips=skips, nos=[n for n in s["nos"] if n not in skips]))
-    conf = work.app("GET", f"api/gift/settings?biz_id={biz}")
-    rows = work.app("GET", f"api/gift/suppliers?biz_id={biz}")
-    if not (conf.get("ok") and rows.get("ok")):
+    if "decided" in state:
+        return _gift_decided(work)
+    on = _gift_on(work, biz, sid)
+    if on is None:
         return _gift_set(work, "wait", "사은품 설정을 읽지 못함")
-    row = next((s for s in rows.get("suppliers") or [] if str(s.get("supplier_id")) == sid), None)
-    on = bool((conf.get("settings") or {}).get("active")) and (row is None or row.get("active")) if conf.get("global") \
-        else bool(row and row.get("active"))
     if not on:
         return _gift_set(work, "off", "사은품 꺼짐")
     res = work.app("GET", f"api/gift/candidates?biz_id={biz}&supplier_id={sid}")
@@ -566,6 +566,65 @@ def gift_step(work: Work) -> None:
     else:
         off = code in ("GIFT_OFF", "SUPPLIER_OFF", "NOT_MERGEABLE")
         _gift_set(work, "off" if off else "fail", f"{code} {res.get('error') or ''}".strip())
+
+
+def _gift_on(work: Work, biz: str, sid: str) -> bool | None:
+    """이 공급사에 사은품을 붙이나 — 설정을 못 읽었으면 None."""
+    conf = work.app("GET", f"api/gift/settings?biz_id={biz}")
+    rows = work.app("GET", f"api/gift/suppliers?biz_id={biz}")
+    if not (conf.get("ok") and rows.get("ok")):
+        return None
+    row = next((s for s in rows.get("suppliers") or [] if str(s.get("supplier_id")) == sid), None)
+    return bool((conf.get("settings") or {}).get("active")) and (row is None or bool(row.get("active"))) if conf.get("global") \
+        else bool(row and row.get("active"))
+
+
+def decide_pairs(work: Work, nos: list[str]) -> None:
+    """상품마다 짝이 정해졌나(짝 있음 또는 어울리는 짝이 없어 단품) — 아니면 세트권을 쓰기 전에 멈추고 짝 고르기를 시킨다."""
+    state = work.load()
+    if "decided" in state or not state.get("queue_id"):
+        return
+    if work.app("GET", f"api/pairs/mains?kind=basic&queue_id={state['queue_id']}&biz_id={state['biz_id']}").get("feature_pending"):
+        return                                           # 서버가 추가 상품 목록을 따로 받지 않는 판 — 예전처럼 세트 안에서 고른다
+    on = _gift_on(work, state["biz_id"], state["supplier_id"])
+    if on is None:
+        raise Halt(EXIT_NETWORK, "사은품 설정을 읽지 못했습니다 — 같은 명령을 다시 실행하세요.")
+    if not on:
+        return
+    import pair_find                                     # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
+    done, todo = pair_find.ready(work.app, nos, state["queue_id"], state["biz_id"])
+    if done is None:
+        raise Halt(EXIT_AGAIN, todo + f"\n짝이 다 정해지면 `{ME} start` 를 다시 실행하세요(아직 세트권을 쓰지 않았습니다).")
+    done, off = pair_find.recheck(work.app, done, work.clock())
+    if off:
+        print("도매매에서 품절이거나 내려간 상품: " + " ".join(off))
+    work.update(decided={no: done[no].get("picks") or [] for no in nos})
+
+
+def _gift_decided(work: Work) -> None:
+    """시작 전에 정한 짝을 발주 규칙에 적고(gift/pick) 상품마다 pick 파일로 둔다. 거절되면 다음 짝, 없으면 단품."""
+    state, began, items = work.load(), work.clock(), []
+    for no in state["nos"]:
+        path = work.path("pick", no)
+        have = read_json(path)
+        if have is None:
+            if work.clock() - began > GIFT_PICK_SEC:         # 오래 붙잡지 않는다 — 다음 명령이 이어서 적는다
+                return work.update(lambda s: s["gift"].update(retry_at=0))
+            have = {"no": no, "gift_item_no": "", "gift_why": "맞는 것 없음"}
+            for p in state["decided"].get(no) or []:
+                entry = {"gift_item_no": p["item_no"], "gift_title": p["title"], "gift_price": p["price"], "gift_thumb": p["thumb"], "gift_opt_code": p.get("opt_code") or "",
+                         "gift_opt_name": p.get("opt_name") or "", "gift_opt_count": p.get("opt_count") or 0, "gift_why": "같이 씀|" + (p.get("name") or p["why"].split("|")[-1])}
+                res = work.app("POST", "api/gift/pick", {"biz_id": state["biz_id"], "supplier_id": state["supplier_id"], "item_no": no, "supply_price": p["main_price"], "why": entry["gift_why"], **entry})
+                if res.get("ok"):
+                    have.update(entry)
+                    break
+                if res.get("feature_pending") or res.get("code") in ("NETWORK_ERROR", "UPSTREAM_ERROR", "RATE_LIMITED", "BUSY", "SERVER_ERROR", "GIFT_WARMING"):
+                    return _gift_set(work, "wait", str(res.get("code")))
+            write_json(path, have)
+        if have.get("gift_item_no"):
+            items.append({"item_no": have["gift_item_no"], "title": have["gift_title"], "thumb": have["gift_thumb"], "opt_count": have["gift_opt_count"]})
+    write_json(work.path("gifts"), {"ok": True, "items": items, "lines": [f"{i['item_no']} {i['title']}" for i in items]})
+    _gift_set(work, "done", f"짝 {len(items)}개 · 단품 {len(state['nos']) - len(items)}개")
 
 
 def _gift_set(work: Work, status: str, why: str, after: float = 30) -> None:
@@ -709,7 +768,9 @@ def start(args, app=app_call, clock=time.time, sleep=time.sleep) -> Work:
         if args.skip_clean and work.load().get("clean_on"):
             work.app("POST", "api/live", {"stage": "clean", "state": "skip"})
             work.update(clean_on=False)
-        _pay(work, _take_block(work, began, sleep))
+        nos = _take_block(work, began, sleep)
+        decide_pairs(work, nos)                          # 짝이 다 정해지기 전에는 세트권을 쓰지 않는다
+        _pay(work, nos)
     for kind in ("image", "banner"):
         os.makedirs(os.path.dirname(work.path(kind, "0")), exist_ok=True)
     if clock() - began < START_BUDGET:                   # 시간이 모자라면 다음 명령이 이어서 한다
@@ -801,20 +862,28 @@ def _open_work(args, app, clock) -> Work:
     _restart()
 
 
-def _set_biz(app, wanted: str) -> str:
-    """이 세트의 사업자 = 금고의 도매매 아이디와 같은 아이디의 냥허브 사업자. 못 정하면 블록·결제 전에 멈춘다."""
-    from speedgo_mybox_delete import Speedgo, SpeedgoError, login_id
+def _set_biz(app, wanted: str, booked: str = "") -> str:
+    """이 세트의 사업자 = 금고의 도매매 아이디와 같은 아이디의 냥허브 사업자. 못 정하면 블록·결제 전에 멈춘다. booked = 예약이 시작하는 것이면 basic·precise(회원이 대표를 따라가지 않게 둔 예약이 있다)."""
+    import login_sets
+    from speedgo_mybox_delete import Speedgo, SpeedgoError, account_key, login_id
     if not login_id():
         raise Halt(EXIT_USAGE, "도매매 계정을 모릅니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 환경변수로 넣은 셸에서 같은 명령을 다시 실행하세요(금고에 없으면 guides/playbooks/start-ready.md «1. 도매매 계정»).")
     try:
         Speedgo().require_own()
     except SpeedgoError as exc:
         raise Halt(EXIT_USAGE, exc.message)
-    res = app("POST", "api/biz/account", {"domeme_id": login_id(), **({"biz_id": wanted} if wanted else {})})
+    res = app("POST", "api/biz/account", {"domeme_id": login_id(), "start": True, **({"biz_id": wanted} if wanted else {}), **({"booked": booked} if booked else {})})
     if res.get("ok"):
+        login_sets.remember(account_key(), login_id())       # 이 로그인으로 실제로 시작했다 — 처음 한 벌의 주인으로 적는다
         return res["biz"]["id"]
     if res.get("code") == "BIZ_OTHER":
         raise Halt(EXIT_USAGE, f"{res['error']} `--biz` 없이 다시 실행하세요.")
+    if res.get("code") == "ACCOUNT_MAIN":
+        raise Halt(EXIT_USAGE, f"{res['error']} 회원에게 다시 묻지 말고 `{login_sets.ME} use --biz \"{res['biz']['name']}\"` 출력대로 바꾼다. 다 바꾸면 그 출력의 새 앞부분으로 같은 명령을 다시 실행하세요.")
+    if res.get("code") == "ACCOUNT_BUSY":
+        raise Halt(EXIT_AGAIN, res["error"])
+    if res.get("in_app"):
+        raise Halt(EXIT_USAGE, f"{res['error']} 단추는 회원이 누른다(대신 누르지 않는다). 눌렀다고 하거나 앱에서 다시 시작하면 같은 명령을 다시 실행하세요.")
     if str(res.get("code") or "").startswith("BIZ_"):
         raise Halt(EXIT_USAGE, f"{res['error']} 여는 곳: https://catmad.kr/pages/tools/order-hub.php — 고쳤다고 하면 같은 명령을 다시 실행하세요.")
     raise Halt(EXIT_NETWORK, f"냥허브 사업자를 확인하지 못했습니다({res.get('error') or res.get('code')}) — 잠시 뒤 같은 명령을 다시 실행하세요.")
@@ -841,7 +910,7 @@ def _open_locked(args, app, clock) -> Work:
         fresh = work.load().get("run_id") != run_id
         if fresh and not prog.get("running"):
             _get_guides()
-        biz = _set_biz(app, args.biz or "") if fresh else ""
+        biz = _set_biz(app, args.biz or "", "basic" if args.scheduled else "") if fresh else ""
         os.makedirs(work.dir, exist_ok=True)
         if fresh:
             work.save({"run_id": run_id, "paid": False, "biz_id": biz, "nos": [],
@@ -850,11 +919,13 @@ def _open_locked(args, app, clock) -> Work:
         write_json(os.path.join(ROOT, "current.json"), {"run_id": run_id, "dir": work.dir})
     state = work.load()
     if not state.get("biz_id"):                              # 앞 판이 사업자 없이 열어 둔 세트
-        work.update(biz_id=_set_biz(app, args.biz or ""))
+        work.update(biz_id=_set_biz(app, args.biz or "", "basic" if args.scheduled else ""))
     elif args.biz and args.biz != state["biz_id"]:
         raise Halt(EXIT_USAGE, "도는 세트의 사업자는 바꿀 수 없습니다 — `--biz` 없이 다시 실행하세요.")
     if not state.get("reported"):
         res = app("POST", "api/schedule/run", {"run_id": state["run_id"], "phase": "start"})
+        if res.get("code") == "PRECISE_BUSY":                # 한 번에 하나만 — 정밀이 끝나면 이 명령이 다시 온다
+            raise Halt(EXIT_SKIP, str(res.get("error") or "정밀을 만드는 중입니다"))
         if not res.get("ok"):
             raise Halt(EXIT_NETWORK, f"시작 보고 실패({res.get('error')}) — 같은 명령을 다시 실행하세요.")
         clean = sched.get("cleanup") or {}
@@ -931,12 +1002,13 @@ def _clean_start(work: Work, seconds: float):
     from speedgo_mybox_delete import login_id
     state = work.load()
     erase = state.get("clean_on")
-    if seconds < CLEAN_MIN or not (erase or not state.get("counted")) or not state.get("paid") or state.get("closed") \
+    if seconds < CLEAN_MIN or not (erase or not state.get("counted") or not state.get("checked")) or not state.get("paid") or state.get("closed") \
             or work.stopped() or os.path.exists(work.path("clean_stop")):
         return None
     if not login_id():                                       # 저장된 세션만으로는 누구 계정인지 모른다 — 지우지 않는다
         if erase:
-            print('공간 확보: 명령 앞에 DOMEGGOOK_ID="$DOMEGGOOK_ID" DOMEGGOOK_PW="$DOMEGGOOK_PW" 를 붙여야 기다리는 동안 지웁니다.')
+            import login_sets
+            print(f"공간 확보: 명령 앞에 {login_sets.prefix()} 를 붙여야 기다리는 동안 지웁니다.")
         return None
     if not take_turn():                                      # 다른 조각이나 담기가 도는 중
         return None
@@ -955,10 +1027,16 @@ def _clean_start(work: Work, seconds: float):
         cmd = script + ["run", "--plan", work.path("clean_plan"), "--apply", "--progress", work.path("clean"), *stops]
     else:
         today = datetime.fromtimestamp(work.clock(), KST).date()
+        count = not state.get("counted") and conf.get("plan") and datetime.fromtimestamp(conf.get("registered_at") or 0, KST).date() != today
         work.update(counted=True)
-        if not conf.get("plan") or datetime.fromtimestamp(conf.get("registered_at") or 0, KST).date() == today:
-            return None
-        cmd = script + ["count", "--progress", work.path("count"), *stops]
+        if count:
+            cmd = script + ["count", "--progress", work.path("count"), *stops]
+        else:                                                # 지우기·세기가 끝났으면 — 올린 상품이 아직 있는지 번호로 묻기
+            if not (work.app("GET", "api/sourcing/queue/check-list?limit=1").get("nos")):
+                work.update(checked=True)
+                return None
+            work.update(checking=True)
+            cmd = [sys.executable, os.path.join(os.path.dirname(script[1]), "speedgo_check.py"), *stops]
     return _spawn(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -970,7 +1048,12 @@ def _clean_end(work: Work, proc) -> None:
         code = proc.wait(timeout=TURN_WAIT)
     except subprocess.TimeoutExpired:                         # 기록은 파일에 남는다 — 다음 명령이 잇는다
         return
-    if not work.load().get("clean_on"):
+    state = work.load()
+    if state.get("checking"):                                 # 남았으면(5) 다음 기다림에서 잇는다
+        tries = state.get("checks", 0) + 1
+        work.update(checking=False, checks=tries, checked=code != 5 or tries >= RECHECKS)
+        return
+    if not state.get("clean_on"):
         out = (read_json(work.path("count")) or {}).get("out") or {}
         if out.get("registered"):
             work.app("POST", "api/cleanup/report", out)
@@ -1006,11 +1089,30 @@ def _end_empty(work: Work, code: int, message: str) -> None:
     raise Halt(code, message)
 
 
+def _look(work: Work, began: float, upcoming: bool) -> dict:
+    """스피드고에 번호로 묻는다(읽기만) — 세트를 받기 전에 이미 올라가 있거나 지워진 상품을 앱에 알린다. 곁일이라 실패해도 세트는 간다."""
+    import speedgo_check
+    from speedgo_cleanup import Deadline
+    if not take_turn():
+        return {"error": "스피드고에서 다른 작업이 도는 중"}
+    try:
+        return speedgo_check.check(work.app, Deadline(max(1.0, min(LOOK_MAX, START_BUDGET - (work.clock() - began)))), upcoming)
+    except Exception as exc:                                  # noqa: BLE001
+        return {"error": type(exc).__name__}
+    finally:
+        give_turn()
+
+
 def _take_block(work: Work, began: float, sleep) -> list[str]:
     state = work.load()
     first = state.get("first_next_at") or work.clock()
     work.update(first_next_at=first)
     while True:
+        if not work.load().get("looked"):                     # 상품 목록을 받는 중이면 받은 뒤 다시 본다
+            seen = _look(work, began, True)
+            if seen.get("error"):
+                print(f"스피드고에 이미 있는 상품인지 확인하지 못함({seen['error']}) — 세트는 계속합니다.")
+            work.update(looked=bool(seen.get("off") or seen.get("asked") or seen.get("code") or seen.get("error")))
         res = work.app("POST", "api/sourcing/queue/next", {"run_id": state["run_id"]})
         if res.get("stop"):
             work.stop(USER_STOP)
@@ -1018,11 +1120,18 @@ def _take_block(work: Work, began: float, sleep) -> list[str]:
         block = res.get("block") if res.get("ok") else None
         if block and block.get("nos"):
             nos = [str(n) for n in block["nos"]]
-            work.update(nos=nos, supplier_id=str(block.get("supplier_id") or ""), supplier_name=block.get("supplier_name") or "",
+            work.update(nos=nos, queue_id=block.get("queue_id"), supplier_id=str(block.get("supplier_id") or ""), supplier_name=block.get("supplier_name") or "",
                         leased_at=work.clock())
             return nos
         wait = 10
         if res.get("ok"):
+            if res.get("reason") == "check_needed" and work.load().get("rechecks", 0) < RECHECKS:
+                work.update(lambda s: s.update(rechecks=s.get("rechecks", 0) + 1))
+                seen = _look(work, began, False)              # 남은 것이 «보냈는지 모름»뿐 — 물어본 뒤 다시 받는다
+                if seen.get("asked"):
+                    if work.clock() - began > START_BUDGET - LOOK_MAX:
+                        raise Halt(EXIT_AGAIN, "스피드고에 이미 있는 상품인지 확인하는 중입니다 — 같은 명령을 다시 실행하세요.")
+                    continue
             if res.get("reason") not in ("fetching", "fetch_wait"):
                 from nyangamo_next import key_needed         # 이 파일을 불러 쓰는 모듈이라 여기서 불러 온다
                 if key_needed(res, f"{ME} start"):
@@ -1124,6 +1233,8 @@ def add_names(work: Work, data) -> tuple[list[str], list[str]]:
                 continue
             done.append(no)
             entry = entry if isinstance(entry, dict) else {"name": entry}
+            if "decided" in state:                       # 시작 전에 정한 짝이 이긴다
+                entry = {**{k: v for k, v in entry.items() if k != "gift" and not k.startswith("gift_")}, **{k: v for k, v in (read_json(work.path("pick", no)) or {}).items() if k != "no"}}
             if isinstance(have.get(no), dict):
                 have[no].update(entry)
             elif isinstance(box, list):              # 저장 배치(speedgo_batch_apply)의 입력 모양에 맞춘다
@@ -1271,6 +1382,8 @@ def status_text(work: Work, full: bool = False) -> str:
         return "\n".join(lines)
     if ended:
         lines.append(send_next(work))
+        if work.app("GET", "api/pairs/ahead").get("on"):
+            lines.append("쉬는 시간에 할 일: 다음 세트의 짝 미리 찾기 — python3 scripts/pair_find.py next --ahead (세트권을 쓰지 않는다)")
     if ended and work.app("GET", "api/update").get("available"):
         lines.append("새 판이 있어요 — 앱에서 [업데이트]를 눌러 주세요(사용자에게 그대로 전한다 · 대신 실행하지 않는다).")
     lines.insert(0, f"세트 {state.get('run_id')} · {state.get('supplier_name') or '공급사 모름'} · 상품 {len(nos)}개 · {work.dir}"
@@ -1417,7 +1530,8 @@ def next_text(work: Work) -> str:
             text = text.replace("{" + name + "}", value)
         return text
     gift = (state.get("gift") or {}).get("status")
-    values["gift"] = fill(guide["gift_" + gift if gift in ("done", "wait") else "gift_none"][0])
+    ready = guide.get("gift_set") if "decided" in state and gift in ("done", "wait") else None      # 시작 전에 짝을 정한 세트
+    values["gift"] = fill((ready or guide["gift_" + gift if gift in ("done", "wait") else "gift_none"])[0])
     early = [fill(t) for t in guide["early"]]
     values["early"] = "\n   " + "\n   ".join("- " + t for t in early)
     rows = [fill(t) for t in guide[mode]] + (early if mode != "flow" else []) + [fill(t) for t in guide["end"]]

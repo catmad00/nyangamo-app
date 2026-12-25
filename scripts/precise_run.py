@@ -1,0 +1,675 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""정밀모드 진행 — 앱에 적힌 상태를 보고 «다음 할 일 하나»를 말하고, 만든 것을 올리고, 저장·전송을 두 번 하지 않게 지킨다.
+만드는 법은 guides/playbooks/precise.md, 전송 창에서 고르는 법은 guides/playbooks/speedgo-send.md.
+
+    auto                    예약 시각 — 짝 고르기부터 전송까지 확인 없이. 이것으로 시작하고 그다음은 todo
+    hold --item-no N --why "까닭"   예약이 만든 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔을 때)
+    todo                    다음 할 일 하나. 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
+    start --item-no N --part P        P(cands·naming·photo·attrs·extra·shorts·intro)를 시작한다고 알리고 결과를 둘 폴더를 찍는다
+    put --item-no N --part P [--count ok --shape ok --size ok] [--failed "까닭"]
+                            그 폴더의 파일을 올린다. 끊긴 큰 파일은 빠진 조각만 다시 올린다
+    pairs --file F [--done] 지은 짝 올리기(F = {"items":[…]} 또는 배열)
+    save --item-no N [--apply]
+                            확인을 마친 상품을 스피드고 마이박스에 저장(기본 미리보기). 이름은 naming 때 올린 names.json 을 쓴다(다른 파일이면 --file)
+    send --id 묶음          앱에 «이 묶음을 보낸다»고 적고 상품 목록과 전송 창에서 고를 템플릿을 받는다
+    window --batch B [--pick]         전송 창에서 실행할 JS
+    press --batch B --window F        전송 창에서 읽은 값을 맞춰 보고, 맞을 때만 «눌러도 된다»를 한 번 준다. 두 번째부터는 거절한다
+    sent --batch B --file F | --not-sent        마켓별 결과(F = {"markets":{…}} 또는 [{"item_nos":[…],"markets":{…}}]) · 보내지 않았음
+
+🔴 전송 단추는 press 가 종료코드 0 으로 끝난 바로 다음에 한 번만 누른다. 그 밖에는 누르지 않는다.
+종료코드: 0 정상 · 2 사용법·거절 · 3 연결 실패(같은 명령 다시) · 4 로그인 실패 · 5 저장·대조 실패 · 10 지금 할 일 없음(기다림) · 14 다른 명령이 도는 중
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import glob
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import speedgo_batch_apply as sba  # noqa: E402
+import speedgo_mybox_edit as sme  # noqa: E402
+import speedgo_templates as tpl  # noqa: E402
+import speedgo_who as who  # noqa: E402
+from speedgo_mybox_delete import Speedgo, SpeedgoError, account_key  # noqa: E402
+from nyangamo_set import ROOT, Halt, _os_lock, _os_unlock, _set_biz, app_call, read_json, write_json  # noqa: E402
+
+ME = "python3 scripts/precise_run.py"
+EXIT_OK, EXIT_USAGE, EXIT_NETWORK, EXIT_AUTH, EXIT_BAD, EXIT_WAIT, EXIT_AGAIN = 0, 2, 3, 4, 5, 10, 14
+PARTS = {"cands": "추가 상품 후보 고르기", "naming": "상품명", "photo": "대표이미지", "attrs": "속성", "extra": "추가 이미지", "shorts": "쇼츠", "intro": "세트 소개"}
+FILES = {"cands": ("cands.json",), "naming": ("names.json",), "photo": ("photo.jpg",), "attrs": ("attrs.json",), "extra": ("extra1.jpg", "extra2.jpg", "extra3.jpg", "extra4.jpg"),
+         "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg",)}
+NEED = {"extra": ("extra1.jpg",)}                  # 이것만 있으면 올릴 수 있다 — 나머지는 있는 만큼
+SENT = ".sent.json"                                # 이 폴더의 결과는 이미 앱에 올렸다
+SHORTS_KEEP = 14 * 86400
+PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
+PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
+SOON = ("NETWORK_ERROR", "UPSTREAM_ERROR", "SERVER_ERROR", "BUSY", "RATE_LIMITED")      # 다시 하면 될 수 있는 실패
+INTRO_ALT = "세트 소개"
+INTRO_RE = re.compile(r'<p[^>]*>\s*<img[^>]*alt="%s"[^>]*>\s*</p>\s*' % INTRO_ALT)
+
+
+class Run:
+    """앱 호출과 작업 폴더. 상태의 정본은 앱이고, 폴더에는 만든 파일과 «전송 단추를 눌렀나»만 있다."""
+
+    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None):
+        self.app, self.root, self.editor, self.client, self.clock = app, root or os.path.join(ROOT, "precise"), editor, client, clock
+        self.account = account or (lambda booked="": _set_biz(app, "", booked))      # 금고의 도매매 아이디 = 지금 사업자 — 다르면 저장·전송 전에 멈춘다
+        self.mine = mine or (lambda: who.mine(tpl.sap.ApplyClient()))      # 금고 계정의 스피드고 — 전송 직전에 피클 브라우저와 맞대 본다
+        self.login = login or (lambda: speedgo_login())
+        os.makedirs(self.root, exist_ok=True)
+
+    def signed(self, ok=None):
+        """이 도매매 계정으로 실제로 로그인된 적이 있나 — ok 를 주면 적거나(True) 지운다(False). 아이디 원문도 비밀번호도 적지 않는다."""
+        path, key = os.path.join(self.root, "login.json"), account_key()
+        have = read_json(path) or {}
+        if ok is not None:
+            have = {**{k: v for k, v in have.items() if k != key}, **({key: int(self.clock())} if ok else {})}
+            write_json(path, have)
+        return key in have
+
+    def call(self, method, path, body=None):
+        got = self.app(method, path, body)
+        if got.get("ok"):
+            return got
+        if got.get("feature_pending"):
+            raise Halt(EXIT_WAIT, str(got.get("error") or "서버가 아직 준비되지 않았습니다."))
+        code = got.get("code")
+        if code == "NETWORK_ERROR":
+            raise Halt(EXIT_NETWORK, "앱에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
+        if code in ("NO_SETS", "BLOCK_LOST", "LOCKED"):             # 세트권이 모자라거나 다른 곳에서 만드는 상품 — 만들지 않고 회원에게 알린다
+            raise Halt(EXIT_WAIT, str(got.get("error") or code))
+        if code == "NOT_FOUND" and path == "api/precise":
+            raise Halt(EXIT_USAGE, "이 기기에서는 정밀모드가 아직 열리지 않았습니다.")
+        raise Halt(EXIT_USAGE, str(got.get("error") or code or "앱이 거절했습니다."))
+
+    def view(self):
+        return self.call("GET", "api/precise")
+
+    def job(self, no, view=None):
+        view = view or self.view()
+        for d in view["jobs"] + view["pairs"]:
+            if d["item_no"] == no:
+                return d
+        raise Halt(EXIT_USAGE, "고른 상품이 아닙니다 — todo 를 다시 보세요.")
+
+    def made(self, path, part):
+        """만들어 두고 아직 올리지 않은 결과가 있나 — 올린 것은 다시 만들라는 뜻이라 세지 않는다."""
+        return not os.path.exists(os.path.join(path, SENT)) and all(os.path.isfile(os.path.join(path, f)) for f in NEED.get(part, FILES[part]))
+
+    def folder(self, job, part):
+        """결과를 두는 곳 — 추가 상품·개수·그린 장수가 바뀌면 다른 폴더가 되어, 앞서 만든 것을 잘못 올리지 않는다."""
+        photo = job.get("photo") or {}
+        key = ["name"] if part == "naming" else [(job.get("gift") or {}).get("item_no", ""), job["count"]["n"], photo.get("tries", 0), photo.get("style", ""), photo.get("file", "") if part == "intro" else ""]
+        path = os.path.join(self.root, job["item_no"], "%s-%s" % (part, hashlib.sha256(json.dumps(key).encode()).hexdigest()[:8]))
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    # ---- 보내던 묶음(기기에 남기는 것) ----
+    def batches(self):
+        out = [read_json(p) for p in sorted(glob.glob(os.path.join(self.root, "send", "*.json")))]
+        return [b for b in out if b and not b.get("done")]
+
+    def batch(self, bid):
+        for b in self.batches():
+            if b["id"] == bid:
+                return b
+        raise Halt(EXIT_USAGE, "그런 묶음이 없습니다(이미 끝났을 수 있습니다) — todo 를 다시 보세요.")
+
+    def keep(self, batch):
+        os.makedirs(os.path.join(self.root, "send"), exist_ok=True)
+        write_json(os.path.join(self.root, "send", batch["id"] + ".json"), batch)
+
+    def mark(self, batch):
+        return os.path.join(self.root, "send", batch["id"] + ".pressed")
+
+    def pressed(self, batch):
+        return os.path.exists(self.mark(batch))
+
+
+def speedgo_login() -> None:
+    """금고의 도매매 계정으로 스피드고에 실제로 들어가 본다(읽기만)."""
+    sg = Speedgo()
+    sg.ensure_login()
+    sg.require_own()
+
+
+def ready(run) -> None:
+    """정밀을 처음 시작할 때 사업자마다 한 번 — 세트권을 쓰고 그림을 만들기 전에 로그인과 마켓 연결을 확인한다. 되면 적어 두고 다시 묻지 않는다.
+    확인할 수 없으면(연결 문제) 안 된다고 하지 않고 그대로 간다 — 적어 두지 않아 다음에 다시 본다."""
+    if run.signed():
+        return
+    try:
+        run.login()
+    except SpeedgoError as exc:
+        if exc.code == EXIT_AUTH:
+            raise Halt(EXIT_AUTH, "도매매 로그인이 안 돼 시작하지 않았습니다 — 세트권은 쓰지 않았습니다. %s\n  guides/playbooks/start-ready.md «1. 도매매 계정»대로 고친 뒤 같은 명령을 다시 실행하세요." % exc.message) from None
+        return
+    seen = [m for m in (run.app("GET", "api/setup/status").get("state") or {}).get("markets") or [] if m.get("status") not in (None, "off") and m.get("reason") != "not_reported"]      # 아직 안 읽은 마켓은 모르는 것이지 안 된 것이 아니다
+    if seen and not any(m["status"] == "connected" for m in seen):
+        raise Halt(EXIT_WAIT, "연결된 마켓이 없어 시작하지 않았습니다 — 세트권은 쓰지 않았습니다. 회원에게 그대로 전합니다: 상품을 올릴 마켓이 아직 연결되지 않았어요. 앱의 [스피드고 세팅]에서 한 곳을 연결해 주세요.")
+    run.signed(True)
+
+
+@contextlib.contextmanager
+def only_one(run):
+    """전송 명령은 한 번에 하나 — 두 채팅에서 함께 눌러도 한쪽은 물러난다."""
+    fh = open(os.path.join(run.root, ".send.lock"), "a+b")
+    try:
+        try:
+            _os_lock(fh)
+        except OSError:
+            raise Halt(EXIT_AGAIN, "다른 채팅에서 전송 명령이 도는 중입니다 — 잠시 뒤 다시 하세요.") from None
+        try:
+            yield
+        finally:
+            _os_unlock(fh)
+    finally:
+        fh.close()
+
+
+# ---- 다음 할 일 ------------------------------------------------------------
+def todo(run) -> str:
+    view = run.view()
+    for b in run.batches():                         # 보내던 것이 남았으면 그것부터 — 다른 일을 끼우지 않는다
+        return batch_text(run, b, view)
+    state = view["run"]
+    lost = [i for g in view["groups"] for i in g["items"] if i["state"] in ("sending", "unknown")]
+    if lost:
+        return lost_text(lost)
+    if state["busy"] and not state["lost"]:
+        raise Halt(EXIT_WAIT, "기본이 도는 중입니다 — 끝나면 이 명령을 다시 실행하세요. 정밀을 먼저 시작하지 않습니다.")
+    if (view.get("auto") or {}).get("state") == "run":
+        got = run.call("POST", "api/precise/auto", {})
+        if got["act"] == "make":
+            made = run.app("POST", "api/precise/make", {"auto": True})
+            if not made.get("ok"):
+                if made.get("feature_pending") or made.get("code") in SOON:      # 잠깐 못 닿은 것으로 오늘 예약을 접지 않는다
+                    raise Halt(EXIT_NETWORK, "냥허브에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
+                got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))})
+        if got["act"] == "done":
+            raise Halt(EXIT_WAIT, auto_text(got["auto"]))
+        if got["act"] == "rest":
+            left = max(1, -(-(got["next_at"] - got["now"]) // 60))
+            raise Halt(EXIT_WAIT, "세트 사이 쉬는 중입니다 — %d분 뒤 다시 todo 를 실행하세요. 예약은 아직 끝나지 않았습니다(회원에게 끝났다고 전하지 않는다)." % left)
+        view = run.view()
+    for job in view["jobs"] + view["pairs"]:
+        parts = [p for p in job["todo"] if p in PARTS and not (job.get("pay") or {}).get("lost")]      # 냥허브가 더 못 만들게 한 상품은 회원이 앱에서 뺀다
+        if parts:
+            return make_text(run, job, parts, len(view["jobs"]))
+    if view["scan"]:
+        return find_text(view)
+    look = [d for d in view["jobs"] if d["stage"] == "look"]
+    ready = [i for g in view["groups"] for i in g["items"] if i["ask"] and i["state"] in ("wait", "failed", "partial")]
+    unsaved = [i for i in ready if not i["saved"]]
+    if unsaved:
+        if view["lock"].get("save"):
+            raise Halt(EXIT_WAIT, "만들기는 끝났습니다. 스피드고 저장은 아직 잠겨 있습니다 — %s" % view["lock"]["save"])
+        mine = unsaved[0]
+        named = os.path.isfile(os.path.join(run.folder(run.job(mine["item_no"], view), "naming"), "names.json"))
+        return "할 일: 스피드고 마이박스에 저장 — %s %s\n%s  %s save --item-no %s%s --apply" % (
+            mine["item_no"], mine["title"], "" if named else "  이 기기에 지어 둔 이름이 없습니다 — playbooks/precise.md §2 naming 대로 names.json 한 건을 두고(회원이 본 상품명은 그대로)\n",
+            ME, mine["item_no"], "" if named else " --file names.json")
+    fresh = [g for g in view["groups"] if any(i in ready for i in g["items"])]
+    if fresh:
+        if view["lock"].get("market"):
+            raise Halt(EXIT_WAIT, "보낼 준비까지 끝났습니다. 마켓 전송은 아직 잠겨 있습니다 — %s" % view["lock"]["market"])
+        good = next((g for g in fresh if g["ready"]), None)
+        if good:
+            return "할 일: 보내기 — %s · %d개\n  %s send --id %s" % (good["title"], sum(i in ready for i in good["items"]), ME, good["id"])
+        return "할 일: 템플릿 준비 — %s\n  playbooks/speedgo-send.md §1 대로 확인해 올린 뒤 다시 todo%s" % (" / ".join("%s: %s" % (g["title"], g["why"]) for g in fresh),
+                "\n  예약이 만든 상품은 준비할 수 없으면 hold --item-no <번호> --why \"까닭\"" if (view.get("auto") or {}).get("state") == "run" else "")
+    if (view.get("want") or {}).get("refill") and not state["state"]:        # 회원이 예비를 많이 썼다 — 부르지 않고 이번에 온 김에 한 번에 채운다
+        return find_text(view)
+    if look:
+        raise Halt(EXIT_WAIT, "%d개가 다 됐습니다 — 회원이 앱에서 확인할 차례입니다. 대신 확인하지 않습니다." % len(look))
+    if state["next"] and not state["state"]:
+        return "할 일: 정밀이 끝났고 회원이 기본을 이어서 해 달라고 했습니다\n  python3 scripts/nyangamo_set.py start"
+    rest = sum(not i["ask"] and i["state"] in ("wait", "failed", "partial") for g in view["groups"] for i in g["items"])
+    raise Halt(EXIT_WAIT, "지금 할 일이 없습니다." + ("\n  보내기 전 상품 %d개 — 회원이 앱의 가공내역에서 [보내기]를 눌러야 보냅니다. 대신 누르지 않습니다." % rest if rest else ""))
+
+
+def find_text(view) -> str:
+    n = (view.get("want") or {}).get("find")
+    return "할 일: 어울리는 짝 찾기%s\n  python3 scripts/pair_find.py next --kind adv 부터(playbooks/precise.md §1) → %s pairs --file <파일> --done" % (" — 예비까지 %d짝" % n if n else "", ME)
+
+
+def auto_text(a) -> str:
+    """예약이 끝난 뒤 회원에게 그대로 전할 한 줄."""
+    sets, rest = divmod(a["units"], 20)
+    return "정밀 예약이 끝났습니다. 회원에게 그대로 전합니다: 정밀 예약 — %d개 보냄 · %d개 보류 · 세트권 %s 씀.%s%s" % (
+        a["sent"], a["held"], " ".join(w for w in ("%d장" % sets if sets or not rest else "", "%d개분" % rest if rest else "") if w),
+        " 보류한 상품은 앱의 «가공내역 › 확인 필요»에서 까닭을 보고 정할 수 있어요." if a["held"] else "", " " + a["why"] + "." if a["why"] else "")
+
+
+def auto(run) -> str:
+    """예약 시각 — 오늘 것을 열고 첫 할 일을 말한다."""
+    run.account("precise")                # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
+    ready(run)
+    got = run.call("POST", "api/precise/auto", {"begin": True})
+    if got["act"] == "done":
+        raise Halt(EXIT_WAIT, auto_text(got["auto"]))
+    return todo(run)                                # 고르기는 되풀이해도 같다 — todo 가 이어서 만든다
+
+
+def make_text(run, job, parts, total) -> str:
+    part = parts[0]
+    path = run.folder(job, part)
+    have = run.made(path, part)
+    gift = job.get("gift")
+    lines = ["할 일: %s — %s %s" % (PARTS[part], job["item_no"], job["title"])]
+    if part != "cands":
+        lines.append("  구성: 메인 상품 %d개%s" % (job["count"]["n"], " + 추가 상품 %s %s" % (gift["item_no"], gift["title"]) if gift else " · 추가 상품 없음"))
+    if part == "photo":
+        lines.append("  방식: %s · 지금까지 그린 것 %d장" % ({"together": "함께 찍기", "circle": "사은품으로 붙이기"}.get(job["photo"].get("style"), ""), job["photo"].get("tries", 0)))
+    if have:                                        # 만들고 올리기 전에 끊겼다 — 다시 만들지 않는다
+        lines.append("  이미 만든 파일이 있습니다: %s\n  %s put --item-no %s --part %s" % (path, ME, job["item_no"], part) + (" --count ok|no --shape ok|no --size ok|no" if part == "photo" else ""))
+    else:
+        lines.append("  %s start --item-no %s --part %s  → 만드는 법 playbooks/precise.md §2" % (ME, job["item_no"], part))
+    if len(parts) > 1:
+        lines.append("  이 상품에 남은 것: " + " · ".join(PARTS[p] for p in parts[1:]))
+    return "\n".join(lines)
+
+
+def batch_text(run, b, view=None) -> str:
+    head = "%s · 상품 %s" % (b["id"], " ".join(b["item_nos"]))
+    if run.pressed(b):
+        return ("할 일: 보낸 결과 확인 — %s\n  🔴 전송 단추는 이미 눌렀거나 누르려던 참이었습니다. 다시 누르지 않습니다. 스피드고 전송 목록에서 이 상품번호를 찾아\n"
+                "  있으면 %s sent --batch %s --file <결과> · 목록에 하나도 없으면 %s sent --batch %s --not-sent · 모르겠으면 멈추고 회원에게 알립니다") % (head, ME, b["id"], ME, b["id"])
+    return ("할 일: 전송 창에서 템플릿 고르기 — %s\n  마이박스에서 이 상품만 골라 전송 창을 열고 playbooks/speedgo-send.md §3\n"
+            "  %s window --batch %s --pick → (잠깐 뒤) window --batch %s → press --batch %s --window <읽은 JSON>\n"
+            "  그만두려면 %s sent --batch %s --not-sent") % (head, ME, b["id"], b["id"], b["id"], ME, b["id"])
+
+
+def lost_text(items) -> str:
+    nos = " ".join(i["item_no"] for i in items)
+    return ("할 일: 보낸 결과 확인 — %s\n  앱에는 «보내는 중»인데 이 기기에 기록이 없습니다(다른 채팅이 보내는 중일 수 있습니다). 🔴 전송 단추를 누르지 않습니다.\n"
+            "  스피드고 전송 목록에서 이 상품번호를 찾아 %s sent --nos %s --file <결과>, 목록에 하나도 없으면 --not-sent. 모르겠으면 멈추고 회원에게 알립니다") % (nos, ME, nos.replace(" ", ","))
+
+
+# ---- 만든 것 올리기 --------------------------------------------------------
+def look(run, path, view) -> None:
+    """쇼츠 색과 글꼴을 look.json 에 — «영상마다 다르게»면 바로 앞 영상과 같은 색을 빼고 뽑는다. 이어서 만들 때는 뽑은 색을 그대로 둔다."""
+    prefs, last, file = view["prefs"], os.path.join(run.root, "shorts-color.json"), os.path.join(path, "look.json")
+    want, old = [prefs[k] for k in ("color", "own_color", "font")], read_json(file) or {}
+    if old.get("want") == want:
+        return
+    hexes = {c["id"]: c["hex"] for c in view["colors"]}
+    color = random.choice([c for c in hexes if c != (read_json(last) or {}).get("color")]) if prefs["color"] == "random" else prefs["color"]
+    write_json(file, {"color": color, "hex": hexes.get(color, prefs["own_color"]), "font": prefs["font"], "want": want})
+    write_json(last, {"color": color})
+
+
+def old_shorts(run) -> None:
+    """두 주 지난 쇼츠 작업 폴더를 지운다 — 완성본은 앱에 있다."""
+    for path in glob.glob(os.path.join(run.root, "*", "shorts-*")):
+        if run.clock() - os.path.getmtime(path) > SHORTS_KEEP:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def start(run, no, part) -> str:
+    view = run.view()
+    job = run.job(no, view)
+    if part not in job["todo"]:
+        raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — todo 를 다시 보세요.")
+    if part != "cands":                             # 후보 고르기는 세트권을 쓰지 않는다
+        ready(run)
+    try:
+        run.call("POST", "api/precise/result", {"item_no": no, "part": part, "start": True})
+    except Halt as exc:
+        if job.get("auto") and exc.code == EXIT_WAIT and not (job.get("pay") or {}).get("paid"):      # 세트권을 못 썼다 — 예약은 만들지 않고 알린다
+            raise Halt(EXIT_WAIT, auto_text(run.call("POST", "api/precise/auto", {"stop": str(exc)})["auto"])) from None
+        raise
+    path = run.folder(job, part)
+    again = os.path.exists(os.path.join(path, SENT))
+    if again:                                       # 앞서 올린 것을 회원이 다시 만들어 달라고 했다 — 옛 결과를 또 올리지 않게 치운다
+        for f in FILES[part] + (SENT, "look.json"):
+            if os.path.exists(os.path.join(path, f)):
+                os.remove(os.path.join(path, f))
+    if part == "shorts":
+        old_shorts(run)
+        os.makedirs(path, exist_ok=True)
+        os.utime(path)
+        look(run, path, view)
+    return "시작했습니다. 결과를 이 폴더에 두세요: %s\n  파일 이름: %s\n%s  다 되면 %s put --item-no %s --part %s" % (
+        path, " · ".join(FILES[part]), "  회원이 다시 만들어 달라고 했습니다 — 앞의 것과 다르게 만듭니다.\n" if again else "", ME, no, part)
+
+
+def upload(run, path) -> str:
+    """파일을 조각으로 올리고 결과에 적을 값을 돌려준다. 앱이 이미 받은 조각은 건너뛴다."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    sha = hashlib.sha256(raw).hexdigest()
+    want = range(0, -(-len(raw) // PIECE))
+    have = set(run.call("POST", "api/precise/piece", {"sha": sha})["have"])
+    for i in want:
+        if i not in have:
+            run.call("POST", "api/precise/piece", {"sha": sha, "i": i, "data": base64.b64encode(raw[i * PIECE:(i + 1) * PIECE]).decode()})
+    return "piece:" + sha
+
+
+def put(run, no, part, check=None, failed="") -> str:
+    job = run.job(no)
+    if part not in job["todo"]:
+        raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — 회원이 그새 바꿨거나 이미 올렸습니다. todo 를 다시 보세요.")
+    body, path = {"item_no": no, "part": part}, run.folder(job, part)
+    if failed:
+        body["failed"] = failed
+    else:
+        files = [os.path.join(path, f) for f in FILES[part]]
+        lack = [f for f in NEED.get(part, FILES[part]) if not os.path.isfile(os.path.join(path, f))]
+        if lack:
+            raise Halt(EXIT_USAGE, "파일이 없습니다: %s (%s)" % (" · ".join(lack), path))
+        if part in ("cands", "attrs"):
+            data = read_json(files[0])
+            if isinstance(data, list):
+                data = {"items" if part == "cands" else "rows": data}
+            if not isinstance(data, dict):
+                raise Halt(EXIT_USAGE, "%s 를 읽지 못했습니다(JSON)." % files[0])
+            body.update({k: data[k] for k in ("items", "count", "note", "rows") if k in data})
+        elif part == "naming":
+            body["name"] = names(run, job, read_json(files[0]))["final"]
+        elif part == "shorts":
+            told = read_json(files[2]) or {}
+            body.update(files=[upload(run, files[0])], cover=upload(run, files[1]), small=upload(run, files[3]), title=told.get("title", ""), color=told.get("color", ""), font_missed=told.get("font_missed", ""))
+        else:
+            body["files"] = [upload(run, f) for f in files if os.path.isfile(f)]
+        if part == "photo":
+            if not check or set(check) != {"count", "shape", "size"}:
+                raise Halt(EXIT_USAGE, "그림을 원본과 대조한 결과가 필요합니다: --count ok|no --shape ok|no --size ok|no")
+            body["check"] = {k: v == "ok" for k, v in check.items()}
+    got = run.call("POST", "api/precise/result", body)
+    if not failed:
+        write_json(os.path.join(path, SENT), {})
+    if part == "photo" and "photo" in got["todo"]:
+        return "올렸습니다. 원본과 달라 한 번 더 그립니다 — todo 를 보세요."
+    return "올렸습니다." + (" 회원이 기본을 이어서 해 달라고 했습니다: python3 scripts/nyangamo_set.py start" if got.get("then") == "basic" else " 다음은 todo.")
+
+
+def pairs(run, data, done) -> str:
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise Halt(EXIT_USAGE, "짝 파일은 {\"items\":[…]} 입니다.")
+    got = {}
+    for i in range(0, max(1, len(items)), 5):       # 상세 사진 주소가 길어 다섯씩 나눠 올린다
+        got = run.call("POST", "api/precise/pairs", {"items": items[i:i + 5], "done": bool(done and i + 5 >= len(items))})
+    return "상품결합 %d개를 올렸습니다." % len(items) + (" 아직 모자랍니다 — 다른 메인 상품으로 한 번 더: python3 scripts/pair_find.py next --kind adv" if got.get("more") else "")
+
+
+# ---- 마이박스 저장 ---------------------------------------------------------
+def fetch(run, job, part) -> str:
+    """앱에 있는 그림을 저장에 쓸 파일로 — 작업 폴더가 비었어도(새 채팅) 회원이 확인한 바로 그 그림을 쓴다."""
+    name = job[part].get("file") or ""
+    path = os.path.join(run.root, job["item_no"], name)
+    if name and not os.path.isfile(path):
+        raw, i, n = b"", 0, 1
+        while i < n:
+            got = run.call("GET", "api/precise/piece?name=%s&i=%d" % (name, i))
+            raw, i, n = raw + base64.b64decode(got["data"]), i + 1, got["n"]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "wb") as fh:
+            fh.write(raw)
+        os.replace(path + ".tmp", path)
+    return path if name else ""
+
+
+def rule(run, job, biz) -> None:
+    """추가 상품을 발주 규칙에 먼저 적는다 — 이것 없이 팔리면 추가 상품이 안 나간다. 못 적으면 저장하지 않는다. 추가 상품 없음이면 전에 고른 추가 상품을 지운다."""
+    gift, body = job.get("gift"), {"biz_id": biz, "item_no": job["item_no"]}
+    if job["bare"] or not gift:
+        run.call("POST", "api/gift/pick-clear", body)
+        return
+    run.call("POST", "api/gift/pick", {
+        **body, "supplier_id": job["supplier_id"], "precise": True, "supply_price": job["price"], "gift_item_no": gift["item_no"], "gift_title": gift["title"],
+        "gift_price": gift["price"], "gift_thumb": gift["thumb"], "why": gift["why"], "gift_opt_code": gift.get("opt_code", ""), "gift_opt_name": gift.get("opt_name", "")})
+
+
+def names(run, job, item) -> dict:
+    """이름·태그·카테고리 한 건을 기본과 같은 검사로 — 회원이 보는 이름과 저장하는 이름이 같게, 만들 때와 저장할 때 같은 검사를 쓴다."""
+    no = job["item_no"]
+    if isinstance(item, list):
+        item = item[0] if len(item) == 1 else {}
+    if not isinstance(item, dict) or not item or str(item.get("item_no") or no) != no:
+        raise Halt(EXIT_USAGE, "names.json 은 이 상품 한 건이어야 합니다.")
+    try:
+        return sba.check({"item_no": no}, dict(item, item_no=no), run.client or sba.NyangamoClient(), argparse.Namespace(name_bytes=sba.NAME_BYTES_DEF))
+    except sba.ItemFail as exc:
+        raise Halt(EXIT_BAD, "%s: %s%s" % (exc.stage, exc.reason, "\n  고쳐서 한 번만 더, 또 막히면 %s hold --item-no %s --why \"까닭\"" % (ME, no) if job.get("auto") else "")) from None
+
+
+def save(run, no, item, apply) -> str:
+    view = run.view()
+    mine = next((i for g in view["groups"] for i in g["items"] if i["item_no"] == no), None)
+    if not mine:
+        raise Halt(EXIT_USAGE, "회원이 확인을 마친 상품만 저장합니다 — todo 를 다시 보세요.")
+    if mine["saved"]:
+        return "이미 저장했습니다. 다음은 todo."
+    if apply and view["lock"].get("save"):
+        raise Halt(EXIT_WAIT, "스피드고 저장은 아직 잠겨 있습니다 — %s" % view["lock"]["save"])
+    job = run.job(no, view)
+    plan = names(run, job, item or read_json(os.path.join(run.folder(job, "naming"), "names.json")))
+    biz = run.account()
+    if apply:
+        rule(run, job, biz)
+    ed = run.editor or sme.Editor()
+    try:
+        box = sba.add_run(ed, [no], confirm=apply, keyword="")          # 로그인 확인 1회 + 없으면 담기
+        ed.login_checked = True
+        if box.not_saved or box.requested and not apply:
+            raise Halt(EXIT_BAD if apply else EXIT_OK, "마이박스에 담기지 않았습니다." if apply else "미리보기: 아직 마이박스에 없습니다 — --apply 때 담고 저장합니다.")
+        html = ed.open_with_login(no)
+        sme.remember_form(no, html)                 # 대표이미지는 올리는 순간 바뀐다 — 원본을 먼저 남긴다
+        old = sme.values_of(sme.parse_form_fields(html)).get("content", "")
+        body, image = INTRO_RE.sub("", old), None   # 앞서 저장하다 끊겼으면 세트 소개가 이미 있다 — 두 장이 되지 않게
+        if apply and not job["bare"]:
+            image = ed.upload_thumb(no, fetch(run, job, "photo"))
+            if job["intro"].get("file"):
+                body = '<p style="text-align:center"><img src="%s" alt="%s"></p>\n' % (ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT) + body
+        res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=(plan["code"], plan["label"]), content=body if body != old else None, image_url=image),
+                      confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no})
+        if not apply:
+            return "미리보기: 바뀔 칸 %s (그림은 --apply 때 올립니다)" % (", ".join(c["field"] for c in res.changed) or "없음")
+        if res.mismatches or no not in ed.present([no]).present:
+            raise Halt(EXIT_BAD, "저장한 값이 스피드고에 그대로 남지 않았습니다: %s" % (", ".join(m["field"] for m in res.mismatches) or "마이박스 목록에 없음"))
+    except sme.SpeedgoError as exc:
+        if exc.code != EXIT_AUTH:
+            raise Halt(EXIT_BAD, exc.message) from None
+        run.signed(False)                           # 금고로 다시 로그인해도 안 된다 — 다음에 시작할 때 맨 앞에서 다시 본다
+        if job.get("auto"):
+            run.call("POST", "api/precise/auto", {"stop": "도매매 로그인이 풀려 보내지 못했어요. 로그인을 고친 뒤 가공내역에서 다시 보내 주세요"})
+        raise Halt(EXIT_AUTH, "%s\n  만든 것은 앱에 그대로 있고 세트권을 또 쓰지 않습니다. 로그인을 고친 뒤 todo 부터 이어 갑니다." % exc.message) from None
+    run.call("POST", "api/precise/saved", {"item_no": no, "name": plan["final"]})
+    return "저장했습니다. 다음은 todo."
+
+
+# ---- 보내기 ----------------------------------------------------------------
+def send(run, gid) -> str:
+    for b in run.batches():
+        return "앞 묶음이 아직 끝나지 않았습니다.\n" + batch_text(run, b)
+    run.account()
+    got = run.call("POST", "api/precise/send", {"id": gid})
+    stamp = "%d" % (run.clock() * 1000)
+    for i, b in enumerate(got["batches"], 1):
+        run.keep({"id": "%s-%d" % (stamp, i), "item_nos": b["item_nos"], "group": b["group"], "tries": 0})
+    out = []
+    if got["unsaved"]:
+        out.append("마이박스에 저장하지 않아 뺀 상품: " + " ".join(got["unsaved"]))
+    if got["recheck"]:
+        out.append("앞서 보내고 결과를 못 받아 뺀 상품: %s — 스피드고 전송 목록에서 먼저 확인합니다" % " ".join(got["recheck"]))
+    left = run.batches()
+    return "\n".join(out + [batch_text(run, left[0]) if left else "보낼 상품이 없습니다."])
+
+
+def press(run, bid, window) -> str:
+    b = run.batch(bid)
+    if run.pressed(b):
+        raise Halt(EXIT_USAGE, "이 묶음의 전송 단추는 이미 한 번 눌렀습니다 — 다시 누르지 않습니다.\n" + batch_text(run, b))
+    bad = tpl.check_window(tpl.read_group(b["group"]), window)
+    if bad:
+        b["tries"] += 1
+        run.keep(b)
+        why = " · ".join("%s %s" % (x["market"], x["reason"]) for x in bad)
+        if b["tries"] < PRESS_TRIES:
+            raise Halt(EXIT_BAD, "전송 창이 맞지 않습니다: %s — 누르지 말고 창을 닫고 처음부터 한 번만 다시 하세요." % why)
+        settle(run, b, {"item_nos": b["item_nos"], "reason": bad[0]["reason"]})
+        raise Halt(EXIT_BAD, "전송 창이 또 맞지 않아 이 묶음은 보내지 않았습니다: %s — 창을 닫고 todo 를 보세요." % why)
+    run.account()                                   # 그새 계정을 바꿨으면 여기서 멈춘다
+    tick = b.pop("who", None)
+    run.keep(b)
+    try:
+        reason = who.why((window or {}).get("who"), tick, run.mine(), run.clock)
+    except tpl.SpeedgoError as exc:
+        raise Halt(EXIT_AUTH, "금고 계정의 스피드고를 읽지 못해 맞대 볼 수 없습니다: %s — 전송 단추를 누르지 않습니다." % exc.message) from None
+    if reason:                                      # 묶음은 그대로 둔다 — 로그인을 맞춘 뒤 이어서 보낸다
+        raise Halt(EXIT_AUTH, "%s. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], who.HOW, ME, bid))
+    state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]}
+    if any(state.get(n) != "sending" for n in b["item_nos"]):       # 너무 오래 걸렸거나 다른 채팅이 끝냈다
+        raise Halt(EXIT_USAGE, "앱이 이 묶음을 더는 «보내는 중»으로 보지 않습니다 — 누르지 말고 %s sent --batch %s --not-sent 뒤 다시 보내세요." % (ME, bid))
+    run.call("POST", "api/precise/send-ok", {})     # 냥허브가 그새 보내기를 멈췄으면 누르지 않는다
+    try:                                            # 누르기 «전에» 적는다 — 누르고 끊기면 «눌렀나?»를 알 수 없다
+        os.close(os.open(run.mark(b), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        raise Halt(EXIT_USAGE, "이 묶음의 전송 단추는 이미 한 번 눌렀습니다 — 다시 누르지 않습니다.") from None
+    return "맞습니다. 지금 전송 단추를 한 번만 누르세요 — 상품 %s\n  끝나면 %s sent --batch %s --file <결과>" % (" ".join(b["item_nos"]), ME, bid)
+
+
+def settle(run, b, *bodies) -> None:
+    """결과를 앱에 적고 이 묶음을 닫는다. 적힌 뒤 답만 못 받았던 것이면 그대로 닫는다."""
+    for body in bodies:
+        nos = [n for n in body["item_nos"] if n not in b.get("told", [])]
+        if not nos:
+            continue
+        try:
+            run.call("POST", "api/precise/sent", dict(body, item_nos=nos))
+        except Halt as exc:
+            state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]} if exc.code == EXIT_USAGE else {}
+            if not state or any(state.get(n) in ("sending", "unknown") for n in nos):
+                raise
+        b.setdefault("told", []).extend(nos)
+        if b.get("id"):
+            run.keep(b)
+    if b.get("id"):
+        b["done"] = True
+        run.keep(b)
+
+
+def sent(run, bid, nos, data, not_sent) -> str:
+    b = run.batch(bid) if bid else {"item_nos": nos}
+    if not_sent:
+        settle(run, b, {"item_nos": b["item_nos"], "reason": "보내지 않았어요"})
+        return "«보내지 않음»으로 적었습니다. 다음은 todo."
+    rows = data if isinstance(data, list) else [data]
+    if not all(isinstance(r, dict) and isinstance(r.get("markets"), dict) and r["markets"] for r in rows):
+        raise Halt(EXIT_USAGE, "결과 파일은 {\"markets\":{\"smartstore\":{\"ok\":true}, …}} 이거나 그 목록입니다.")
+    rows = [dict(item_nos=[str(n) for n in r.get("item_nos") or b["item_nos"]], markets=r["markets"]) for r in rows]
+    told = [n for r in rows for n in r["item_nos"]]
+    if sorted(told) != sorted(b["item_nos"]):
+        raise Halt(EXIT_USAGE, "결과가 이 묶음의 상품과 맞지 않습니다 — 상품마다 한 번씩 있어야 합니다: %s" % " ".join(b["item_nos"]))
+    settle(run, b, *rows)
+    return "결과를 적었습니다. 다음은 todo."
+
+
+# ---- 명령 ------------------------------------------------------------------
+def _parser():
+    ap = argparse.ArgumentParser(description="정밀모드 진행")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("todo")
+    sub.add_parser("auto")
+    p = sub.add_parser("hold")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--why", required=True)
+    for name in ("start", "put"):
+        p = sub.add_parser(name)
+        p.add_argument("--item-no", required=True)
+        p.add_argument("--part", required=True, choices=list(PARTS))
+    for name in ("count", "shape", "size"):
+        p.add_argument("--" + name, choices=("ok", "no"))
+    p.add_argument("--failed", default="")
+    p = sub.add_parser("pairs")
+    p.add_argument("--file", required=True)
+    p.add_argument("--done", action="store_true")
+    p = sub.add_parser("save")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--file")
+    p.add_argument("--apply", action="store_true")
+    sub.add_parser("send").add_argument("--id", required=True)
+    p = sub.add_parser("window")
+    p.add_argument("--batch", required=True)
+    p.add_argument("--pick", action="store_true")
+    p = sub.add_parser("press")
+    p.add_argument("--batch", required=True)
+    p.add_argument("--window", required=True)
+    p = sub.add_parser("sent")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--batch")
+    g.add_argument("--nos")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--file")
+    g.add_argument("--not-sent", action="store_true")
+    return ap
+
+
+def _load(path):
+    data = read_json(path)
+    if data is None:
+        raise Halt(EXIT_USAGE, "%s 를 읽지 못했습니다(JSON)." % path)
+    return data
+
+
+def command(run, a) -> str:
+    if a.cmd == "todo":
+        return todo(run)
+    if a.cmd == "auto":
+        return auto(run)
+    if a.cmd == "hold":
+        run.call("POST", "api/precise/auto", {"hold": a.item_no, "why": a.why})
+        return "보류했습니다. 다음은 todo."
+    if a.cmd == "start":
+        return start(run, a.item_no, a.part)
+    if a.cmd == "put":
+        return put(run, a.item_no, a.part, {k: getattr(a, k) for k in ("count", "shape", "size") if getattr(a, k)}, a.failed)
+    if a.cmd == "pairs":
+        return pairs(run, _load(a.file), a.done)
+    if a.cmd == "window":
+        b = run.batch(a.batch)
+        if a.pick:                                          # 창을 고를 때마다 새 표 — 앞에서 확인한 것을 다시 쓰지 않는다
+            b["who"] = who.ticket(run.clock)
+            run.keep(b)
+        return tpl.window_js(tpl.read_group(b["group"]), a.pick, b["who"] if a.pick else None)
+    with only_one(run):
+        if a.cmd == "save":
+            return save(run, a.item_no, _load(a.file) if a.file else None, a.apply)
+        if a.cmd == "send":
+            return send(run, a.id)
+        if a.cmd == "press":
+            return press(run, a.batch, _load(a.window))
+        return sent(run, a.batch, [n for n in (a.nos or "").split(",") if n], _load(a.file) if a.file else None, a.not_sent)
+
+
+def main(argv=None, run=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        print(command(run or Run(), args))
+        return EXIT_OK
+    except Halt as exc:
+        print(exc)
+        return exc.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

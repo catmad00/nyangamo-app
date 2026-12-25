@@ -56,7 +56,7 @@
                  "fields":{"apiSellerId":{"filled":true,"shape_ok":true},…},
                  "connect":{"checked":true,"ok":true},
                  "seller_id":"nc*********45",
-                 "templates":{"count":9,"default_count":1,"default":{"rate":2.0,"add_price":1000,"del_price":0}},
+                 "templates":{"count":9,"default_count":1,"default":{"rate":2.0,"add_price":1000,"del_price":0,"discount":5,"free":false}},
                  "dropdowns":{"shipping":3,"return":3}}, …],
      "summary":{"connected":4,"needs_human":0,"waiting":0,"off":1,"not_connected":1}}
 
@@ -108,7 +108,7 @@ JS_LOGIN_PATH = urlparse(DEFAULT_JS_LOGIN).path
 # 허용 목록 — 이 밖의 요청은 보내기 전에 막는다.
 DOMEGGOOK = "https://mobile.domeggook.com"
 ISSUED_PAGE_PATH = "/openAPI/management"          # 도매꾹 «OPEN API 키 관리»
-ISSUED_LIST_PATH = "/api/v1/key/management"      # 그 화면의 발급내역(키는 가려져 온다) · ⛔ 같은 주소의 POST 는 새 발급이라 보내지 않는다
+ISSUED_LIST_PATH = "/api/v1/key/management"      # 그 화면의 발급내역(응답에 키가 그대로 실려 온다 — 개수만 세고 꺼내거나 찍지 않는다) · ⛔ 같은 주소의 POST 는 새 발급이라 보내지 않는다
 READ_GET_PATHS = frozenset({"/", LOGIN_FORM_PATH, JS_LOGIN_PATH, CONFIG_PATH,
                             TEMPLATE_LIST_PATH, ORDER_LIST_PATH, ISSUED_PAGE_PATH, ISSUED_LIST_PATH})
 READ_POST_PATHS = frozenset({LOGIN_POST_PATH, AJAX_LOGIN_PATH, CONNECT_PATH, SS_ADDRESS_PATH})
@@ -251,6 +251,9 @@ def parse_config(html: str) -> dict:
             out["_values"][name] = v
             fields[name] = {"filled": bool(v),
                             "shape_ok": bool(re.fullmatch(pattern, v)) if v else None}
+        for name in [*m["slots"], *(["ssShopID%d" % n for n in range(2, 6)] if m["key"] == "smartstore" else [])]:      # 둘째부터의 계정 — 어느 상점들인지 보일 때만 쓴다
+            if name not in out["_values"] and text_value(form, name):
+                out["_values"][name] = text_value(form, name)
         out["markets"][m["key"]] = {
             "switch": is_checked(form, m["switch"]),
             "fields": fields,
@@ -303,7 +306,7 @@ def _num(text: str, cast):
 
 
 def parse_template_values(html: str) -> dict | None:
-    """대표 템플릿 수정 화면 → {rate, add_price, del_price, discount(%)}. 대표 체크가 없으면(엉뚱한 폼) None."""
+    """대표 템플릿 수정 화면 → {rate, add_price, del_price, discount(%), free(배송비를 판매가에 넣나)}. 대표 체크가 없으면(엉뚱한 폼) None."""
     form = read_form(html)
     if not is_checked(form, "defaultSet"):
         return None
@@ -314,7 +317,7 @@ def parse_template_values(html: str) -> dict | None:
     dele = _num(text_value(form, "delPrice") or "0", float)
     return {"rate": round(rate, 2), "add_price": int(add) if add is not None else None,
             "del_price": int(dele) if dele is not None else None,
-            "discount": _num(text_value(form, "sellerDiscount"), float)}         # 칸이 없거나 비면 모름 — 0% 로 치지 않는다
+            "free": is_checked(form, "freeDelivery"), "discount": _num(text_value(form, "sellerDiscount"), float)}         # 칸이 없거나 비면 모름 — 0% 로 치지 않는다
 
 
 def parse_emoney(html: str) -> int | None:
@@ -547,6 +550,9 @@ class StatusReader(Speedgo):
         if default_only:
             params["defaultSetSearch"] = "Yes"
         return self._html(self.speedgo + TEMPLATE_LIST_PATH, f"템플릿관리({types})", params=params)
+
+    def template_list(self, types: str, page: int) -> str:
+        return self._html(self.speedgo + TEMPLATE_LIST_PATH, f"템플릿관리({types})", params={"types": types, "pagenum": page})
 
     def template_edit(self, types: str, no: str) -> str:
         return self._html(self.speedgo + TEMPLATE_LIST_PATH, f"대표 템플릿({types})",

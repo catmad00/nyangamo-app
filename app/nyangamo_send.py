@@ -1,0 +1,486 @@
+# nyangamo_send.py — app.py 조각: 전송 템플릿과 나눠 보내기.
+# 판매가 배수는 스피드고 템플릿이 정한다 → 단계가 다른 상품은 묶음마다 템플릿을 따로 골라 따로 보낸다. 기본과 정밀이 같은 셈·같은 묶음 번호를 쓴다.
+# 묶음 번호: basic(회원의 대표 템플릿 — 권장가격을 끈 회원) · nyang-단계-최소 마진-한도(nyangamo_gift.py step_pick)
+# 만들고 고르는 것은 scripts/speedgo_templates.py, 여기는 «무엇을 어느 템플릿으로 보내나»와 마켓별 결과만 담는다.
+# 상품이 한 번 보내지기 시작하면 그때의 제목·배수를 상품에 적어 두고, 다시 보낼 때도 그것을 쓴다(설정을 바꿔도 값이 섞이지 않게).
+SEND_TPL_FRESH = 30 * 60       # 초 — 템플릿 확인은 이 안의 것만 믿는다(회원이 그새 고쳤을 수 있다)
+SEND_GROUPS = 24               # 한 번에 올리는 템플릿 묶음 — 단계 9개에 설정을 바꾸기 전 것까지
+SEND_LOST = 20 * 60            # 초 — 보내는 중인데 이만큼 소식이 없으면 결과를 모르는 것 — 저절로 또 보내지 않는다
+SEND_READY = ("own", "exists", "created")
+SEND_TPL_STATES = SEND_READY + ("would_create", "off", "needs_ai")
+SEND_WHY = {      # 템플릿을 못 만든 까닭 · 전송 창이 안 맞는 까닭 → 회원에게 보이는 글
+    "choose_default": "쓰시던 템플릿 중 하나를 스피드고에서 «대표»로 정해 주세요", "no_basic_template": "기본 템플릿이 아직 없어요",
+    "need_shop_name": "설정에 상점명을 넣어 주세요", "need_as_phone": "설정에 A/S 전화번호를 넣어 주세요", "need_as_content": "설정에 A/S 안내문을 넣어 주세요",
+    "basic_blank": "대표 템플릿에 출고지·반품지가 비어 있어요", "no_shipping_place": "마켓에 출고지가 없어요", "no_return_place": "마켓에 반품지가 없어요",
+    "no_policy": "마켓에 배송 정책이 없어요", "coupang_identity_unknown": "템플릿을 먼저 만들어 주세요",
+    "template_list_unreadable": "스피드고 템플릿 목록을 읽지 못했어요", "save_unverified": "만든 템플릿 값이 달라 쓰지 않았어요", "default_changed": "대표 템플릿이 바뀌었어요 — 확인해 주세요",
+    "missing": "전송 창에 그 템플릿이 없어요", "leftover": "앞 묶음의 템플릿이 남아 있었어요", "not_selected": "다른 템플릿이 골라져 있었어요", "same_title": "같은 제목의 템플릿이 둘이에요",
+    "rate": "배수가 달랐어요", "price": "추가금이나 할인이 달랐어요", "blank": "전송 창의 배수를 읽지 못했어요", "unread": "전송 창을 읽지 못했어요",
+    "unchecked": "마켓이 골라지지 않았어요", "check_unread": "마켓이 골라졌는지 읽지 못했어요", "extra_market": "보내지 않을 마켓이 켜져 있었어요",
+    "who_other": "피클 브라우저가 다른 스피드고 계정이었어요", "who_left": "피클 브라우저에 옛 스피드고 로그인이 남아 있었어요", "who_unread": "피클 브라우저의 스피드고 계정을 읽지 못했어요"}
+SEND_LABELS = dict(SETUP_MARKETS)
+SEND_OURS = ("[냥아모]", "[피클AI]")      # 우리가 만든 템플릿의 제목 머리 — 뒤는 앞 판이 지은 것. scripts/speedgo_setup_apply.py OURS 와 같은 값
+SHOP_FP_RE = re.compile(r"^[0-9a-f]{16}$")
+SHOP_KEEP = 8                  # 마켓마다 기억하는 «제 상점이 맞아요» 수 — 사업자를 오가도 다시 묻지 않는다
+
+
+def send_biz(conn, x_user):
+    """지금 보낼 수 있는 사업자 → (biz_id, 막는 까닭). biz_id None = 아직 몰라서 가리지 않는다.
+    도매매 아이디는 아는데 맞는 사업자가 없거나 여럿이면 아무것도 보내지 않는다."""
+    domeme_id = _biz_account(conn, x_user).get("id") or ""
+    seen = conn.execute("SELECT payload FROM biz_cache WHERE x_user=?", (x_user,)).fetchone()
+    if not domeme_id or seen is None:
+        return None, ""
+    cur = current_biz(conn, x_user, (_json(seen["payload"]) or {}).get("businesses") or [])
+    if cur["id"] or cur["why"] == "empty":
+        return cur["id"] or None, ""
+    return "", biz_why(cur["why"], domeme_id)
+
+
+def biz_busy(conn, x_user, domeme_id):
+    """도매매 계정을 이것으로 바꿔도 되나 → 막는 글 | ''. 하던 일이 옛 계정과 새 계정에 나뉘지 않게."""
+    old = _biz_account(conn, x_user).get("id") or ""
+    if not old or old.lower() == domeme_id.lower():
+        return ""
+    moving = send_summary(conn, x_user)
+    if (moving["n"] and not moving["stale"]) or _send_now(conn, x_user):
+        return "마켓으로 보내는 중이라 도매매 계정을 바꾸지 않았어요. 전송이 끝난 뒤 다시 해 주세요."
+    run = _precise_basic(conn, x_user)
+    if (run and run["by"] != "pc" and not run["lost"]) or (PRECISE_SHOW and _precise_run(conn, x_user)["state"] == "run"):
+        return "상품을 만드는 중이라 도매매 계정을 바꾸지 않았어요. 끝나거나 중단한 뒤 다시 해 주세요."
+    return ""
+
+
+def _send_park(conn, x_user):
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("send_park:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def send_park(conn, x_user, old_id, new_id):
+    """도매매 계정이 old → new 로 바뀐다. 앞 계정의 전송 대기는 내려서 적어 두고, 새 계정이 전에 적어 둔 것은 되살린다."""
+    parks, ts = _send_park(conn, x_user), now()
+    rows = conn.execute("SELECT id, send_queued_at, sent FROM curation_logs WHERE x_user=? AND send_state='queued'", (x_user,)).fetchall()
+    conn.execute("UPDATE curation_logs SET send_state='', send_queued_at=0 WHERE x_user=? AND send_state='queued'", (x_user,))      # 새 계정 전송에 섞이지 않게
+    parks[old_id.lower()] = [[r["id"], r["send_queued_at"], r["sent"]] for r in rows]
+    for log_id, at, sent in parks.pop(new_id.lower(), []):
+        row = conn.execute("SELECT * FROM curation_logs WHERE id=? AND x_user=? AND send_state='' AND sent=? AND archived=0", (log_id, x_user, sent)).fetchone()
+        if row is not None and not send_missing(row):         # 그새 지웠거나 보냈거나 값이 빠진 상품은 되살리지 않는다
+            conn.execute("UPDATE curation_logs SET send_state='queued', send_queued_at=? WHERE id=?", (at or ts, log_id))
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("send_park:" + x_user, json.dumps({k: v for k, v in parks.items() if v}), ts))
+
+
+def biz_changed(conn, x_user, old_id, new_id):
+    """도매매 계정이 바뀌었다 — 앞 계정에서 읽은 것(마켓 연결·템플릿·등록 수·지우기 확인)을 비운다. 가공 기록·연락처·배수는 남고, 전송 대기는 그 계정으로 돌아오면 되살아난다."""
+    conn.execute("UPDATE speedgo_setup SET state_json='' WHERE x_user=?", (x_user,))
+    conn.execute("UPDATE cleanup_plan SET enabled=0, confirmed=0, last_json='', registered_json='', limits_json='' WHERE x_user=?", (x_user,))
+    conn.execute("DELETE FROM app_meta WHERE k IN (?,?,?)", ("send_tpl:" + x_user, "keypull:" + x_user, "okey:" + x_user))
+    send_park(conn, x_user, old_id, new_id)
+
+
+# ---------- 템플릿 ----------
+def _send_basic_want(conn, x_user):
+    row = _setup_row(conn, x_user)
+    return {e["market"]: {"rate": e["rate"], "add_price": e["add_price"]} for e in setup_effective(_setup_prefs_from(_json(row["prefs_json"]) if row else None))}
+
+
+def _row_step(look, row):
+    """이 가공 기록을 보낼 단계 {step, skip, why} — 일부 마켓에 이미 간 상품은 그때 적어 둔 단계로."""
+    if look["nyang_price"] and row["gift_enabled"] and row["gift_price"] is None:
+        return {"step": "", "skip": [], "why": "추가 상품 값을 몰라 판매가를 정하지 못했어요"}
+    gift = int(row["gift_price"] or 0) if row["gift_enabled"] else None
+    return step_pick(look, int(row["supply_price"] or 0), gift, row["item_no"], row["gift_item_no"], row["gift_why"].startswith("같이 씀"),
+                     row["price_step"] if any(_market_dict(_json(row["sent_markets"])).values()) else "")
+
+
+def _step_plan(steps):
+    """단계 번호들 → 템플릿 준비 값. 쿠팡은 값이 없다 — 만드는 스크립트가 아직 없어 회원의 대표 템플릿을 쓴다."""
+    return [{"id": step, "kind": "nyang", "markets": {k: step_want(step, k) for k in SEND_LABELS if k != "coupang"}} for step in sorted(set(steps) - {"", "basic"})]
+
+
+def _nyang_plan(conn, x_user):
+    """지금 보낼 상품이 있는 단계만 — 단계 × 마켓을 한꺼번에 만들지 않는다."""
+    look = margin_look(conn, x_user)
+    rows = conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND send_state='queued'", (x_user,)).fetchall() if look["nyang_price"] else []
+    return _step_plan(_row_step(look, r)["step"] for r in rows)
+
+
+def send_old_way(conn, x_user):
+    """전송도 앞 판 순서 그대로인가 — 템플릿을 싣지 않는다. 정밀을 쓰면 전송 창에 정밀 템플릿이 남을 수 있어 기본도 맞춰 보고 보낸다."""
+    return gift_old_way(conn, x_user) and not _precise_docs(conn, x_user)
+
+
+def send_first(conn, x_user, rows):
+    """전송 대기에서 지금 보낼 한 묶음 → (행들, 묶음 번호). 템플릿이 준비된 묶음부터, 같으면 오래 기다린 것부터.
+    묶음 번호 = 단계 + 마진이 모자라 뺄 마켓(«단계!쿠팡»). 정한 마진이 안 남는 상품은 보내지 않고 까닭을 적어 내린다. 내준 상품에는 단계를 적어 둔다."""
+    look, groups = margin_look(conn, x_user), {}
+    for r in rows:
+        got = _row_step(look, r)
+        if not got["step"]:
+            conn.execute("UPDATE curation_logs SET send_state=CASE WHEN sent=1 THEN 'partial' ELSE 'failed' END, send_note=?, send_act_at=?, updated_at=? WHERE id=?", (got["why"], now(), now(), r["id"]))
+            continue
+        groups.setdefault("!".join([got["step"]] + got["skip"]), []).append(r)
+    gid = next((g for g in groups if send_basic_view(conn, x_user, g)["ready"]), next(iter(groups), "basic"))
+    conn.executemany("UPDATE curation_logs SET price_step=? WHERE id=?", [(gid.split("!")[0], r["id"]) for r in groups.get(gid, [])])
+    conn.commit()
+    return groups.get(gid, []), gid
+
+
+def _send_report(conn, x_user):
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("send_tpl:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {"at": 0, "groups": {}}
+
+
+# ---------- 상점 대조 ----------
+# 사업자는 도매매 아이디로 정하지만, 그 스피드고에 이어진 마켓 상점이 다른 사업자 것일 수 있다 → 스피드고에 적힌 상점을 따로 읽어 견준다
+def _shop_oks(conn, x_user):
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("shop_ok:" + x_user,)).fetchone()
+    return (_json(row["v"]) if row else None) or {}
+
+
+def send_shops(conn, x_user):
+    """마지막으로 읽은 스피드고 상점 [{market, label, name, state, fp}] · state = same · ok(회원이 확인함) · check(확인 필요) · many(상점이 여럿, 확인 필요) · other(다른 상점)."""
+    got, oks = _send_report(conn, x_user).get("shops") or {}, _shop_oks(conn, x_user)
+    return [{"market": k, "label": SEND_LABELS[k], "name": got[k]["name"], "fp": got[k]["fp"], "state": "ok" if got[k]["match"] in ("check", "many") and got[k]["fp"] in oks.get(k, []) else got[k]["match"]}
+            for k in SEND_LABELS if k in got]
+
+
+def _shop_why(shop):
+    """이 마켓의 상점 때문에 정밀을 못 보내는 까닭 | ''."""
+    if not shop:
+        return "어느 상점으로 가는지 아직 확인하지 않았어요"
+    if shop["state"] == "other":
+        return "스피드고에 다른 사업자의 상점이 연결돼 있어요"
+    if shop["state"] == "many":
+        return "상점이 여러 곳 연결돼 있어요. 모두 이 사업자의 상점인지 확인해 주세요"
+    return "내 상점이 맞는지 확인해 주세요" if shop["state"] == "check" else ""
+
+
+def _shop_rows(raw):
+    """prepare 출력의 shops 에서 아는 것만. 모르는 모양은 버린다 — 버린 마켓은 «확인 안 됨»이 된다."""
+    return {k: {"match": v["match"], "name": _label(v.get("name"), 100), "fp": v["fp"]} for k, v in (raw if isinstance(raw, dict) else {}).items()
+            if k in SEND_LABELS and isinstance(v, dict) and v.get("match") in ("same", "other", "check", "many") and isinstance(v.get("fp"), str) and SHOP_FP_RE.match(v["fp"])}
+
+
+@app.post("/api/biz/shop-ok")
+def shop_ok():
+    """{market, fp} — [내 상점이 맞아요]. 회원만 누른다. 화면에 보인 그 상점(fp)이 지금도 그대로일 때만 적는다. 다른 사업자 것으로 확인된 상점은 이것으로 풀 수 없다."""
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user or via_token:
+            return jsonify(ok=False, code="FORBIDDEN", error="화면에서 직접 눌러 주세요."), 403
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        shop = next((s for s in send_shops(conn, x_user) if s["market"] == data.get("market") and s["fp"] == data.get("fp")), None)
+        if not shop or shop["state"] == "other":
+            return jsonify(ok=False, code="SHOP_CHANGED", error="연결된 상점이 바뀌었어요. 채팅에 «템플릿 다시 확인해 줘»라고 해 주세요."), 409
+        if shop["state"] in ("check", "many"):
+            oks = _shop_oks(conn, x_user)
+            oks[shop["market"]] = (oks.get(shop["market"], []) + [shop["fp"]])[-SHOP_KEEP:]
+            conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("shop_ok:" + x_user, json.dumps(oks), now()))
+            conn.commit()
+        return jsonify(ok=True, shops=send_shops(conn, x_user))
+    finally:
+        conn.close()
+
+
+def _send_markets(report, group_id):
+    """그 묶음의 마켓별 템플릿 [{market, label, state, title, why, make}] · make = 회원이 스피드고에서 직접 만들어야 한다 — 꺼 둔 마켓은 뺀다."""
+    got = report["groups"].get(group_id) or {}
+    return [{"market": k, "label": SEND_LABELS[k], "state": got[k]["status"], "title": got[k].get("title", ""), "why": SEND_WHY.get(got[k].get("reason"), "") if got[k]["status"] not in SEND_READY else "",
+             "make": got[k].get("reason") == "coupang_identity_unknown"}
+            for k in SEND_LABELS if k in got and got[k]["status"] != "off"]
+
+
+def _send_window(report, group_id, markets):
+    """전송 창과 맞춰 볼 값 — scripts/speedgo_templates.py window·check 의 입력."""
+    got = report["groups"].get(group_id) or {}
+    return {"kind": group_id.split("-")[0], "id": group_id, "markets": {k: {n: got[k].get(n) for n in ("title", "rate", "add_price", "discount")} for k in markets}}
+
+
+def _send_blocked(report, rows, shops):
+    """이 정밀 묶음을 지금 보낼 수 없는 까닭 | ''. shops = send_shops — 상점이 확인되지 않은 마켓이 있으면 보내지 않는다."""
+    if not rows:
+        return "템플릿을 아직 확인하지 않았어요"
+    bad = next((m for m in rows if m["state"] not in SEND_READY), None)
+    if bad:
+        return "%s — %s" % (bad["label"], bad["why"] or "템플릿이 아직 없어요")
+    if now() - report["at"] >= SEND_TPL_FRESH:
+        return "템플릿을 다시 확인해야 해요"
+    by = {s["market"]: s for s in shops}
+    return next(("%s — %s" % (m["label"], why) for m, why in ((m, _shop_why(by.get(m["market"]))) for m in rows) if why), "")
+
+
+# ---------- 정밀 묶음 ----------
+def _send_of(doc, biz):
+    return (doc.get("sends") or {}).get(biz)
+
+
+def _send_state(send):
+    """상품 하나의 전송 상태: wait · sending · unknown(결과를 못 받음) · sent · partial · failed."""
+    if not send:
+        return "wait"
+    if send.get("at"):
+        return "sending" if now() - send["at"] < SEND_LOST else "unknown"
+    good = [ok for ok, _ in send["markets"].values()]
+    return "failed" if not any(good) else "sent" if all(good) else "partial"
+
+
+def _send_auto(conn, x_user):
+    """자동 전송을 켰나 — 꺼져 있으면 회원이 [보내기]를 누른 상품만 보낸다."""
+    return bool(_settings_values(_settings_row(conn, x_user))["auto_send"])
+
+
+def _send_groups(conn, x_user, docs=None):
+    """보낼 준비가 된 정밀 상품을 템플릿별로 묶는다. 한 번 보낸 상품은 그때의 템플릿 묶음에 남는다."""
+    look, prefs, report = _precise_look(conn, x_user), _precise_prefs(conn, x_user), _send_report(conn, x_user)
+    biz, shops, out, auto = send_biz(conn, x_user)[0], send_shops(conn, x_user), {}, _send_auto(conn, x_user)
+    for d in docs if docs is not None else _precise_docs(conn, x_user):
+        if not d["go"] or _precise_stage(d, prefs) != "ok":
+            continue
+        send = _send_of(d, biz)
+        got = _precise_step(look, d, (send or {}).get("step", ""))
+        gid = got["step"] or "none"
+        tpl = step_want(gid, "smartstore") if gid.startswith("nyang") else dict(look["basic"], title="")
+        g = out.setdefault(gid, {"id": gid, "kind": gid.split("-")[0], **{k: tpl[k] for k in ("title", "rate", "add_price", "discount")}, "items": []})
+        g["items"].append({"skip": got["skip"], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
+                           "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
+                           "why": got["why"] or (send or {}).get("why", "")})
+    for g in out.values():
+        g["markets"] = _send_markets(report, g["id"])
+        g["why"] = _send_blocked(report, g["markets"], shops) if g["id"] != "none" else "정한 마진이 안 남는 상품이에요"
+        g["ready"] = not g["why"]
+    return sorted(out.values(), key=lambda g: (g["kind"] != "nyang", -g["rate"]))
+
+
+def _send_now(conn, x_user):
+    """지금 정밀 상품을 보내는 중인가."""
+    biz = send_biz(conn, x_user)[0] if PRECISE_SHOW else None
+    return PRECISE_SHOW and any(_send_state(_send_of(d, biz)) == "sending" for d in _precise_docs(conn, x_user))
+
+
+@app.get("/api/precise/templates")
+def send_templates():
+    """전송 템플릿 준비에 쓸 값 {plan:{groups, contact}} — scripts/speedgo_templates.py prepare 의 입력 그대로. 기본과, 지금 보낼 상품(기본·정밀)이 있는 단계만."""
+    def read(conn, x_user, via_token, data):
+        row = _setup_row(conn, x_user)
+        plan = {g["id"]: g for g in _nyang_plan(conn, x_user) + _step_plan(g["id"] for g in _send_groups(conn, x_user) if g["kind"] == "nyang")}
+        contact = setup_contact_view(_json(row["contact_json"]) if row else None)
+        return jsonify(ok=True, plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *plan.values()],
+                                      "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
+    return _precise_open(read)
+
+
+@app.get("/api/curation/template")
+def send_basic_template():
+    """기본 전송의 템플릿 준비 값 — 정밀이 잠긴 기기에서도 쓴다. 모양은 api/precise/templates 와 같고 묶음은 기본과 지금 보낼 상품이 있는 단계."""
+    conn = db()
+    try:
+        x_user, _ = curation_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
+        row = _setup_row(conn, x_user)
+        contact = setup_contact_view(_json(row["contact_json"]) if row else None)
+        return jsonify(ok=True, plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *_nyang_plan(conn, x_user)], "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
+    finally:
+        conn.close()
+
+
+def _send_tpl_row(raw):
+    if not isinstance(raw, dict) or raw.get("status") not in SEND_TPL_STATES:
+        return None
+    out = {"status": raw["status"], "title": _label(raw.get("title"), 80), "reason": raw["reason"] if isinstance(raw.get("reason"), str) and SETUP_REASON_RE.match(raw["reason"]) else "",
+           "rate": _setup_float(raw.get("rate")), "add_price": _int_or_none(raw.get("add_price")), "discount": _int_or_none(raw.get("discount")), "free": raw["free"] if isinstance(raw.get("free"), bool) else None}
+    if out["status"] in SEND_READY and (not out["title"] or None in (out["rate"], out["add_price"], out["discount"])):
+        out.update(status="needs_ai", reason="save_unverified")          # 값을 모르는 템플릿은 있는 것이 아니다
+    return out
+
+
+@app.post("/api/curation/template")
+def send_template_report():
+    """{groups:{묶음:{마켓:{status, title, rate, add_price, discount, reason}}}, shops:{마켓:{match, name, fp}}, dry_run} — prepare 출력 그대로(피클만). 온 묶음만 바꾼다. 상점은 온 것으로 통째로 바꾼다."""
+    conn = db()
+    try:
+        x_user, via_token = curation_writer(conn)
+        if not x_user or not via_token:
+            return jsonify(ok=False, code="FORBIDDEN", error="피클만 올릴 수 있습니다."), 403
+        data = request.get_json(silent=True)
+        groups = data.get("groups") if isinstance(data, dict) else None
+        if not isinstance(groups, dict) or not 1 <= len(groups) <= SEND_GROUPS or not all(isinstance(g, dict) and (k == "basic" or STEP_RE.match(str(k))) for k, g in groups.items()):
+            return jsonify(ok=False, code="BAD_REQUEST", error="speedgo_templates.py prepare 의 출력을 그대로 보내 주세요."), 400
+        kept = _send_report(conn, x_user)
+        if now() - kept["at"] >= SEND_TPL_FRESH:
+            kept["groups"] = {}                             # 낡은 확인을 새 시각으로 되살리지 않는다
+        for gid, rows in groups.items():
+            kept["groups"][gid] = {k: v for k, v in ((k, _send_tpl_row(rows.get(k))) for k in SEND_LABELS) if v}
+            for k, v in kept["groups"][gid].items():        # 우리 묶음은 배수·무료배송까지 이 묶음 것이어야 있는 것으로 친다
+                want = step_want(gid, k) if gid != "basic" else None
+                if want and v["status"] in SEND_READY and (any(v[n] != want[n] for n in ("rate", "add_price", "discount")) or v["free"] is not True or not v["title"].startswith(SEND_OURS)):
+                    v.update(status="needs_ai", reason="save_unverified")
+        kept.update(at=now(), shops=_shop_rows(data.get("shops")))
+        conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("send_tpl:" + x_user, json.dumps(kept, ensure_ascii=False), now()))
+        conn.commit()
+        return jsonify(ok=True, groups={gid: _send_held(conn, x_user, kept, gid) for gid in groups})
+    finally:
+        conn.close()
+
+
+def _basic_markets(conn, x_user, report, gid="basic"):
+    """기본 묶음의 마켓 — 다른 사업자의 상점이 이어졌거나 상점이 여럿인데 확인받지 않은 마켓은 템플릿이 있어도 보내지 않는 것으로 친다. 확인이 안 된 상점(check)은 막지 않는다 — 화면이 이름을 보여 주고 묻는다."""
+    other = {s["market"]: _shop_why(s) for s in send_shops(conn, x_user) if s["state"] in ("other", "many")}
+    return [dict(m, state="other_shop", why=other[m["market"]]) if m["market"] in other else m for m in _send_markets(report, gid)]
+
+
+def _send_held(conn, x_user, report, gid="basic"):
+    """기본 묶음에서 못 보내는 첫 마켓과 까닭 | ''."""
+    rows = _basic_markets(conn, x_user, report, gid)
+    return _send_blocked(report, rows, [{"market": m["market"], "state": "same"} for m in rows])
+
+
+def send_basic_view(conn, x_user, gid="basic"):
+    """기본 전송 때 고를 템플릿 — {ready, group, held:[{market, label, why}]}. 템플릿이 없거나 상점이 다르거나 마진이 모자란 마켓만 빼고 나머지는 보낸다(그 마켓은 실패로 보고한다)."""
+    gid, *low = gid.split("!")
+    report = _send_report(conn, x_user)
+    rows = [dict(m, state="low_margin", why="정한 마진이 안 남아 이 마켓은 빼고 보내요") if m["market"] in low else m for m in _basic_markets(conn, x_user, report, gid)]
+    good = [m["market"] for m in rows if m["state"] in SEND_READY]
+    fresh = now() - report["at"] < SEND_TPL_FRESH
+    return {"ready": bool(good) and fresh, "group": _send_window(report, gid, good) if fresh else None,
+            "held": [{k: m[k] for k in ("market", "label", "why")} for m in rows if m["state"] not in SEND_READY]}
+
+
+def precise_send_open(conn, x_user):
+    """정밀 상품을 지금 마켓에 보내도 되나 → 막는 글 | ''. 냥허브가 한 번에 끄고 켜는 스위치라 저장해 둔 값을 쓰지 않고 그때마다 새로 묻는다. 못 읽어도 보내지 않는다."""
+    if PRECISE_LOCK.get("market"):
+        return "아직 보낼 수 없어요. " + PRECISE_LOCK["market"]
+    row = get_user(conn, x_user)
+    res = upstream("auth_whoami", token=row["app_token"], deadline=time.time() + REQ_BUDGET) if row is not None and row["app_token"] else {}
+    if not res.get("success"):
+        return "지금 보내도 되는지 냥허브에 확인하지 못했어요. 잠시 뒤 다시 해 주세요. 만든 상품은 그대로 있어요."
+    features = res.get("features") if isinstance(res.get("features"), dict) else {}
+    return "" if features.get("precise_send") is True else "정밀 상품 보내기를 잠시 멈췄어요. 만든 상품은 «보내기 전»에 그대로 있어요."
+
+
+@app.post("/api/precise/send-ok")
+def precise_send_ok():
+    """피클이 전송 단추를 누르기 직전에 한 번 더 묻는다."""
+    def ask(conn, x_user, via_token, data):
+        why = precise_send_open(conn, x_user)
+        return _precise_bad(why, "LOCKED", 409) if why else jsonify(ok=True)
+    return _precise_open(ask, lock=False)
+
+
+@app.post("/api/precise/send")
+def precise_send():
+    """{id} — 묶음 하나를 보내기 시작한다(피클만) → {batches:[{item_nos, group}], recheck:[..]}.
+    이미 간 마켓은 뺀다. 그래서 상품마다 남은 마켓이 다르면 batches 가 나뉜다. recheck = 앞서 보냈는데 결과를 못 받은 상품 — 스피드고 전송 목록을 보고 결과부터 올린다."""
+    def write(conn, x_user, via_token, data):
+        if not via_token:
+            return _precise_bad("피클만 보낼 수 있습니다.", "FORBIDDEN", 403)
+        why = precise_send_open(conn, x_user)
+        if why:
+            return _precise_bad(why, "LOCKED", 409)
+        biz, why = send_biz(conn, x_user)
+        if not biz:                                         # 누구 스피드고로 보내는지 모르면 기록도 전송도 하지 않는다
+            return _precise_bad(why or "도매매 계정과 사업자를 아직 맞추지 않았어요 — 스피드고 점검을 먼저 해 주세요.", "NO_BIZ", 409)
+        docs = _precise_docs(conn, x_user)
+        if send_moving(conn, x_user) or _send_now(conn, x_user):
+            return _precise_bad("다른 전송이 끝난 다음에 보낼 수 있어요.", "SENDING", 409)
+        g = next((g for g in _send_groups(conn, x_user, docs) if g["id"] == data.get("id")), None)
+        if not g:
+            return _precise_bad("보낼 묶음이 아니에요.", "NOT_FOUND", 404)
+        if not g["ready"]:
+            return _precise_bad(g["why"], "NO_TEMPLATE", 409)
+        report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"]], {}, [], []
+        for d in docs:
+            item = next((i for i in g["items"] if i["item_no"] == d["item_no"]), None)
+            if not item or not item["ask"]:                 # 회원이 아직 보내라고 하지 않았다
+                continue
+            if item["state"] == "unknown":
+                recheck.append(d["item_no"])
+                continue
+            old = dict(_send_of(d, biz) or {"markets": {}}, step=g["id"])
+            old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]}}
+            left = [m for m in on if m not in item["skip"] and not (old["markets"].get(m) or [False])[0]]
+            if not left:
+                continue
+            if not item["saved"]:                           # 마이박스에 정밀로 만든 것이 안 들어간 상품 — 보내면 공급사 원본이 나간다
+                unsaved.append(d["item_no"])
+                continue
+            batches.setdefault(tuple(left), []).append(d["item_no"])
+            d.setdefault("sends", {})[biz] = {**old, "at": now(), "why": "", "asked": left}
+            _precise_put(conn, x_user, d)
+        return jsonify(ok=True, id=g["id"], recheck=recheck, unsaved=unsaved, batches=[{"item_nos": nos, "group": _send_window(report, g["id"], ms)} for ms, nos in batches.items()])
+    return _precise_open(write)
+
+
+@app.post("/api/precise/ask-send")
+def precise_ask_send():
+    """{item_nos} — 회원이 가공내역에서 [보내기]를 눌렀다. 화면에서만 부른다. 안 간 마켓만 다시 간다."""
+    def write(conn, x_user, via_token, data):
+        nos, prefs = data.get("item_nos"), _precise_prefs(conn, x_user)
+        if via_token:
+            return _precise_bad("화면에서 직접 눌러 주세요.", "FORBIDDEN", 403)
+        docs, biz = {d["item_no"]: d for d in _precise_docs(conn, x_user)}, send_biz(conn, x_user)[0]
+        if not isinstance(nos, list) or not nos or not all(isinstance(n, str) and n in docs and docs[n]["go"] and _precise_stage(docs[n], prefs) == "ok"
+                                                           and _send_state(_send_of(docs[n], biz)) in ("wait", "partial", "failed") for n in nos):
+            return _precise_bad("지금 보낼 수 없는 상품이 있어요. 화면을 다시 봐 주세요.", "NOT_NOW", 409)
+        for n in nos:
+            _precise_put(conn, x_user, dict(docs[n], ask=True))
+        return jsonify(ok=True, count=len(nos))
+    return _precise_open(write)
+
+
+def precise_rows(conn, x_user):
+    """가공내역에 함께 보일 정밀 상품 — 기본 가공 기록(curation_view)과 같은 칸. 맞춤가공에서 아직 확인하지 않은 상품은 넣지 않는다."""
+    if not PRECISE_SHOW:
+        return []
+    prefs, biz, files, out = _precise_prefs(conn, x_user), send_biz(conn, x_user)[0], "api/precise/file/%s/" % _precise_box(x_user), []
+    made = {r["item_no"]: r["updated_at"] for r in conn.execute("SELECT item_no, updated_at FROM precise_jobs WHERE x_user=?", (x_user,))}
+    groups = {i["item_no"]: (g, i) for g in _send_groups(conn, x_user) for i in g["items"]}
+    for d in _precise_docs(conn, x_user):
+        stage = _precise_stage(d, prefs)
+        if not d["go"] or stage != "ok" and not d.get("listed"):
+            continue
+        send, (g, i) = _send_of(d, biz) or {}, groups.get(d["item_no"], ({}, {}))
+        state, gift = "held" if stage == "look" or stage != "ok" and d.get("hold") else _send_state(send), d["gift"] or {}
+        note = d.get("hold") or ("다시 만든 그림을 확인해 주세요" if stage == "look" else "보낸 결과를 받지 못했어요" if state == "unknown" else i.get("why") or "")
+        out.append({"id": "p" + d["item_no"], "kind": "precise", "item_no": d["item_no"], "biz_id": biz or "", "supplier_id": d["supplier_id"], "supplier_nick": d["supplier_name"], "seller_name": d["supplier_name"],
+                    "before_title": d["title"], "after_title": d["naming"].get("name") or d.get("name") or d["title"], "before_image": (d["thumb"]),
+                    "after_image": files + d["photo"]["file"] if d["photo"].get("file") else "" if d.get("lean") else (d["thumb"]),
+                    "supply_price": d["price"], "keywords": [], "gift_enabled": bool(gift), "gift_summary": gift.get("title", ""), "gift_item_no": gift.get("item_no", ""), "gift_thumb": gift.get("thumb", ""), "way": d["photo"].get("style"),
+                    "sent": state in ("sent", "partial"), "send_state": {"sending": "sending", "sent": "sent", "partial": "partial", "failed": "failed"}.get(state, "queued" if state == "wait" and i.get("ask") else ""),
+                    "note": note, "held": state in ("held", "unknown"), "redo": stage not in ("ok", "look"), "missing": [], "shorts": d["shorts"].get("state") == "ready",
+                    "sent_markets": {m: v[0] for m, v in (send.get("markets") or {}).items()}, "market_notes": {m: v[1] for m, v in (send.get("markets") or {}).items() if not v[0]},
+                    "created_at": d.get("go_at") or made[d["item_no"]], "updated_at": made[d["item_no"]]})
+    return out
+
+
+@app.post("/api/precise/sent")
+def precise_sent():
+    """{item_nos, markets:{마켓:{ok, note}}} 마켓별 결과 · {item_nos, reason} 보내지 않음(전송 창이 안 맞음). 한 번 간 마켓은 실패로 되돌리지 않는다."""
+    def write(conn, x_user, via_token, data):
+        if not via_token:
+            return _precise_bad("피클만 결과를 올릴 수 있습니다.", "FORBIDDEN", 403)
+        nos, biz = data.get("item_nos"), send_biz(conn, x_user)[0]
+        docs = {d["item_no"]: d for d in _precise_docs(conn, x_user)}
+        raw = data.get("markets") if isinstance(data.get("markets"), dict) else {}
+        got = {k: [v.get("ok") is True, "" if v.get("ok") is True else _label(_no_private(v.get("note")), 80) or "사유를 받지 못했어요"] for k, v in raw.items() if k in SEND_LABELS and isinstance(v, dict)}
+        if not isinstance(nos, list) or not nos or not all(isinstance(n, str) and (_send_of(docs.get(n) or {}, biz) or {}).get("at") for n in nos) or not (got or data.get("reason")):
+            return _precise_bad("보내는 중인 상품의 결과가 아닙니다 — item_nos 와 markets 나 reason 이 필요합니다.")
+        for n in nos:
+            send = _send_of(docs[n], biz)
+            for m in send.pop("asked", []) if got else []:
+                if m not in got:                            # 답이 안 온 마켓은 갔다고 하지 않는다
+                    send["markets"][m] = send["markets"].get(m) or [False, "결과를 받지 못했어요"]
+            for m, v in got.items():
+                if not (send["markets"].get(m) or [False])[0]:
+                    send["markets"][m] = v
+            send.update(at=0, why="" if got else SEND_WHY.get(data["reason"], "") or _label(data["reason"], 80))
+            docs[n]["ask"] = False                          # 다시 보내는 것은 회원이 또 누를 때만
+            if got:
+                docs[n]["tell"] = biz                       # 냥허브에 알릴 결과(pay_sync)
+                if _send_state(send) == "sent":
+                    docs[n]["sent_at"] = now()
+            _precise_put(conn, x_user, docs[n])
+        return jsonify(ok=True, groups=_send_groups(conn, x_user))
+    return pay_after(_precise_open(write))

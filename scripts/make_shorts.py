@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""쇼츠 — 상세의 실제 사진과 대본 7줄로 세로 영상(1080×1920)을 만든다. 틀과 값은 docs/shorts-template.md.
+
+    python3 scripts/make_shorts.py cuts --dir <폴더> <상세 그림 파일이나 주소…>     상세를 장면감으로 나눠 pics/<번호>.jpg 와 번호 시트를 낸다(AI 없이)
+    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/1~7 로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json
+
+plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"pic":3,"line":"자막 겸 대본","at":[0.5,0.4],"move":"in"} × 7]}
+  crop = [왼쪽,위,크기](0~1) 그림 속 글자나 다른 물건을 빼고 쓸 정사각 자리(없으면 전체) · at = 확대가 향하는 곳(0~1) · move = in · out · left · right. 색과 글꼴은 look.json(precise_run.py start 가 적는다).
+장면마다 scenes/<번호>.mp4 를 따로 둔다 — 고친 장면만 다시 만들어 이어 붙인다. 그림을 새로 그리지 않는다.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+W, H, FPS = 1080, 1920, 30
+TOP, BOTTOM = 330, 1410                          # 위 배너 끝 · 가운데 그림 끝
+SCENES = 7
+LINE, TOTAL = (8, 30), 170                       # 대본 한 줄 글자 수 · 전체
+SPEED, GAP, PAUSE, LOUD = 1.30, 0.06, 0.18, -15.1
+SHORTEST, LONGEST = 1.4, 3.6                     # 장면 하나(초)
+MOVES = {"in": (1.02, 1.15, 0), "out": (1.15, 1.02, 0), "left": (1.12, 1.12, 1), "right": (1.12, 1.12, -1)}
+FILE_MAX = 11 * 1024 * 1024
+FONT_AT = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
+FONTS = {"Black Han Sans": ("BlackHanSans-Regular.ttf", "blackhansans/BlackHanSans-Regular.ttf"), "Do Hyeon": ("DoHyeon-Regular.ttf", "dohyeon/DoHyeon-Regular.ttf"),
+         "Jua": ("Jua-Regular.ttf", "jua/Jua-Regular.ttf"), "Hahmlet": ("Hahmlet[wght].ttf", "hahmlet/Hahmlet%5Bwght%5D.ttf")}
+
+
+class Stop(Exception):
+    pass
+
+
+# ---- 색·글꼴 ----------------------------------------------------------------
+def rgb(value):
+    return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def light(c):
+    part = [v / 255 / 12.92 if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in c]
+    return 0.2126 * part[0] + 0.7152 * part[1] + 0.0722 * part[2]
+
+
+def contrast(a, b):
+    hi, lo = sorted((light(a), light(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def paint(color):
+    """배너 색 → (배경, 글자, 보조 글자, 강조) — 어떤 색이든 읽히게."""
+    back = rgb(color)
+    ink = max((rgb("#FFFFFF"), rgb("#111827")), key=lambda c: contrast(c, back))
+    soft = ink
+    for mix in (0.3, 0.2, 0.1):
+        soft = tuple(round(i + (b - i) * mix) for i, b in zip(ink, back))
+        if contrast(soft, back) >= 4.5:
+            break
+    else:
+        soft = ink
+    return back, ink, soft, next((c for c in (rgb("#FF6B35"), rgb("#C2410C")) if contrast(c, back) >= 3), ink)
+
+
+def font_file(name, bold=True):
+    """기본체는 Pretendard, 나머지는 처음 쓸 때 한 번 받는다. 못 받으면 기본체로."""
+    from make_top_banner import font_dir
+    base = os.path.join(font_dir(), "Pretendard-Bold.otf")
+    if name not in FONTS or not bold:
+        return base
+    import nyangamo_set as ns
+    path = os.path.join(ns.ROOT, "fonts", FONTS[name][0])
+    if not os.path.isfile(path):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with urllib.request.urlopen(FONT_AT + FONTS[name][1], timeout=30) as res, open(path + ".part", "wb") as fh:
+                shutil.copyfileobj(res, fh)
+            os.replace(path + ".part", path)
+        except OSError:
+            return base
+    return path
+
+
+def fit(draw, text, path, size, least, wide):
+    """폭에 맞게 글자를 줄인다 → (글꼴, 줄들). 가장 작게 해도 넘치면 뜻이 끊기는 가까운 빈칸에서 두 줄."""
+    from PIL import ImageFont
+    long = lambda t, f: draw.textlength(t, font=f)
+    for s in range(size, least - 1, -2):
+        font = ImageFont.truetype(path, s)
+        if long(text, font) <= wide:
+            return font, [text]
+    spots = [i for i, c in enumerate(text) if c == " "] or [len(text) // 2]
+    cut = min(spots, key=lambda i: abs(i - len(text) / 2))
+    rows = [text[:cut].strip(), text[cut:].strip()]
+    for s in range(size, 30, -2):
+        font = ImageFont.truetype(path, s)
+        if max(long(r, font) for r in rows) <= wide:
+            break
+    return font, rows
+
+
+# ---- 상세를 장면감으로 -------------------------------------------------------
+def load(source):
+    import io
+    from PIL import Image
+    if re.match(r"https?://", source):
+        from detail_top import fetch
+        return Image.open(io.BytesIO(fetch(source))).convert("RGB")
+    return Image.open(source).convert("RGB")
+
+
+def split(im, least=300):
+    """긴 상세 → 여백(한 가지 색으로 된 가로줄)에서 나눈 조각들. 너무 길면 정사각에 가깝게 더 나눈다."""
+    from PIL import Image, ImageStat
+    small = im.convert("L").resize((64, im.height), Image.BOX)
+    data, plain = small.tobytes(), []
+    for y in range(im.height):
+        row = data[y * 64:y * 64 + 64]
+        plain.append(max(row) - min(row) <= 6)
+    parts, top, y = [], None, 0
+    while y < im.height:
+        if plain[y]:
+            end = y
+            while end < im.height and plain[end]:
+                end += 1
+            if end - y >= 14 or end == im.height:        # 여백
+                if top is not None:
+                    parts.append((top, y))
+                    top = None
+            y = end
+        else:
+            top = y if top is None else top
+            y += 1
+    if top is not None:
+        parts.append((top, im.height))
+    out = []
+    for a, b in parts:
+        n = max(1, round((b - a) / im.width))
+        for k in range(n):
+            box = (0, a + (b - a) * k // n, im.width, a + (b - a) * (k + 1) // n)
+            if box[3] - box[1] >= least and max(ImageStat.Stat(im.crop(box).convert("L").resize((64, 64))).stddev) >= 12:
+                out.append(im.crop(box))
+    return out
+
+
+def square(im):
+    """정사각으로 — 조금 넘치면 자르고, 많이 길쭉하면 가장자리 색으로 채운다(물건이 잘리지 않게)."""
+    from PIL import Image
+    w, h = im.size
+    if max(w, h) <= min(w, h) * 1.25:
+        s = min(w, h)
+        return im.crop(((w - s) // 2, (h - s) // 2, (w + s) // 2, (h + s) // 2))
+    s = max(w, h)
+    side = Image.new("RGB", (s, s), im.resize((1, 1), Image.BOX).getpixel((0, 0)) if len(set(im.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)))) > 1 else im.getpixel((0, 0)))
+    side.paste(im, ((s - w) // 2, (s - h) // 2))
+    return side
+
+
+def cuts(folder, sources):
+    from detail_top import draw_sheet
+    pics = os.path.join(folder, "pics")
+    shutil.rmtree(pics, ignore_errors=True)
+    os.makedirs(pics)
+    tiles, lost = [], 0
+    for src in sources:
+        try:
+            im = load(src)
+        except Exception:                            # 한 장이 깨졌다고 나머지를 버리지 않는다
+            lost += 1
+            continue
+        for part in split(im) if im.height > im.width * 1.25 else [im]:
+            if min(part.size) < 280 or len(tiles) >= 60:
+                continue
+            one = square(part)
+            one.save(os.path.join(pics, "%d.jpg" % (len(tiles) + 1)), quality=92)
+            tiles.append((len(tiles) + 1, one.resize((200, 200))))
+    if not tiles:
+        raise Stop("장면으로 쓸 그림이 없습니다 — 상세 그림을 확인하세요.")
+    sheets = []
+    for k in range(0, len(tiles), 30):
+        sheets.append(os.path.join(folder, "pics%d.jpg" % (k // 30 + 1)))
+        draw_sheet(tiles[k:k + 30], sheets[-1], 200, 6)
+    return "장면감 %d개%s — 시트 %s 를 보고 %s 를 적은 뒤 make" % (len(tiles), " · 못 읽은 그림 %d장" % lost if lost else "", " · ".join(sheets), os.path.join(folder, "plan.json"))
+
+
+# ---- 대본 검사 ----------------------------------------------------------------
+def read(folder, name):
+    try:
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        raise Stop("%s 를 읽지 못했습니다(JSON)." % name) from None
+
+
+def checked(folder):
+    plan = read(folder, "plan.json")
+    bad = ["%s 가 없습니다" % k for k in ("title", "sub", "name") if not str(plan.get(k) or "").strip()]
+    if len(str(plan.get("name") or "")) > 20:
+        bad.append("name 은 20자까지")
+    rows = plan.get("scenes") if isinstance(plan.get("scenes"), list) else []
+    if len(rows) != SCENES:
+        bad.append("scenes 는 %d개(지금 %d)" % (SCENES, len(rows)))
+    for n, r in enumerate(rows, 1):
+        r = r if isinstance(r, dict) else {}
+        if not os.path.isfile(os.path.join(folder, "pics", "%s.jpg" % r.get("pic"))):
+            bad.append("%d번 장면의 그림 %s 이 없습니다" % (n, r.get("pic")))
+        if not LINE[0] <= len(str(r.get("line") or "")) <= LINE[1]:
+            bad.append("%d번 줄은 %d~%d자(지금 %d)" % (n, *LINE, len(str(r.get("line") or ""))))
+        c = r.get("crop")
+        if c and not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in c) and c[2] >= 0.35 and max(c[0], c[1]) + c[2] <= 1.001):
+            bad.append("%d번 crop 은 [왼쪽,위,크기] — 크기 0.35 이상, 그림 안" % n)
+        if r.get("move", "in") not in MOVES:
+            bad.append("%d번 move 는 %s" % (n, "·".join(MOVES)))
+    if not bad and sum(len(r["line"]) for r in rows) > TOTAL:
+        bad.append("대본이 모두 %d자를 넘습니다" % TOTAL)
+    if not bad and len({r["pic"] for r in rows}) < 4:
+        bad.append("같은 그림이 너무 많습니다 — 4가지 넘게")
+    if bad:
+        raise Stop("plan.json 을 고치세요: " + " · ".join(bad))
+    return plan
+
+
+# ---- 소리 ----------------------------------------------------------------------
+def run(args, **more):
+    got = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, **more)
+    if got.returncode:
+        raise Stop("ffmpeg 실패: " + got.stderr.decode("utf-8", "replace")[-300:])
+
+
+def length(path):
+    got = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], capture_output=True, text=True)
+    try:
+        return float(got.stdout.strip())
+    except ValueError:
+        raise Stop("소리 파일을 읽지 못했습니다: " + os.path.basename(path)) from None
+
+
+def voices(folder, count, silent=False):
+    """줄마다 빠르게 하고 긴 쉼을 줄인 소리 → [(파일, 초)]. 소리가 없으면 멈춘다(--silent 는 확인용)."""
+    out, lack = [], []
+    os.makedirs(os.path.join(folder, "voice"), exist_ok=True)
+    for n in range(1, count + 1):
+        src = next((p for p in (os.path.join(folder, "voice", "%d.%s" % (n, x)) for x in ("mp3", "wav", "m4a", "ogg")) if os.path.isfile(p)), "")
+        if not src:
+            lack.append(str(n))
+            out.append(("", 0.0))
+            continue
+        to = os.path.join(folder, "voice", "%d.fast.flac" % n)
+        if not os.path.isfile(to) or os.path.getmtime(to) < os.path.getmtime(src):
+            quiet = "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=%s:stop_threshold=-45dB" % (PAUSE * SPEED)
+            run(["-i", src, "-af", "%s,atempo=%s,aresample=48000" % (quiet, SPEED), "-ac", "1", to])
+        out.append((to, length(to)))
+    if lack and not silent:
+        raise Stop("목소리가 없습니다: voice/%s.mp3 — 줄마다 한 파일씩 만들어 두세요." % ",".join(lack))
+    return out
+
+
+# ---- 장면 ----------------------------------------------------------------------
+def frame(plan, look, n):
+    """그림 자리를 비운 바탕 한 장 — 위·아래 배너와 글자."""
+    from PIL import Image, ImageDraw, ImageFont
+    back, ink, soft, mark = paint(look["hex"])
+    im = Image.new("RGB", (W, H), back)
+    d = ImageDraw.Draw(im)
+    main, plain = font_file(look.get("font")), font_file("", False)
+
+    def write(text, y, path, size, least, wide, fill):
+        font, rows = fit(d, text, path, size, least, wide)
+        step = font.size * 1.2
+        for k, row in enumerate(rows):
+            d.text((W / 2, y + (k - (len(rows) - 1) / 2) * step), row, font=font, fill=fill, anchor="mm")
+
+    write(plan["title"], 120, main, 86, 56, 960, ink)
+    write(plan["sub"], 228, plain, 46, 34, 960, soft)
+    write(plan["scenes"][n]["line"], 1548, main, 72, 56, 960, ink)
+    if n == SCENES - 1:
+        d.text((W / 2 - 18, 1664), "지금 확인하기", font=ImageFont.truetype(plain, 42), fill=mark, anchor="mm")
+        d.polygon([(W / 2 + 118, 1655), (W / 2 + 146, 1655), (W / 2 + 132, 1675)], fill=mark)      # 글꼴에 ▼ 가 없을 수 있다
+    d.rectangle((0, TOP - 4, W, TOP - 1), fill=mark)
+    d.rectangle((0, BOTTOM, W, BOTTOM + 3), fill=mark)
+    rail = tuple(round(b + (i - b) * 0.25) for i, b in zip(ink, back))
+    d.rounded_rectangle((90, 1710, 990, 1718), 4, fill=rail)
+    return im, mark
+
+
+def scene(folder, plan, look, n, frames):
+    """장면 하나를 파일로 — 그림·글·길이가 그대로면 만들어 둔 것을 쓴다."""
+    from PIL import Image, ImageDraw
+    row = plan["scenes"][n]
+    pic = os.path.join(folder, "pics", "%s.jpg" % row["pic"])
+    with open(pic, "rb") as fh:
+        key = hashlib.sha256(fh.read() + json.dumps([plan["title"], plan["sub"], row, look, frames, n, 1], sort_keys=True).encode()).hexdigest()[:16]
+    out, note = os.path.join(folder, "scenes", "%d.mp4" % (n + 1)), os.path.join(folder, "scenes", "%d.key" % (n + 1))
+    if os.path.isfile(out) and os.path.isfile(note) and open_text(note) == key:
+        return False
+    base, mark = frame(plan, look, n)
+    big = Image.open(pic).convert("RGB")
+    if row.get("crop"):
+        big = big.crop(tuple(round(v * big.width) for v in (row["crop"][0], row["crop"][1], row["crop"][0] + row["crop"][2], row["crop"][1] + row["crop"][2])))
+    big = big.resize((2160, 2160), Image.LANCZOS)
+    size, (z0, z1, way) = BOTTOM - TOP, MOVES[row.get("move", "in")]
+    ax, ay = [min(1.0, max(0.0, float(v))) for v in (row.get("at") or (0.5, 0.5))[:2]]
+    enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(FPS), "-i", "-", "-an",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", "6M", "-bufsize", "9M", "-pix_fmt", "yuv420p", "-threads", "2", "-video_track_timescale", "15360", out + ".part.mp4"], stdin=subprocess.PIPE)
+    for f in range(frames):
+        t = f / max(1, frames - 1)
+        side = 2160 / (z0 + (z1 - z0) * t)               # 보이는 만큼의 한 변
+        x, y = (2160 - side) * (ax if not way else 0.5 + way * (t - 0.5) * 0.9), (2160 - side) * ay
+        k = side / size
+        base.paste(big.transform((size, size), Image.AFFINE, (k, 0, x, 0, k, y), Image.BICUBIC), (0, TOP))
+        d = ImageDraw.Draw(base)
+        to = 90 + 900 * (n + t) / SCENES                   # 장면 번호로만 차오른다 — 다른 장면의 길이가 바뀌어도 이 파일은 그대로
+        d.rounded_rectangle((90, 1710, max(98, to), 1718), 4, fill=mark)
+        shot = base.copy()
+        ImageDraw.Draw(shot).ellipse((to - 7, 1707, to + 7, 1721), fill=mark)
+        enc.stdin.write(shot.tobytes())
+    enc.stdin.close()
+    if enc.wait():
+        raise Stop("%d번 장면을 만들지 못했습니다." % (n + 1))
+    os.replace(out + ".part.mp4", out)
+    with open(note, "w", encoding="utf-8") as fh:
+        fh.write(key)
+    return True
+
+
+def open_text(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def make(folder, silent=False):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise Stop("ffmpeg 가 없어 영상을 만들 수 없습니다.")
+    plan, look = checked(folder), read(folder, "look.json")
+    look = {k: look.get(k) or v for k, v in (("color", "navy"), ("hex", "#14243C"), ("font", "Pretendard"))}
+    os.makedirs(os.path.join(folder, "scenes"), exist_ok=True)
+    said = voices(folder, SCENES, silent)
+    secs = [min(LONGEST, max(SHORTEST, (s or len(r["line"]) / 9.5) + GAP)) for (_, s), r in zip(said, plan["scenes"])]
+    slow = [str(n) for n, (_, s) in enumerate(said, 1) if s + GAP > LONGEST]
+    if slow:
+        raise Stop("너무 긴 줄: %s번 — 한 장면은 %.1f초까지입니다. 줄이거나 목소리를 다시 만드세요." % (",".join(slow), LONGEST))
+    frames = [round(s * FPS) for s in secs]
+    font = look.get("font")
+    missed = font in FONTS and font_file(font) == font_file("")            # 나란히 만들기 전에 한 번만 받는다. 못 받았으면 기본체로 만들고 알린다
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        fresh = list(pool.map(lambda n: scene(folder, plan, look, n, frames[n]), range(SCENES)))
+    with open(os.path.join(folder, "scenes", "list.txt"), "w", encoding="utf-8") as fh:
+        fh.write("".join("file '%d.mp4'\n" % (n + 1) for n in range(SCENES)))
+    parts, chain = [], []
+    for n, (path, _) in enumerate(said):
+        parts += ["-i", path] if path else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"]
+        chain.append("[%d:a]apad,atrim=0:%.5f,asetpts=N/SR/TB[a%d]" % (n + 1, frames[n] / FPS, n))
+    join = "".join("[a%d]" % n for n in range(SCENES)) + "concat=n=%d:v=0:a=1" % SCENES
+    loud = "" if not any(p for p, _ in said) else ",loudnorm=I=%s:TP=-1.5:LRA=7,aresample=48000" % LOUD
+    out = os.path.join(folder, "shorts.mp4")
+    run(["-f", "concat", "-safe", "0", "-i", os.path.join(folder, "scenes", "list.txt"), *parts, "-filter_complex", ";".join(chain + [join + loud + "[a]"]),
+         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", "%.3f" % (sum(frames) / FPS), out])
+    run(["-i", out, "-vf", "scale=480:854", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", os.path.join(folder, "small.mp4")])
+    run(["-ss", "0.7", "-i", out, "-frames:v", "1", "-vf", "scale=720:1280", "-q:v", "4", os.path.join(folder, "cover.jpg")])
+    if os.path.getsize(out) > FILE_MAX:
+        raise Stop("영상이 너무 큽니다(%.1fMB)." % (os.path.getsize(out) / 1048576))
+    with open(os.path.join(folder, "shorts.json"), "w", encoding="utf-8") as fh:
+        json.dump({"title": plan["name"], "color": look["color"], **({"font_missed": font} if missed else {})}, fh, ensure_ascii=False)
+    return "쇼츠를 만들었습니다 — %.1f초 · %.1fMB(앱에서 보는 것 %.1fMB) · 새로 만든 장면 %d개%s%s" % (
+        sum(frames) / FPS, os.path.getsize(out) / 1048576, os.path.getsize(os.path.join(folder, "small.mp4")) / 1048576, sum(fresh), " · 소리 없음(확인용)" if silent else "",
+        "\n고른 글꼴 «%s»을 받지 못해 기본체로 만들었습니다 — 회원에게 그대로 알려 주세요." % font if missed else "")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="쇼츠 만들기")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("cuts")
+    c.add_argument("--dir", required=True)
+    c.add_argument("sources", nargs="+")
+    m = sub.add_parser("make")
+    m.add_argument("--dir", required=True)
+    m.add_argument("--silent", action="store_true", help="목소리 없이 확인만 — 올리지 않는다")
+    a = p.parse_args(argv)
+    try:
+        print(cuts(a.dir, a.sources) if a.cmd == "cuts" else make(a.dir, a.silent))
+        return 0
+    except Stop as exc:
+        print(str(exc))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

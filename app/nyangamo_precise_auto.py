@@ -1,0 +1,249 @@
+# nyangamo_precise_auto.py — app.py 조각: 정밀 자동 예약. 켠 스위치가 동의다 — 짝을 고르고 만들고 저장·전송까지 확인 없이 간다.
+# 회원이 맞춤가공에서 고르던 결합(on)은 건드리지 않고 따로 고른 것(booked)만 만든다. 마켓에 보내는 것은 자동 전송을 켰거나 회원이 [보내기]를 눌렀을 때만.
+# 사람 대신 막는 관문을 못 넘은 상품은 보내지 않고 «보류»로 확인 단계에 남긴다(까닭과 함께). 나머지는 계속 간다.
+# 새로 검사하는 것은 여기의 _auto_gate 하나. 짝의 값(_precise_worth)·그림 대조(_precise_checked)·계정(send_biz)·금지어와 필수 정보(speedgo_batch_apply.check)·전송 창(precise_run press)은 있던 것을 그대로 쓴다.
+# 같은 메인 상품은 한 번만 만든다 — precise_jobs 의 열쇠가 메인 상품이고, 이미 올린 상품은 짝 후보에 들어오지 않는다.
+
+
+PRECISE_NOW_KEEP = 3600              # [정밀 지금 시작하기]를 누른 뒤 피클이 이만큼 안에 시작하지 않으면 없던 일로 한다
+
+
+def precise_auto(conn, x_user, value=None):
+    """돌고 있거나 마지막에 돈 예약 {day, lots, made: [[메인 상품…]], units, scanned, rested: [쉬고 있는 세트 차례, 다음 세트 시각], state: run·done·stop, why, at} | {} — value 를 주면 바꾼다."""
+    if value is not None:
+        _precise_note(conn, x_user, "auto", json.dumps(value, ensure_ascii=False))
+        return value
+    return _json(_precise_note(conn, x_user, "auto")) or {}
+
+
+def _auto_docs(conn, x_user, a):
+    return [d for d in _precise_docs(conn, x_user) if d.get("auto") and d["auto"] == a.get("at")]
+
+
+def _auto_gate(look, doc):
+    """다 만든 상품을 사람이 안 보고 보내도 되나 → 막는 까닭 | ''. 확실하지 않으면 막는다."""
+    if doc["photo"]["state"] == "failed":
+        return _label(doc["photo"].get("note"), 80) or "그림을 만들지 못했어요"
+    check = doc["photo"].get("check") or {}
+    wrong = "" if doc.get("bare") else next((why for k, why in (("count", "그림 속 개수가 다를 수 있어요"), ("shape", "그림의 모양이 원본과 다를 수 있어요"), ("size", "그림의 크기 비율을 봐 주세요")) if not check.get(k)), "")
+    if wrong:
+        return wrong
+    money = _precise_doc_money(look, doc, doc["gift"])
+    if not money["ok"]:
+        return money["why"]
+    return ""
+
+
+def _auto_open(conn, x_user, docs, biz):
+    """아직 손이 가야 하는 상품. 자동 전송이 꺼져 있으면 만들어 «보내기 전»에 두는 것까지가 끝이다 — 저장도 회원이 [보내기]를 누른 뒤에 한다."""
+    send = _send_auto(conn, x_user)
+    done = lambda d: d["photo"]["state"] == "ok" and (_send_state(_send_of(d, biz)) in ("sent", "partial", "failed") or not send and not d.get("ask"))
+    return [d for d in docs if d["go"] and not d.get("hold") and not done(d)]
+
+
+def _auto_rest(conn, x_user, a, minutes):
+    """세트 하나를 끝낸 뒤 쉬는 중이면 다음 세트를 시작할 시각 | 0. 쉬는 시간은 세트를 끝낸 것을 처음 본 때부터 센다."""
+    n = len(a["made"])
+    if not n or not minutes:
+        return 0
+    if a.get("rested", [0])[0] != n:
+        a["rested"] = [n, now() + minutes * 60]
+        precise_auto(conn, x_user, a)
+    return a["rested"][1] if a["rested"][1] > now() else 0
+
+
+def auto_bar(conn, x_user, docs=None, prefs=None):
+    """화면이 보는 정밀 작업 한 줄 — _precise_run 에(auto = 예약·[지금 시작]이 만드는 것, 없으면 맞춤가공), 예약·[지금 시작]이 도는 동안은 세트 사이(고르는 중·쉬는 중)도 «만드는 중»으로 잇는다. done·total 은 오늘 만들기로 한 수로 센다."""
+    run, a = _precise_run(conn, x_user, docs, prefs), precise_auto(conn, x_user)
+    if a.get("state") != "run" or run["state"] not in ("", "run"):
+        return run
+    mine, prefs = [d for d in _auto_docs(conn, x_user, a) if d["go"]], prefs or _precise_prefs(conn, x_user)
+    run.update(auto=True, done=sum(1 for d in mine if d.get("hold") or _precise_stage(d, prefs) in ("look", "ok")), total=a["lots"] * PRECISE_PLAN["items"])
+    if not run["state"]:
+        rest = (a.get("rested") or [0, 0])[1]
+        seen = conn.execute("SELECT MAX(updated_at) FROM precise_jobs WHERE x_user=?", (x_user,)).fetchone()[0] or 0
+        run.update(state="run" if now() - max(seen, a["at"], rest) <= LIVE_LOST_AFTER else "stopped", resting=rest if rest > now() else 0, now="다음 세트까지 쉬는 중" if rest > now() else "다음 세트의 상품을 고르는 중" if a["made"] else "상품을 고르는 중")
+    return run
+
+
+PRECISE_LINE = (("name", ("naming", "attrs")), ("image", ("photo", "extra", "intro")), ("shorts", ("shorts",)))      # 작업 화면의 단계 — 만드는 것을 셋으로 묶는다
+PRECISE_WENT = {"sent": "보냈어요", "partial": "일부 마켓만 보냈어요", "failed": "보내지 못했어요", "sending": "보내는 중", "unknown": "보낸 결과를 확인하는 중"}
+
+
+def precise_bar(conn, x_user, docs=None, prefs=None):
+    """auto_bar + view — 만드는 중이거나 멈췄을 때 작업 화면이 그리는 것. 기본 세트(live_run_view)와 같은 모양이라 화면은 하나다.
+    stages·steps = 지금 만드는 묶음의 단계 · items = 상품마다 끝난 것과 지금 하는 일 · left = 이 묶음의 남은 초(잰 적이 없으면 None) · set = [몇 번째, 모두]."""
+    run, prefs = auto_bar(conn, x_user, docs, prefs), prefs or _precise_prefs(conn, x_user)
+    if run["state"] not in ("run", "stopped"):
+        return run
+    a = precise_auto(conn, x_user) if run.get("auto") else {}
+    docs = [d for d in (_auto_docs(conn, x_user, a) if a else _precise_docs(conn, x_user)) if d["go"] and (a or _precise_stage(d, prefs) != "ok")]
+    pick = a and run["now"].endswith("고르는 중")
+    last = set(a["made"][-1]) if a and a["made"] else set()
+    batch = [] if pick else [d for d in docs if d["item_no"] in last] if a else docs
+    biz, runs, auto = send_biz(conn, x_user)[0], _pay_runs(conn, x_user), _send_auto(conn, x_user)
+    sends = {d["item_no"]: _send_state(_send_of(d, biz)) for d in docs}
+    open_ = [d for d in batch if not d.get("hold")]
+    stages, steps = (["pick"], ["cur" if pick else "done"]) if a else ([], [])
+    for key, parts in PRECISE_LINE:
+        want = [(d, p) for d in open_ for p in parts if prefs.get(p, True) and not (d.get("bare") and p in PRECISE_USES_PHOTO)]
+        if not any(prefs.get(p, True) for p in parts):
+            continue
+        ended = [bool(d[p]["state"]) for d, p in want]
+        stages.append(key)
+        steps.append("todo" if pick else "done" if all(ended) else "cur" if any(d[p].get("at") for d, p in want) else "todo")      # 상품을 하나씩 만든다 — 지금 하는 단계만 돈다
+    if a and auto:
+        went = [sends[d["item_no"]] for d in open_]
+        stages.append("upload")
+        steps.append("todo" if pick or "todo" in steps or "cur" in steps else "done" if all(w in ("sent", "partial", "failed") for w in went) else "cur")
+    if "cur" not in steps and "todo" in steps:            # 하나를 끝내고 다음 것을 시작하기 직전
+        steps[steps.index("todo")] = "cur"
+    stages.append("done")
+    steps.append("done" if a and "cur" not in steps else "todo")
+    items = []
+    for d in sorted(docs, key=lambda d: d not in batch):
+        doing, stage, went = [PRECISE_DOING[p] for p in _precise_todo(d, prefs) if d[p].get("at")], _precise_stage(d, prefs), sends[d["item_no"]]
+        say = d.get("hold") or (PRECISE_WENT.get(went) if went != "wait" else "보내기 전" if stage == "ok" else "" if stage == "look" else " · ".join(doing) or "차례를 기다리는 중")
+        items.append({"item_no": d["item_no"], "title": d["naming"].get("name") or d["title"], "thumb": "api/precise/file/%s/%s" % (_precise_box(x_user), d["photo"]["file"]) if d["photo"].get("file") else d["thumb"],
+                      "name": bool(d["naming"]["state"]), "image": d["photo"]["state"] in ("ready", "ok"), "shorts": d["shorts"]["state"] == "ready", "saved": went in ("sent", "partial"),
+                      "fail": d["photo"]["state"] == "failed", "say": _label(say, 100), "bad": bool(d.get("hold")) or went in ("failed", "partial")})
+    began = [runs[r]["at"] for r in {d.get("run") or d.get("ran") for d in batch} if r in runs and runs[r]["at"]]
+    marks = ["name", "image"] + (["shorts"] if prefs.get("shorts", True) else []) + (["saved"] if a and auto else [])
+    return dict(run, view={"run_id": "precise", "state": "running" if run["state"] == "run" else "lost", "started_at": min(began) if began else a.get("at", 0), "seen_at": 0, "stop": False,
+                           "done": run["done"], "total": run["total"], "stages": stages, "steps": steps, "marks": marks, "items": items,
+                           "left": _precise_left([dict(d, stage=_precise_stage(d, prefs), todo=_precise_todo(d, prefs)) for d in batch], prefs, _precise_times(conn, x_user)) if batch else None, "set": [min(len(a["made"]) + (1 if pick else 0), a["lots"]), a["lots"]] if a else None})
+
+
+def auto_today(conn, x_user):
+    """오늘(KST 04:00 경계) 예약·[지금 시작]이 다 만든 상품 수와, 세트마다 실제로 시작한 때. 맞춤가공에서 만든 것은 시간표의 세트가 아니라 세지 않는다."""
+    day, prefs, runs = workday_kst(), _precise_prefs(conn, x_user), _pay_runs(conn, x_user)
+    docs = [d for d in _precise_docs(conn, x_user) if d.get("auto") and d["go"] and workday_kst(d["auto"]) == day]
+    at = sorted(runs[r]["at"] for r in (d.get("run") or d.get("ran") for d in docs) if r in runs and runs[r]["at"])
+    return {"today_items": sum(1 for d in docs if d.get("hold") or _precise_stage(d, prefs) in ("look", "ok")), "today_failed": sum(1 for d in docs if d["photo"]["state"] == "failed"), "today_starts": at[::PRECISE_PLAN["items"]]}
+
+
+def auto_view(conn, x_user):
+    """화면의 한 줄 — {state, why, sent, held, units(상품 개수), at} | None(돈 적이 없다)."""
+    a = precise_auto(conn, x_user)
+    if not a:
+        return None
+    docs, biz, runs = _auto_docs(conn, x_user, a), send_biz(conn, x_user)[0], _pay_runs(conn, x_user)
+    sent = [d for d in docs if d["go"] and _send_state(_send_of(d, biz)) in ("sent", "partial")]
+    back = sum(runs[r]["back"] for r in {d.get("run") or d.get("ran") for d in docs} if r in runs)
+    made = sum(len(m) for m in a["made"])
+    return {"now": bool(a.get("now")), "state": a["state"], "why": a["why"], "at": a["at"], "sets": [min(max(1, len(a["made"])), a["lots"]), a["lots"]], "sent": len(sent), "made": made, "held": sum(1 for d in docs if d["go"] and d.get("hold")), "units": max(0, a["units"] - back)}
+
+
+def _auto_choose(conn, x_user, look):
+    """이번 묶음에 만들 짝 — 추천 차례로. 값이 안 맞거나 어울리는 까닭이 없는 짝, 회원이 고르고 있는 결합은 고르지 않는다."""
+    docs = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off")]
+    mine = [d for d in docs if d.get("on")]
+    rest = sorted((d for d in docs if not d.get("on") and _precise_set(d) and d["gift"] and d["gift"].get("why") and _precise_worth(look, d, d["gift"])), key=lambda d: _precise_rank(look, d))
+    out, used = [], {n for d in mine for n in (d["item_no"], (d["gift"] or {}).get("item_no")) if n}
+    for d in rest:                                  # 메인 상품이 다른 결합의 추가 상품으로 두 번 쓰이지 않게
+        pair = {d["item_no"], (d["gift"] or {}).get("item_no")} - {None}
+        if len(out) < PRECISE_PLAN["items"] and not pair & used:
+            out.append(d)
+            used |= pair
+    return out
+
+
+def _auto_stop(conn, x_user, a, why):
+    """그만둔다 — 세트권을 쓰지 않은 상품은 예비로 되돌리고, 이미 쓴 상품은 회원이 이어서 보게 둔다."""
+    for d in _auto_docs(conn, x_user, a):
+        if d["go"] and not any(d[p]["state"] or d[p].get("at") for p in PRECISE_MAKES) and pay_drop(conn, x_user, d, "keep"):
+            _precise_put(conn, x_user, {**d, "go": False, "auto": 0})
+            a["made"] = [[n for n in m if n != d["item_no"]] for m in a["made"]]
+    a["units"] = sum(pay_units(len(m)) for m in a["made"] if m)
+    return precise_auto(conn, x_user, dict(a, state="stop", why=_label(why, 160)))
+
+
+@app.post("/api/precise/auto")
+def precise_auto_step():
+    """피클만. {begin:true} 예약 시각 — 오늘 것을 연다 · {} 다음 할 일 · {hold, why} 이 상품은 보내지 않고 보류 · {stop: 까닭} 그만둔다.
+    → {act: todo(만들던 것 이어서) · scan(짝 찾기) · rest(세트 사이 쉬는 중 — next_at 까지) · make(고른 짝 만들기) · done · ''(도는 예약 없음), auto}"""
+    def write(conn, x_user, via_token, data):
+        if not via_token:
+            return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
+        a, look = precise_auto(conn, x_user), _precise_look(conn, x_user)
+        plan = _precise_plan_view(conn.execute("SELECT * FROM loop_schedule WHERE x_user=?", (x_user,)).fetchone())
+        answer = lambda act: jsonify(ok=True, act=act, auto=auto_view(conn, x_user))
+        go = _json(_precise_note(conn, x_user, "auto_now")) or 0          # 회원이 방금 [정밀 지금 시작하기]를 눌렀다 — 예약이 꺼져 있어도, 오늘 것을 다 했어도 한 번 한다
+        go = go if now() - go < PRECISE_NOW_KEEP and not plan["lock"] else 0
+        left = []
+        if data.get("begin") is True and a.get("state") == "run" and a["day"] != workday_kst():      # 어제 것이 끊긴 채 남았다 — 접고 오늘 것을 새로 연다
+            _auto_stop(conn, x_user, a, "")
+            left, a = [d for d in _auto_docs(conn, x_user, a) if d["go"] and not d.get("hold")], dict(a, state="stop")
+        if data.get("begin") is True and a.get("state") != "run":
+            if not plan["on"] and not go:
+                return _precise_bad(plan["lock"] and "정밀 자동 예약은 아직 준비 중이에요." or "정밀 자동 예약이 꺼져 있어요.", "OFF", 409)
+            if not go and a and a["day"] == workday_kst() and a["state"] == "done":
+                return answer("done")
+            lots = max(1, plan["lots"] - auto_today(conn, x_user)["today_items"] // PRECISE_PLAN["items"]) if go else plan["lots"]       # [지금 시작]은 오늘 남은 세트만
+            a = precise_auto(conn, x_user, {"day": workday_kst(), "lots": lots, "made": [], "units": 0, "scanned": 0, "state": "run", "why": "", "at": now(), "now": bool(go)})
+            _precise_note(conn, x_user, "auto_now", "")
+            for d in left:                                  # 세트권을 이미 쓴 것은 마저 만든다
+                _precise_put(conn, x_user, dict(d, auto=a["at"]))
+        elif data.get("begin") is True:
+            _precise_note(conn, x_user, "auto_now", "")         # 이미 도는 중이면 누른 표시를 남겨 두지 않는다 — 끝난 뒤 한 번 더 돌지 않게
+        if not a or a["state"] != "run":
+            return answer("")
+        biz, why = send_biz(conn, x_user)
+        if data.get("stop") or not biz:
+            _auto_stop(conn, x_user, a, data.get("stop") or why or "도매매 계정과 사업자를 아직 맞추지 않았어요")
+            return answer("done")
+        docs = _auto_docs(conn, x_user, a)
+        if data.get("hold"):
+            d = next((d for d in _auto_open(conn, x_user, docs, biz) if d["item_no"] == _item_no(data["hold"])), None)
+            if not d or _send_state(_send_of(d, biz)) != "wait":
+                return _precise_bad("보류할 수 있는 상품이 아닙니다.", "NOT_NOW", 409)
+            d.update(hold=_label(data.get("why"), 100) or "확인이 필요해요", listed=True)
+            if d["photo"]["state"] == "ok":
+                d["photo"]["state"] = "ready"              # 확인 단계로 되돌린다
+            _precise_put(conn, x_user, d)
+        prefs, runs = _precise_prefs(conn, x_user), _pay_runs(conn, x_user)
+        for d in docs:
+            if d["go"] and not d.get("hold") and _precise_stage(d, prefs) == "look":
+                if d["photo"]["state"] == "failed" and runs.get(d.get("run") or "", {}).get("state") == "paid":
+                    continue                               # 무료로 한 번 더 만들지, 돌려받을지 냥허브가 정한다
+                hold = _auto_gate(look, d)
+                d.update(hold=hold, listed=True)
+                if not hold:
+                    d["photo"].update(state="ok")
+                _precise_put(conn, x_user, d)
+        if _auto_open(conn, x_user, docs, biz):
+            return answer("todo")
+        if (plan["on"] or a.get("now")) and len(a["made"]) < a["lots"]:      # 도는 중에 껐으면 만들던 것까지만
+            wait = _auto_rest(conn, x_user, a, plan["rest"])
+            if wait:
+                return jsonify(ok=True, act="rest", next_at=wait, now=now(), auto=auto_view(conn, x_user))
+            pick = _auto_choose(conn, x_user, look)
+            if len(pick) < PRECISE_PLAN["items"] and not a["scanned"] and not _precise_scan(conn, x_user):
+                precise_auto(conn, x_user, dict(a, scanned=1))
+                _precise_scan(conn, x_user, now())
+                _precise_note(conn, x_user, "scan_by", "auto")
+            if len(pick) < PRECISE_PLAN["items"] and _precise_scan(conn, x_user):
+                return answer("scan")
+            if pick:
+                nos = {d["item_no"] for d in pick}
+                for d in _precise_docs(conn, x_user):
+                    if bool(d.get("booked")) != (d["item_no"] in nos):
+                        _precise_put(conn, x_user, dict(d, booked=d["item_no"] in nos))
+                return answer("make")
+            a["why"] = "" if a["made"] else "어울리는 추가 상품을 찾지 못해 만들지 않았어요"
+        precise_auto(conn, x_user, dict(a, state="done"))
+        return answer("done")
+    return pay_after(_precise_open(lambda *z: pay_sync(*z) and None, lock=False) or _precise_open(write))
+
+
+@app.post("/api/precise/auto-now")
+def precise_auto_now():
+    """[정밀 지금 시작하기] — 확인 창에서 회원이 누른 때만. 피클은 이 표시 없이 꺼진 예약을 시작할 수 없다."""
+    def write(conn, x_user, via_token, data):
+        if via_token:
+            return _precise_bad("앱에서 직접 눌러 주세요.", "FORBIDDEN", 403)
+        if PRECISE_LOCK.get("save") or PRECISE_LOCK.get("market"):
+            return _precise_bad("정밀 예약은 아직 준비 중이에요.", "OFF", 409)
+        _precise_note(conn, x_user, "auto_now", json.dumps(now()))
+        return jsonify(ok=True)
+    return _precise_open(write)

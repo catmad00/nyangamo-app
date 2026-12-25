@@ -90,10 +90,19 @@ def hub_state(client: NyangamoClient, biz: str) -> dict[str, dict]:
     return {r.get("market"): r for r in client.biz_market_status(biz).get("markets") or [] if isinstance(r, dict)}
 
 
-def pick_biz(rows: list[dict], wanted: str | None) -> tuple[str, str]:
-    """→ (사업자 ID, «이름(아이디 일부)»). 규칙은 앱과 같은 match_biz 하나."""
+def pick_biz(client: NyangamoClient, wanted: str | None) -> tuple[str, str]:
+    """→ (사업자 ID, «이름(아이디 일부)»). 서버가 정한다(biz_connect) — 옛 서버면 앱과 같은 match_biz."""
     who = base_account()
-    biz, why = match_biz(rows, login_id(), wanted or "")
+    try:
+        got = client.biz_connect(login_id()).get("biz")
+        biz, why = got if isinstance(got, dict) and got.get("id") else None, "choose"
+        if biz and wanted and wanted != str(biz["id"]):
+            biz, why = None, "other"
+        biz = biz and {"id": str(biz["id"]), "name": str(biz.get("name") or "이름 없음")}
+    except NyangamoError as exc:
+        if exc.code != "UNKNOWN_ACTION":
+            raise
+        biz, why = match_biz(biz_rows(client), login_id(), wanted or "")
     if not biz:
         raise Stop(EXIT_USAGE, biz_why(why, login_id()))
     return biz["id"], f"{biz['name']}({who})"
@@ -204,7 +213,7 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
         if args.order_hub or exc.exit_code == EXIT_AUTH:
             raise                                    # 기본 세팅은 사업자를 몰라도 계속한다
     if args.order_hub:
-        biz, name = pick_biz(names, args.biz)
+        biz, name = pick_biz(client, args.biz)
         state = hub_state(client, biz)
     mine_biz = next((b for b in names or [] if b["id"] == biz), None) or match_biz(names or [], login_id())[0]
     base = f"도매매 {who}" + (f" · 사업자 {mine_biz['name']}" if mine_biz else "")
@@ -349,7 +358,7 @@ def run(args, client: NyangamoClient, reader) -> int:
         return run_plan(args, client, only, accounts)
     if only == [DOME]:
         return run_dome(args, client, reader)
-    biz, name = pick_biz(biz_rows(client), args.biz)
+    biz, name = pick_biz(client, args.biz)
     state = hub_state(client, biz)
     labels = {m["key"]: m["label"] for m in MARKETS}
     # has_key 가 분명히 false 인 마켓만 — 모르면 건드리지 않는다
@@ -380,7 +389,9 @@ def run(args, client: NyangamoClient, reader) -> int:
                 text = "넣지 못함: " + FAIL_TEXT.get(res.get("reason"), "마켓 확인에 실패했어요")
                 if res.get("reason") == "ip":
                     blocked.append(key)
-            failed += result not in ("saved", "exists")
+            if result == "elsewhere":               # 같은 마켓 계정이 다른 사업자에 있다 — 회원이 골라야 해서 옮기지 않는다
+                text = "넣지 않음: 이 계정은 냥허브의 다른 사업자 «%s»에 이미 있어요 — 그대로 쓰면 할 일이 없고, 여기에도 넣으려면 냥허브 주문허브에서 직접 넣어 주세요" % ((res.get("biz") or {}).get("name") or "이름 없음")
+            failed += result not in ("saved", "exists", "elsewhere")
             print(f"{labels[key]} — " + (text or RESULT_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
                   + (" · 거래처번호는 확인하지 못했어요 — 롯데ON 판매자센터의 번호와 같은지 봐 주세요" if res.get("unverified") else ""))
     if blocked:

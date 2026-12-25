@@ -19,11 +19,12 @@
                    대표 목록(defaultSetSearch=Yes)의 qq1 번호 → GET template_list.php?types=<m>&no=<번호>
                    (값이 채워진 수정 폼 · `no` hidden 에 번호) → 그 폼 전체를 브라우저처럼 읽어
                    rate·addPrice·delPrice(=0)만 바꿔 같은 POST /template/action/<types>Ing.php (mode=setTemplate).
-                   op_rate 는 원래 rate 와 같았을 때만 따라 바꾸고, 템플릿명은 우리 규칙 이름(«2.1 / 6% / +1000 / …»)일
+                   op_rate 는 원래 rate 와 같았을 때만 따라 바꾸고, 템플릿명은 우리가 지은 이름(«[냥아모] 기본 · 2.1배», 옛 판 «2.1 / 6% / +1000 / …»)일
                    때만 새 값으로 바꾼다. 저장 뒤 다시 읽어 바꾼 칸 = 새 값 · 나머지 칸 = 그대로 를 확인(아니면 needs_ai).
                    (실측: 화면 [수정] = Save() 검사 뒤 같은 폼 submit · 쿠팡은 identity 미확인이라 needs_ai)
 - template-create  마켓마다 대표 템플릿이 없으면 form#checkPostSave 를 GET 해 기본값으로 채우고
                    POST /template/action/<types>Ing.php (defaultSet=1). 이미 대표가 있으면 건너뜀(멱등).
+                   대표는 없지만 회원이 만든 템플릿이 있으면 만들지 않고 needs_ai(choose_default).
                    rate = 스스 입력값, 나머지 5마켓 = 스스+0.1 · op_rate = rate · addPrice 6마켓 공통 (markets 객체면 마켓별 값).
                    출고지·반품지·정책 드롭다운은 첫 유효 option — 없으면 needs_ai(사람이 셀러센터에서 만들 것).
 
@@ -209,6 +210,10 @@ def set_field(form: _Form, pairs: list, name: str, value, check_options: bool = 
         pairs[:] = [p for p in pairs if p[0] != name or p is hit[0]]
     else:
         pairs.append([name, value])
+
+
+def file_names(form: _Form) -> list:
+    return [f["name"] for f in form.fields if f.get("type") == "file" and not f.get("disabled")]
 
 
 def pair_value(pairs: list, name: str) -> str:
@@ -409,8 +414,12 @@ def _add_price(add) -> int:
     return add
 
 
-def template_subject(rate: str, discount: int, add_price: int, free: bool) -> str:
-    return f"{rate} / {discount}% / +{add_price} / {'배송비포함' if free else '배송비별도'}"
+TAG = "[냥아모]"                 # 우리가 만드는 템플릿의 표시
+OURS = (TAG, "[피클AI]")          # 이것으로 시작하지 않으면 회원 것(뒤는 앞 판이 지은 이름)
+
+
+def template_subject(rate) -> str:
+    return f"{TAG} 기본 · {float(rate):g}배"
 
 
 def validate_template_input(data) -> dict:
@@ -458,7 +467,7 @@ def build_template(key: str, html: str, inp: dict, ss_address: dict | None) -> t
         raise NeedsAI("form_mode_changed")
     rate, disc, free = inp["rates"][key], DISCOUNT[key], key in FREE_DELIVERY
     fields: dict = {
-        "subject": template_subject(rate, disc, inp["adds"][key], free),
+        "subject": template_subject(rate),
         "defaultSet": True, "sameChk": True, "freeDelivery": free, "propType": False, "diffType": False,
         "shopName": inp["shop_name"], "rate": rate, "op_rate": rate, "fee": "0",
         "sellerDiscount": str(disc), "addPrice": str(inp["adds"][key]), "delPrice": "0", "money100": "0",
@@ -499,7 +508,7 @@ def build_template(key: str, html: str, inp: dict, ss_address: dict | None) -> t
         # prepareCoupangTemplateIdentity() 가 채우는 hidden 값 규칙 미확인(screens §7) — 추측하지 않는다.
         raise NeedsAI("coupang_identity_unknown")
     multipart = "multipart" in (form.attrs.get("enctype") or "").lower()
-    files = [f["name"] for f in form.fields if f.get("type") == "file" and not f.get("disabled")]
+    files = file_names(form)
     return pairs, multipart, files
 
 
@@ -520,6 +529,11 @@ def template_create(client: ApplyClient, data) -> dict:
                 results[key] = {"status": "exists"}
                 continue
             html = client.template_page(key)
+            own = sst.parse_template_total(html)
+            if own is None:
+                raise NeedsAI("template_list_unreadable")
+            if own > 0:
+                raise NeedsAI("choose_default")     # 회원이 만들어 둔 것이 있다 — 새로 만들지 않고 어느 것을 대표로 쓸지 묻는다
             ss = client.ss_address() if key == "smartstore" else None
             pairs, multipart, files = build_template(key, html, inp, ss)
             summary = {"subject": pair_value(pairs, "subject"), "rate": inp["rates"][key],
@@ -541,7 +555,7 @@ def template_create(client: ApplyClient, data) -> dict:
 
 
 # ---- template-rate (배수 반영) ------------------------------------------------
-AUTO_SUBJECT_RE = re.compile(r"^\d+(?:\.\d+)? / (\d+)% / \+\d+ / (배송비포함|배송비별도)$")
+AUTO_SUBJECT_RE = re.compile(r"^(?:\[(?:냥아모|피클AI)\] 기본 · \d+(?:\.\d+)?배|\d+(?:\.\d+)? / \d+% / \+\d+ / (?:배송비포함|배송비별도))$")     # 뒤는 옛 판이 지은 이름
 RATE_FIELDS = ("rate", "op_rate", "addPrice", "delPrice", "subject")
 
 
@@ -561,8 +575,8 @@ def _dec(text: str):
         return None
 
 
-def edit_form(html: str, key: str, no: str) -> tuple[_Form, list]:
-    """대표 수정 화면 → (폼, 브라우저가 보낼 pairs). 엉뚱한 폼이면 NeedsAI."""
+def edit_form(html: str, key: str, no: str, need_default: bool = True) -> tuple[_Form, list]:
+    """수정 화면 → (폼, 브라우저가 보낼 pairs). 엉뚱한 폼이면 NeedsAI."""
     form = read_form(html, "checkPostSave")
     if not form.found:
         raise NeedsAI("template_form_missing")
@@ -573,7 +587,7 @@ def edit_form(html: str, key: str, no: str) -> tuple[_Form, list]:
         raise NeedsAI("form_mode_changed")
     if pair_value(pairs, "no") != no:
         raise NeedsAI("edit_no_mismatch")          # 새 폼(기본값)이 왔다 — 저장하면 템플릿이 하나 더 생긴다
-    if pair_value(pairs, "defaultSet") == "":
+    if need_default and pair_value(pairs, "defaultSet") == "":
         raise NeedsAI("not_default_template")
     if _dec(pair_value(pairs, "rate")) is None:
         raise NeedsAI("rate_unreadable")
@@ -609,9 +623,8 @@ def template_rate(client: ApplyClient, data) -> dict:
             changes = {"rate": str(rate), "addPrice": str(add), "delPrice": "0"}
             if _dec(pair_value(pairs, "op_rate")) == old_rate:
                 changes["op_rate"] = str(rate)
-            sub = AUTO_SUBJECT_RE.match(pair_value(pairs, "subject"))
-            if sub:
-                changes["subject"] = template_subject(str(rate), int(sub.group(1)), add, sub.group(2) == "배송비포함")
+            if AUTO_SUBJECT_RE.match(pair_value(pairs, "subject")):
+                changes["subject"] = template_subject(rate)
             for name, value in changes.items():
                 set_field(form, pairs, name, value)
             if not client.apply:
@@ -619,7 +632,7 @@ def template_rate(client: ApplyClient, data) -> dict:
                 continue
             log(f"· {m['label']} 대표 템플릿 배수 반영")
             multipart = "multipart" in (form.attrs.get("enctype") or "").lower()
-            files = [f["name"] for f in form.fields if f.get("type") == "file" and not f.get("disabled")]
+            files = file_names(form)
             client.write(TEMPLATE_ACTION.format(key), pairs,
                          f"{client.speedgo}{sst.TEMPLATE_LIST_PATH}?types={key}&no={no}", multipart, files)
             _, after = edit_form(client.template_edit(key, no), key, no)

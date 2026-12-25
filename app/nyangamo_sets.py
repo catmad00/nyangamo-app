@@ -11,12 +11,14 @@ QUEUE_PART_FEATURE = ["queue_sent_part"]        # 일부 마켓만 성공한 상
 # 그 전에 «다시 부르세요»로 답한다 — 같은 run_id 로 다시 부르면 받던 자리부터 잇는다
 QUEUE_NEXT_READ = 45.0 if os.environ.get("NYANGAMO_PLATFORM") in ("muse", "web") else 9.0
 QUEUE_BLOCK_MAX = 29               # 한 블록 최대 상품 수(서버 PICKLE_SET_BLOCK_MAX)
+QUEUE_STATE_FEATURE = ["send_state"]             # 상품별 전송 상태와 마켓별 까닭을 받는 서버(계약 §28.4)
 QUEUE_DONE_KEEP = 30 * 86400       # 서버가 실행 기록을 지우는 때(PICKLE_KEEP_DAYS)와 같다
 QUEUE_SENT_GIVE_UP = ("ROUND_CHANGED", "RUN_NOT_FOUND", "BAD_INPUT")      # 전송 보고 — 다시 해도 안 되는 것만 버린다
 QUEUE_RESULT_STATES = ("done", "sent", "excluded", "failed")
 # 제외·실패 사유 분류 — 피클은 이 키로 보내고(지침 §7.3), 글로 와도 낱말로 가른다. 화면은 이 짧은 우리말만, 원문은 카드를 눌러서
-RESULT_WHY = (("gift", "사은품", ("사은품", "gift")), ("removed", "직접 뺌", ("직접 뺌", "removed")),
-              ("sold_out", "품절", ("품절", "sold", "재고")), ("already_sent", "이미 전송", ("기전송", "이미 전송", "already", "전송완료")),
+RESULT_WHY = (("gift", "추가 상품", ("사은품", "gift")), ("removed", "직접 뺌", ("직접 뺌", "removed")),
+              ("sold_out", "품절", ("품절", "sold", "재고")), ("already_sent", "이미 전송", ("기전송", "이미 전송", "already", "전송완료")), ("precise", "정밀", ("정밀", "고급", "precise")),
+              ("other_biz", "다른 사업자가 함", ("다른 사업자",)),
               ("banned", "금칙어", ("금칙", "ban")), ("duplicate", "중복", ("중복", "dup")),
               ("no_category", "카테고리 불가", ("카테고리", "category")), ("other", "기타", ()))
 
@@ -75,6 +77,13 @@ def _set_count(value, cap=10 ** 9):
     return None if n is None else max(0, min(n, cap))
 
 
+SALE_KEY_RE = re.compile(r"[A-Za-z0-9]{1,32}")
+SALE_PHOTO_RE = re.compile(r"data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}")
+SALE_PHOTO_MAX = 150_000            # 응답 192KB 상한 안
+FEATURE_WAIT["nickname"] = "닉네임 바꾸기는 서버 배포 대기 중입니다."
+FEATURE_WAIT["sale_card"] = "첫 매출 카드는 서버 배포 대기 중입니다."
+FEATURE_WAIT["sale_hall"] = "명예의 전당은 곧 열려요."
+ERROR_STATUS.update({"NICKNAME_INVALID": 400, "NICKNAME_TAKEN": 409, "SALE_CARD_NONE": 404})
 BETA_DATE_RE = re.compile(r"^20\d\d-\d\d-\d\d$")
 
 
@@ -88,12 +97,29 @@ def _beta_view(res, key, flag):
 
 
 def _sale_proof_view(res):
-    """첫 매출 인증 — state(none 아직 · ready 카페 글만 남음 · pending 확인 중 · given)는 서버가 줄 때만 싣는다(옛 서버 = 화면이 옛 순서로 안내)."""
+    """첫 매출 인증 — state(none 아직 · ready 카드를 만들면 받음(옛 서버는 카페 글만 남음) · pending 확인 중 · given)는 서버가 줄 때만 싣는다(옛 서버 = 화면이 옛 순서로 안내)."""
     view = _beta_view(res, "sale_proof", "given")
     state = res["sale_proof"].get("state") if view else None
     if state in ("none", "ready", "pending", "given"):
         view["state"] = state
+        view["given"] = view["given"] or state == "given"        # 받고 탈퇴했다가 다시 가입한 회원 — 서버 원장엔 없어도 받은 사람이다
+    card = res["sale_proof"].get("card") if view else None       # 만들 수 있는 첫 매출 카드 — 옛 서버면 안 싣는다(축하 카드 없음)
+    if isinstance(card, dict) and isinstance(card.get("key"), str) and SALE_KEY_RE.fullmatch(card["key"]):
+        view["card"] = {"key": card["key"], "made": card.get("made") is True, "seen": card.get("seen") is True}
     return view
+
+
+def sale_card_view(res):
+    """축하 카드 미리보기 — sale-card-draw.js 가 읽는 값만. 모양이 다르면 None(화면이 안 띄운다)."""
+    c, key, photo = res.get("card"), res.get("key"), res.get("photo")
+    if not isinstance(c, dict) or c.get("kind") != "first" or not isinstance(key, str) or not SALE_KEY_RE.fullmatch(key):
+        return None
+    words = {k: _text(c.get(k) or "", 40) for k in ("amount", "nick")}
+    if not words["nick"]:
+        return None
+    ok = isinstance(photo, str) and len(photo) <= SALE_PHOTO_MAX and SALE_PHOTO_RE.fullmatch(photo)
+    return {"key": key, "photo": photo if ok else None,
+            "card": dict(words, kind="first", month="")}
 
 
 def sets_view(res):
@@ -151,6 +177,164 @@ def sets_status():
         view = sets_view(message["res"])
         _sets_cache[x_user] = (now() + SETS_TTL, view)
         return jsonify(ok=True, cached=False, **view)
+    finally:
+        conn.close()
+
+
+@app.get("/api/sale-card")
+def sale_card():
+    """첫 매출 카드 미리보기 {key, card, photo} — 저장하는 것은 없다."""
+    conn = db()
+    try:
+        x_user, _ = _sets_writer(conn)
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+        message = second_call(conn, x_user, ["sale_card"], "sale_card_preview", {})
+        if not message.get("ok"):
+            return second_fail(message)
+        view = sale_card_view(message["res"])
+        if not view:
+            return jsonify(ok=False, code="SALE_CARD_NONE", error="보여 줄 카드가 없습니다."), 404
+        return jsonify(ok=True, **view)
+    finally:
+        conn.close()
+
+
+HALL_KINDS = ("first", "month")
+HALL_MONTH_RE = re.compile(r"20\d\d-(?:0[1-9]|1[0-2])")
+HALL_CODE_RE = re.compile(r"[A-Z0-9]{8}")
+CARD_WORDS = ("kind", "month", "code", "nick", "amount")          # 공개되는 것 = 상품이미지·닉네임·매출뿐 — 서버가 더 실어도 옮기지 않는다
+CARD_VIEW = ("kind", "month", "name", "status", "saved", "rev", "pic", "masks", "nick", "hub_nick", "nick_state", "nick_why", "nick_max", "renamed", "amount", "reward", "has_photo", "gone")
+CARD_STEPS = {"make": (), "list": (), "nick": (), "photo": ("kind", "month"), "image": ("kind", "month"), "rename": ("kind", "month"), "down": ("kind", "month"),
+              "save": ("kind", "month", "nick", "masks", "pic", "photo"), "publish": ("kind", "month", "agree", "consent", "rev")}
+
+
+def hall_card(c):
+    """공개 카드 한 장 — sale-card-draw.js 가 읽는 값만. 모양이 다르면 None."""
+    if not isinstance(c, dict) or c.get("kind") not in HALL_KINDS or not HALL_CODE_RE.fullmatch(str(c.get("code") or "")) or not c.get("nick"):
+        return None
+    return dict({k: _text(c.get(k) or "", 60) for k in CARD_WORDS}, photo=c.get("photo") is True, mine=c.get("mine") is True)
+
+
+def my_card(c):
+    """내 카드 — 화면이 쓰는 칸만 옮긴다. 판단과 문구는 서버 것 그대로."""
+    if not isinstance(c, dict) or c.get("kind") not in HALL_KINDS:
+        return None
+    ask = c.get("consent") if isinstance(c.get("consent"), dict) else {}
+    ask = {k: _text(ask.get(k) or "", 200) for k in ("ver", "text")}            # 동의 글자와 판 번호 — 둘 다 있어야 올릴 수 있다
+    return dict({k: c[k] for k in CARD_VIEW if k in c}, shown=hall_card(c.get("shown")), consent=ask if ask["ver"] and ask["text"] else None)
+
+
+def _person_call(conn, names, action, payload, **more):
+    """사람이 앱 화면에서 누른 것만 — AI 토큰으로는 부르지 못한다. → (서버 답 | None, 실패 응답 | None)"""
+    x_user = user_key()
+    if not x_user:
+        return None, (jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400)
+    message = second_call(conn, x_user, names, action, payload, **more)
+    return (message["res"], None) if message.get("ok") else (None, second_fail(message))
+
+
+def _no_store(body):
+    resp = make_response(body)
+    resp.headers["Cache-Control"] = "no-store"          # 내린 카드·바뀐 닉네임이 남지 않게 — 앱은 따로 저장하지 않는다
+    return resp
+
+
+@app.get("/api/hall")
+def sale_hall():
+    """명예의 전당 한 달 — 열 때마다 서버에서 새로 받는다."""
+    kind, month = request.args.get("kind") or "first", request.args.get("month") or ""
+    offset = request.args.get("offset") or "0"
+    if kind not in HALL_KINDS or (month and not HALL_MONTH_RE.fullmatch(month)) or not re.fullmatch(r"\d{1,4}", offset):
+        return jsonify(ok=False, code="BAD_REQUEST", error="다시 열어 주세요."), 400
+    conn = db()
+    try:
+        res, bad = _person_call(conn, ["sale_hall"], "sale_hall", dict({"kind": kind, "offset": int(offset)}, **({"month": month} if month else {})))
+        if bad:
+            return bad
+        at = {k: res[k] if isinstance(res.get(k), str) and HALL_MONTH_RE.fullmatch(res[k]) else "" for k in ("month", "first", "last")}
+        cards = [c for c in map(hall_card, res.get("cards") if isinstance(res.get("cards"), list) else []) if c]
+        return _no_store(jsonify(ok=True, kind=kind, cards=cards, more=res.get("more") is True, has_mine=res.get("has_mine") is True, **at))
+    finally:
+        conn.close()
+
+
+@app.get("/api/hall/photo")
+def sale_hall_photo():
+    code = request.args.get("code") or ""
+    if not HALL_CODE_RE.fullmatch(code):
+        return jsonify(ok=False, code="BAD_REQUEST", error="카드를 다시 골라 주세요."), 400
+    conn = db()
+    try:
+        res, bad = _person_call(conn, ["sale_hall"], "sale_hall_photo", {"code": code})
+        return bad or _no_store(jsonify(ok=True, photo=_card_photo(res.get("photo"))))
+    finally:
+        conn.close()
+
+
+def _card_photo(photo):
+    return photo if isinstance(photo, str) and len(photo) <= SALE_PHOTO_MAX and SALE_PHOTO_RE.fullmatch(photo) else None
+
+
+@app.post("/api/sale-card")
+def sale_card_step():
+    """내 카드 한 걸음 {step, …} — 판정·지급·문구는 서버가 한다(여기서 세트권을 세지 않는다)."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    step = data.get("step")
+    if not isinstance(step, str) or step not in CARD_STEPS:
+        return jsonify(ok=False, code="BAD_REQUEST", error="다시 눌러 주세요."), 400
+    conn = db()
+    try:
+        res, bad = _person_call(conn, ["sale_hall"], "sale_card", dict({k: data[k] for k in CARD_STEPS[step] if k in data}, step=step), read_timeout=GIFT_CAND_READ)
+        if bad:
+            return bad
+        _sets_cache.pop(user_key(), None)               # 세트권·카드 상태가 바뀌었을 수 있다
+        if res.get("state") in ("error", "no_sale") and not isinstance(res.get("card"), dict):
+            return _no_store(jsonify(ok=False, code="CARD", state=res["state"], error=_text(res.get("message") or "", 200) or "다시 눌러 주세요."))
+        out = {k: res[k] for k in ("state", "result", "sets", "got", "nick", "pic", "wait", "miss") if k in res}
+        out["error"] = _text(res.get("message") or "", 200)
+        out["month_on"] = res.get("prep") is not None          # 월 매출 카드를 여는 서버만 — null 이면 월 매출 칸을 숨긴다
+        photo = res.get("photo") or (("data:image/jpeg;base64," + res["image"]) if isinstance(res.get("image"), str) and res["image"] else None)
+        if step in ("photo", "image"):
+            out["photo"] = _card_photo(photo)
+        out["card"] = my_card(res.get("card"))
+        out["months"] = [c for c in map(my_card, res["months"] if isinstance(res.get("months"), list) else []) if c]
+        return _no_store(jsonify(ok=res.get("state") != "error", **out))
+    finally:
+        conn.close()
+
+
+@app.route("/api/nickname", methods=["GET", "POST"])
+def nickname():
+    """냥허브 회원 닉네임 — GET 지금 이름·추천 · POST {nickname} 저장. 규칙은 서버가 본다.
+    사람이 앱 화면에서 누른 것만 받는다 — AI 토큰(curation_writer)으로는 이름을 못 바꾼다."""
+    data = request.get_json(silent=True) if request.method == "POST" else {}
+    data = data if isinstance(data, dict) else {}
+    conn = db()
+    try:
+        x_user = user_key()
+        if not x_user:
+            return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+        if request.method == "GET":
+            message = second_call(conn, x_user, ["nickname"], "nickname_get", {})
+            if not message.get("ok"):
+                return second_fail(message)
+            res = message["res"]
+            state = res.get("state") if res.get("state") in ("ok", "real", "bad", "none") else "ok"
+            return jsonify(ok=True, state=state, max=_set_count(res.get("max"), 40),
+                           **{k: _text(res.get(k) or "", 200) for k in ("nickname", "message", "suggest")})
+        want = data.get("nickname")
+        if not isinstance(want, str) or not want.strip():
+            return jsonify(ok=False, code="NICKNAME_INVALID", error="닉네임을 적어 주세요."), 400
+        message = second_call(conn, x_user, ["nickname"], "nickname_set", {"nickname": want[:60]})
+        if not message.get("ok"):
+            return second_fail(message)
+        got = _text(message["res"].get("nickname") or "", 120)
+        user = dict(_json(get_user(conn, x_user)["user_json"]) or {}, nickname=got)      # 다음 whoami 를 기다리지 않고 바로
+        conn.execute("UPDATE user_state SET user_json=? WHERE x_user=?", (json.dumps(user, ensure_ascii=False), x_user))
+        conn.commit()
+        return jsonify(ok=True, nickname=got)
     finally:
         conn.close()
 
@@ -354,7 +538,7 @@ def _queue_block(raw):
     return {"block_id": _text(raw.get("block_id"), 64), "queue_id": _int_or_none(raw.get("queue_id")),
             "supplier_id": _text(raw.get("supplier_id"), 64), "supplier_name": _label(raw.get("supplier_name"), 60),
             "round": _int_or_none(raw.get("round")), "start": _int_or_none(raw.get("start")), "nos": nos, "count": len(nos),
-            "skipped": skipped}
+            "skipped": skipped, **({"biz": raw["biz"]} if raw.get("biz") in ("new", "redo") else {}), **({"retry": True} if raw.get("retry") is True else {})}      # 못 만든 상품만 다시 받은 블록
 
 
 def run_skips(run):
@@ -398,7 +582,11 @@ def _queue_run(conn, build, action, view, features=QUEUE_FEATURE, **call):
     body = build(data)
     if isinstance(body, str):
         return jsonify(ok=False, code="BAD_INPUT", error=body), 400
-    message = second_call(conn, x_user, features, action, dict(body, run_id=run_id), not_found_is_pending=False, **call)
+    wait = precise_blocks(conn, x_user, run_id) if action == "supplier_queue_next" else ""
+    if wait:
+        return jsonify(ok=False, code="PRECISE_BUSY", error=wait), 409
+    biz = send_biz(conn, x_user)[0]                          # 서버가 «이미 보냄»을 사업자별로 가르는 값(옛 서버는 무시한다)
+    message = second_call(conn, x_user, features, action, dict(body, run_id=run_id, **({"biz_id": biz} if biz else {})), not_found_is_pending=False, **call)
     if not message.get("ok"):
         return second_fail(message)
     return jsonify(ok=True, run_id=run_id, **view(x_user, run_id, message["res"]))
@@ -411,7 +599,7 @@ def sourcing_queue_peek():
         x_user, _ = _sets_writer(conn)
         if not x_user:
             return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
-        message = second_call(conn, x_user, QUEUE_FEATURE, "supplier_queue_next", {"peek": True})
+        message = second_call(conn, x_user, QUEUE_FEATURE, "supplier_queue_next", {"peek": True, **({"biz_id": biz} if (biz := send_biz(conn, x_user)[0]) else {})})
         if not message.get("ok"):
             return second_fail(message)
         return jsonify(ok=True, **queue_take_view(message["res"]))
@@ -466,7 +654,7 @@ def sourcing_queue_finish():
         run = conn.execute("SELECT nos, skips FROM schedule_runs WHERE x_user=? AND run_id=?", (x_user, run_id)).fetchone()
         skips = run_skips(run)
         told = {_item_no(r.get("no")) for r in rows if isinstance(r, dict)}
-        # 사은품으로 건너뛴 상품은 피클이 빼먹어도 제외로 채운다 — 세트 정산이 작업한 수만 차감한다(서버 set_finish)
+        # 추가 상품으로 건너뛴 상품은 피클이 빼먹어도 제외로 채운다 — 세트 정산이 작업한 수만 차감한다(서버 set_finish)
         rows = rows + [{"no": no, "state": "excluded", "reason": "gift 사은품으로 쓰는 상품"}
                        for no in (_json(run["nos"]) if run else None) or [] if skips.get(no) == "gift" and no not in told]
         if not rows:
@@ -491,6 +679,8 @@ def sourcing_queue_finish():
         if not res.get("already"):
             # 이미 «전송완료»로 적힌 상품이 먼저 왔을 수도 있다 — 전송 보고가 오면 그때 맞춘다
             conn.executemany("INSERT OR IGNORE INTO queue_done(x_user, run_id, item_no, ts) VALUES(?,?,?,?)",
+                             [(x_user, run_id, no, now()) for no in done_nos])
+            conn.executemany("INSERT OR IGNORE INTO queue_state(x_user, run_id, item_no, ts) VALUES(?,?,?,?)",
                              [(x_user, run_id, no, now()) for no in done_nos])
         done = _set_count(res.get("done_items")) or 0
         conn.execute("UPDATE schedule_runs SET done_items=? WHERE x_user=? AND run_id=?", (done, x_user, run_id))
@@ -523,7 +713,7 @@ def sourcing_queue_release():
 
 @app.post("/api/sourcing/queue/gift-skip")
 def sourcing_queue_gift_skip():
-    """{run_id, biz_id} — 받은 블록 중 이미 사은품으로 쓰는 상품(서버 사은품 규칙 active 의 gift_item_no)을 «건너뜀·사은품»으로.
+    """{run_id, biz_id} — 받은 블록 중 이미 추가 상품으로 쓰는 상품(서버 추가 상품 규칙 active 의 gift_item_no)을 «건너뜀·추가 상품»으로.
     본품으로 또 등록하지 않는다 · 칸 경계·결제는 그대로 · 완료 보고 때 excluded 로 저절로 채운다. 여러 번 불러도 같다."""
     conn = db()
     try:
@@ -566,10 +756,80 @@ def sourcing_queue_sent():
         conn.close()
 
 
-def queue_part_on(conn):
-    """서버가 일부 성공을 받는다고 «지금» 알렸을 때만 — 모르거나 꺼졌으면 묻지 않고 예전처럼."""
+def _sent_biz(conn, x_user, nos):
+    """그 상품들을 보낸 사업자 — 전송 기록에 하나로 남아 있을 때만 싣는다."""
+    rows = conn.execute("SELECT DISTINCT biz_id FROM curation_logs WHERE x_user=? AND sent=1 AND item_no IN (%s)" % ",".join("?" for _ in nos), [x_user, *nos]).fetchall()
+    return {"biz_id": rows[0]["biz_id"]} if len(rows) == 1 else {}
+
+
+def queue_part_on(conn, name=QUEUE_PART_FEATURE[0]):
+    """서버가 일부 성공(또는 상태)을 받는다고 «지금» 알렸을 때만 — 모르거나 꺼졌으면 묻지 않고 예전처럼."""
     feats = health_state(conn).get("features")
-    return isinstance(feats, dict) and feats.get(QUEUE_PART_FEATURE[0]) is True
+    return isinstance(feats, dict) and feats.get(name) is True
+
+
+def _state_of(row, gift_auto):
+    """가공 기록 한 줄 → 서버에 알릴 (상태, 시도한 마켓마다의 결과). 까닭은 코드만."""
+    done, notes = _market_dict(_json(row["sent_markets"])), _market_notes(_json(row["market_notes"]))
+    markets = {m: {"ok": True} if ok else {"ok": False, "code": send_code(notes.get(m, ""))} for m, ok in done.items()}
+    now_is = row["send_state"]
+    if now_is == "sending":
+        return {"state": "sending"}, markets
+    if now_is == "sent":
+        return {"state": "sent"}, {m: v for m, v in markets.items() if v["ok"]}      # 옛 실패가 섞이면 서버가 일부로 적는다
+    if now_is == "partial" or any(done.values()):              # 다시 보내려고 줄을 세워도 이미 간 마켓은 간 것이다
+        return {"state": "part"}, markets
+    if now_is == "failed":
+        return {"state": "failed", **({} if markets else {"code": send_code(row["send_note"])})}, markets
+    code = "missing" if send_missing(row) else "gift_check" if gift_needs_check(row) and not gift_auto else "review"
+    return {"state": "held", "code": code}, {}
+
+
+def send_state_sync(conn, x_user, deadline=None):
+    """상품마다 지금 상태가 서버에 알린 것과 다르면 알린다 — 세트가 끝날 때 · 전송을 시작하고 끝낼 때 · 앱을 열 때. → 아직 못 알린 수
+
+    전부·일부 성공 보고(nos·part_nos)와 섞지 않는다. 여기서 실패해도 그쪽과 전송 기록은 그대로다."""
+    if not conn.execute("SELECT 1 FROM queue_state WHERE x_user=?", (x_user,)).fetchone() or not queue_part_on(conn, QUEUE_STATE_FEATURE[0]):
+        return 0
+    conn.execute("DELETE FROM queue_state WHERE x_user=? AND ts<?", (x_user, now() - QUEUE_DONE_KEEP))
+    conn.commit()
+    gift_auto, runs = _settings_values(_settings_row(conn, x_user))["gift_auto_send"], {}
+    for r in conn.execute("SELECT q.run_id, q.said, c.* FROM queue_state q JOIN curation_logs c ON c.id=(SELECT MAX(id) FROM curation_logs"
+                          " WHERE x_user=q.x_user AND item_no=q.item_no AND created_at>=q.ts-86400) WHERE q.x_user=? ORDER BY q.ts", (x_user,)).fetchall():
+        state, markets = _state_of(r, gift_auto)
+        text = json.dumps([state, markets], ensure_ascii=False, sort_keys=True)
+        if text != r["said"]:
+            runs.setdefault((r["run_id"], r["biz_id"]), []).append((r["item_no"], state, markets, text))
+    left, deadline = sum(map(len, runs.values())), deadline or time.time() + REQ_BUDGET
+    for (run_id, biz), rows in runs.items():
+        for i in range(0, len(rows), QUEUE_BLOCK_MAX):
+            part = rows[i:i + QUEUE_BLOCK_MAX]
+            if time.time() > deadline - 2:
+                return left
+            tried = {no: markets for no, _, markets, _ in part if markets}
+            message = second_call(conn, x_user, QUEUE_STATE_FEATURE, "supplier_queue_sent", {"run_id": run_id, "states": {no: state for no, state, _, _ in part},
+                                  **({"markets": tried} if tried else {}), **({"biz_id": biz} if biz else {})}, deadline=deadline, not_found_is_pending=False)
+            if not message.get("ok") and message.get("code") not in QUEUE_SENT_GIVE_UP:
+                return left
+            conn.executemany("UPDATE queue_state SET said=? WHERE x_user=? AND run_id=? AND item_no=?", [(text, x_user, run_id, no) for no, _, _, text in part])
+            conn.commit()
+            left -= len(part)
+    return left
+
+
+@app.post("/api/curation/send-state")
+def curation_send_state():
+    """앱을 열 때 한 번 — 못 알린 전송 상태가 있으면 지금 알린다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    conn = db()
+    try:
+        if not rate_ok(conn, x_user, "send_state", 6, 60):
+            return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
+        return jsonify(ok=True, left=send_state_sync(conn, x_user))
+    finally:
+        conn.close()
 
 
 def queue_part_sync(conn, x_user, item_nos, deadline):
@@ -585,7 +845,7 @@ def queue_part_sync(conn, x_user, item_nos, deadline):
     for run_id, nos in runs.items():
         if time.time() > deadline - 2:
             break
-        message = second_call(conn, x_user, QUEUE_PART_FEATURE, "supplier_queue_sent", {"run_id": run_id, "nos": [], "part_nos": nos},
+        message = second_call(conn, x_user, QUEUE_PART_FEATURE, "supplier_queue_sent", {"run_id": run_id, "nos": [], "part_nos": nos, **_sent_biz(conn, x_user, nos)},
                               deadline=deadline, not_found_is_pending=False)
         if not message.get("ok") and message.get("code") not in QUEUE_SENT_GIVE_UP:
             break
@@ -610,7 +870,7 @@ def queue_sent_sync(conn, x_user, item_nos, part_nos=()):
     for run_id, nos in runs.items():
         if time.time() > deadline - 2:
             break
-        message = second_call(conn, x_user, QUEUE_SENT_FEATURE, "supplier_queue_sent", {"run_id": run_id, "nos": nos},
+        message = second_call(conn, x_user, QUEUE_SENT_FEATURE, "supplier_queue_sent", {"run_id": run_id, "nos": nos, **_sent_biz(conn, x_user, nos)},
                               deadline=deadline, not_found_is_pending=False)
         if message.get("ok"):
             sent += len(nos)
@@ -619,5 +879,6 @@ def queue_sent_sync(conn, x_user, item_nos, part_nos=()):
         conn.execute("DELETE FROM queue_done WHERE x_user=? AND run_id=? AND sent=1", (x_user, run_id))
         conn.commit()
     queue_part_sync(conn, x_user, part_nos, deadline)
+    send_state_sync(conn, x_user, deadline)
     left = conn.execute("SELECT COUNT(*) AS n FROM queue_done WHERE x_user=? AND sent=1", (x_user,)).fetchone()["n"]
     return {"sent": sent, "pending": left}

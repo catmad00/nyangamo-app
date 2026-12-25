@@ -295,13 +295,18 @@ class Cleaner(Speedgo):
             wait = min(wait, left)
         time.sleep(wait)
 
-    def send_list(self, status, market, order_search, page_limit, pagenum=None) -> str:
+    def send_list(self, status, market, order_search, page_limit, pagenum=None, item_nos=None) -> str:
+        """item_nos = 이 상품번호만(speedgo_check.py). 빈 목록이면 거르기가 풀려 전체가 오므로 요청하지 않는다."""
+        if item_nos is not None and not item_nos:
+            raise ValueError("물을 상품번호가 없습니다")
         params = {"status": status, "types": market, "dateType": "7", "pageLimit": str(page_limit),
                   "orderSearch": order_search, "b2bStatus": "0", "fromOversea": "0",
                   "sender_date1": "", "sender_date2": "",
                   "sstore": "0", "cstore": "0", "estore": "0", "astore": "0", "gstore": "0", "tstore": "0"}
         if pagenum is not None:
             params["pagenum"] = str(pagenum)
+        if item_nos:
+            params["itemNos"] = ",".join(item_nos)
         r = self._get(self.speedgo + SEND_LIST_PATH, params=params)
         if r.status_code != 200:
             raise SpeedgoError(EXIT_NETWORK, f"HTTP {r.status_code}")

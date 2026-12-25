@@ -21,7 +21,8 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-BUILD = "34b0e9674364"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+VERSION = "0.1.1"        # 회원에게 보이는 버전 — 여기 한 곳. 재배포할 때마다 끝자리를 하나 올린다(0.1 → 0.1.1 → … 0.1.9 → 0.1.10 · 큰 기능을 열 때 0.2 · 정식 1.0)(안 올리면 repo_sync.py release 가 멈춘다)
+BUILD = "ec2871335e67"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -135,8 +136,8 @@ CREATE TABLE IF NOT EXISTS gift_cache (
     expires_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (x_user, biz_id, cache_key)
 );
--- 공급사 사은품 적합 — kind none: 후보 0개 또는 AI 가 후보 전체를 «어느 본품에도 쓰기 어려움» · nomerge: 서버 NOT_MERGEABLE
--- (30일 동안 후보 조회를 건너뛴다 · 사용자가 그 공급사 사은품을 저장하면 지운다 · 매칭은 여전히 상품마다)
+-- 공급사 추가 상품 적합 — kind none: 후보 0개 또는 AI 가 후보 전체를 «어느 본품에도 쓰기 어려움» · nomerge: 서버 NOT_MERGEABLE
+-- (30일 동안 후보 조회를 건너뛴다 · 사용자가 그 공급사 추가 상품을 저장하면 지운다 · 매칭은 여전히 상품마다)
 CREATE TABLE IF NOT EXISTS gift_fit (
     x_user      TEXT NOT NULL,
     biz_id      TEXT NOT NULL,
@@ -188,14 +189,15 @@ CREATE TABLE IF NOT EXISTS curation_logs (
     market_notes  TEXT NOT NULL DEFAULT '',       -- {마켓: 실패 사유}
     send_act_at   INTEGER NOT NULL DEFAULT 0,     -- 마지막 전송 소식(시작·결과 ack) 시각
     archived      INTEGER NOT NULL DEFAULT 0,     -- 1 = 목록에서 감춤(지우지 않음)
-    gift_item_no  TEXT NOT NULL DEFAULT '',       -- AI 가 고른 사은품(gift_pick) — 이름은 gift_summary · 켜짐은 gift_enabled
+    gift_item_no  TEXT NOT NULL DEFAULT '',       -- AI 가 고른 추가 상품(gift_pick) — 이름은 gift_summary · 켜짐은 gift_enabled
     gift_price    INTEGER,
     gift_thumb    TEXT NOT NULL DEFAULT '',
     gift_why      TEXT NOT NULL DEFAULT '',       -- 고른(또는 안 고른) 이유 한 줄
-    gift_opt_code TEXT NOT NULL DEFAULT '',       -- 사은품이 옵션 상품이면 고른 옵션
+    gift_opt_code TEXT NOT NULL DEFAULT '',       -- 추가 상품이 옵션 상품이면 고른 옵션
     gift_opt_name TEXT NOT NULL DEFAULT '',
     gift_opt_count INTEGER NOT NULL DEFAULT 0,    -- 옵션 수 — 2 이상이면 배너에 «색상·디자인 랜덤»
-    banner_wait   INTEGER NOT NULL DEFAULT 0,     -- 1 = 사은품을 바꿔 배너·대표이미지를 다시 만들 때까지 전송 보류(재생성 ack 가 푼다)
+    price_step    TEXT NOT NULL DEFAULT '',       -- 보낼 때 쓴 판매가 단계(nyangamo_send.py 묶음 번호) — 빠진 마켓만 다시 보낼 때 같은 값
+    banner_wait   INTEGER NOT NULL DEFAULT 0,     -- 1 = 추가 상품을 바꿔 배너·대표이미지를 다시 만들 때까지 전송 보류(재생성 ack 가 푼다)
     note          TEXT NOT NULL DEFAULT '',
     created_at    INTEGER NOT NULL DEFAULT 0,
     updated_at    INTEGER NOT NULL DEFAULT 0,
@@ -245,7 +247,9 @@ CREATE TABLE IF NOT EXISTS loop_schedule (
     start_time   TEXT NOT NULL DEFAULT '',          -- '' = 아직 새 값 없음(옛 times 로 환산)
     goal_sets    INTEGER NOT NULL DEFAULT 0,        -- 0 = 아직 새 값 없음
     rest_min     INTEGER NOT NULL DEFAULT -1,       -- -1 = 아직 새 값 없음
-    registered   TEXT NOT NULL DEFAULT ''           -- [피클에 예약 등록]을 누른 때의 값 «HH:MM|세트|휴식»('' = 아직) — 피클은 등록을 알려 주지 않는다
+    precise      TEXT NOT NULL DEFAULT '',          -- 정밀 예약 {on,start_time,lots,rest,agreed} — 기본 예약과 따로 켠다
+    booking      TEXT NOT NULL DEFAULT '',          -- 피클에 걸린 예약 {basic|precise: {at: 피클이 걸었다고 알린 시각, asked: 회원이 보낸 때(초), why: 못 건 까닭}}
+    registered   TEXT NOT NULL DEFAULT ''           -- 옛 판이 [피클에 예약 등록]을 누르기만 해도 남기던 값 — 확인 창에서 취소했을 수 있어 믿지 않는다(_booking)
 );
 -- 세트 실행 기록 — 피클 AI 가 세트를 시작·끝낼 때 POST api/schedule/run 으로 남긴다(예약·수동 공통).
 -- «오늘 몇 세트 했나»·«지금 도는 중인가»의 근거. catmad run_status 에는 «도는 중»이 없다.
@@ -266,16 +270,25 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
     detail     TEXT NOT NULL DEFAULT '',            -- 세부 한 줄(이미지 7/16) — detail_step 이 지금 큰 단계일 때만 보인다
     detail_step TEXT NOT NULL DEFAULT '',
     results    TEXT NOT NULL DEFAULT '',            -- 완료 보고(queue/finish)에 온 상품별 결과 JSON {상품번호: [state, 사유 키, 원문]}
-    warn       TEXT NOT NULL DEFAULT '',            -- 사은품 조회 경고 JSON {공급사: 문구} — 그 공급사가 성공하면 그 칸만 지운다
+    warn       TEXT NOT NULL DEFAULT '',            -- 추가 상품 조회 경고 JSON {공급사: 문구} — 그 공급사가 성공하면 그 칸만 지운다
     nos        TEXT NOT NULL DEFAULT '',            -- 받은 블록의 상품번호 JSON 배열 — 신호가 없어도 카드로 보인다
     paid_at    INTEGER NOT NULL DEFAULT 0,          -- 세트권 결제가 확인된 때 = 상품명 단계 시작
     settled_at INTEGER NOT NULL DEFAULT 0,          -- 정산(sets/finish)이 끝난 때 — 화면이 세트권 잔액을 다시 읽는다
     news_at    INTEGER NOT NULL DEFAULT 0,          -- 마지막으로 일이 나아간 때(점유 연장·beat 는 뺀다)
     detail_at  INTEGER NOT NULL DEFAULT 0,          -- 밖(스크립트·AI)에서 온 세부 줄의 시각 — 서버가 쓴 줄이면 0
     engine     TEXT NOT NULL DEFAULT '',            -- 대표이미지를 무엇으로 만들었나 JSON {flow, own, unknown, why}
-    skips      TEXT NOT NULL DEFAULT '',            -- 칸에서 작업하지 않는 상품 JSON {상품번호: 사유 키} — 서버가 뺀 것(already_sent·removed · nos 밖) + 사은품(gift · nos 안)
+    skips      TEXT NOT NULL DEFAULT '',            -- 칸에서 작업하지 않는 상품 JSON {상품번호: 사유 키} — 서버가 뺀 것(already_sent·removed · nos 밖) + 추가 상품(gift · nos 안)
     key_notice TEXT NOT NULL DEFAULT '',            -- 본인 도매꾹 키가 없어 블록을 못 받은 세트의 등록 안내 JSON — 키가 확인되면 지운다
     PRIMARY KEY (x_user, run_id)
+);
+-- 상품마다 서버에 마지막으로 알린 전송 상태 — 지금 상태와 다르면 다음에 또 알린다(30일)
+CREATE TABLE IF NOT EXISTS queue_state (
+    x_user  TEXT NOT NULL,
+    run_id  TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    ts      INTEGER NOT NULL,
+    said    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (x_user, run_id, item_no)
 );
 -- 대기열 블록에서 done 으로 끝낸 상품 — 마켓 전송이 확인되면 서버 장부에도 sent 로 올린다(성공하면 지운다)
 CREATE TABLE IF NOT EXISTS queue_done (
@@ -290,6 +303,38 @@ CREATE TABLE IF NOT EXISTS queue_done (
 CREATE INDEX IF NOT EXISTS schedule_runs_day ON schedule_runs (x_user, ymd);
 -- 맞춤설정 — 사람마다 따로 두고, 자동 루프가 도는 쪽(피클·뮤즈)이 읽어 가공에 쓴다.
 -- use_flow(썸네일 엔진) · 상품명 byte·금칙어 · 상단 배너 테마·폰트·강조색. 값이 없으면 SETTINGS_DEFAULTS.
+-- (app_settings 는 바로 아래) 정밀모드에서 고른 상품 하나씩 — 고른 추가 상품 · 만든 그림·영상 이름(nyangamo_precise.py)
+CREATE TABLE IF NOT EXISTS pair_marks (          -- 메인 상품마다 골라 둔 짝(nyangamo_pairs.py)
+    x_user  TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    doc     TEXT NOT NULL,
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (x_user, kind, item_no)
+);
+CREATE TABLE IF NOT EXISTS pair_items (          -- 한 번 알아낸 출고지 — 짝 후보를 처음부터 거르는 데 쓴다(nyangamo_pairs.py)
+    x_user  TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    area    TEXT NOT NULL,                       -- 출고지의 짧은 지문('' = 묶음배송 안 됨)
+    off     INTEGER NOT NULL,                    -- 품절·내려감
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (x_user, item_no)
+);
+CREATE TABLE IF NOT EXISTS item_ship (           -- 도매매가 알려 준 1개 주문 배송비(원) — 모르는 상품은 줄이 없다(nyangamo_gift.py)
+    x_user  TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    ship    INTEGER NOT NULL,
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (x_user, item_no)
+);
+CREATE TABLE IF NOT EXISTS precise_jobs (
+    x_user     TEXT NOT NULL,
+    item_no    TEXT NOT NULL,
+    doc        TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (x_user, item_no)
+);
 CREATE TABLE IF NOT EXISTS app_settings (
     x_user         TEXT PRIMARY KEY,
     use_flow       INTEGER NOT NULL DEFAULT 1,
@@ -309,7 +354,12 @@ CREATE TABLE IF NOT EXISTS app_settings (
     name_prompt_id   TEXT NOT NULL DEFAULT '',
     precise_rate     REAL NOT NULL DEFAULT 3.0,
     precise_add      INTEGER NOT NULL DEFAULT 1000,
-    precise_ratio    INTEGER NOT NULL DEFAULT 25
+    min_margin       INTEGER NOT NULL DEFAULT 25,
+    margin_cap       INTEGER NOT NULL DEFAULT 200000,
+    nyang_price      INTEGER NOT NULL DEFAULT 1,
+    -- margin_set 0 = 최소 마진이 생기기 전부터 쓰던 회원, 아직 직접 저장하지 않음(settings_view 의 old_way)
+    margin_set       INTEGER NOT NULL DEFAULT 1,
+    nyang_asked      INTEGER NOT NULL DEFAULT 1       -- 0 = 권장가격이 생기기 전부터 쓰던 회원, 아직 묻지 않음
 );
 -- 상단 «작업 현황» 알약용 짧은 캐시 — 같은 사람의 잇단 폴링(10~15초)을
 -- catmad.kr 한 번으로 접는다. 대기열 전체를 매번 주고받지 않으려고 만든 작은 표다.
@@ -659,7 +709,7 @@ def migrate(conn):
         return
     cols = [row["name"] for row in conn.execute("PRAGMA table_info(curation_logs)").fetchall()]
     added = False
-    if "gift_source" in cols:            # 옛 «전송 뒤 사은품 반영» 칸 — AI 고르기로 바뀌며 이름·뜻을 옮긴다
+    if "gift_source" in cols:            # 옛 «전송 뒤 추가 상품 반영» 칸 — AI 고르기로 바뀌며 이름·뜻을 옮긴다
         conn.execute("ALTER TABLE curation_logs RENAME COLUMN gift_source TO gift_item_no")
         conn.execute("ALTER TABLE curation_logs RENAME COLUMN gift_note TO gift_why")
         conn.execute("UPDATE curation_logs SET gift_item_no='', gift_why=''")
@@ -683,6 +733,7 @@ def migrate(conn):
                       ("gift_opt_name", "TEXT NOT NULL DEFAULT ''"),
                       ("gift_opt_count", "INTEGER NOT NULL DEFAULT 0"),
                       ("banner_wait", "INTEGER NOT NULL DEFAULT 0"),
+                      ("price_step", "TEXT NOT NULL DEFAULT ''"),
                       ("sent_markets", "TEXT NOT NULL DEFAULT ''"),
                       ("send_markets", "TEXT NOT NULL DEFAULT ''"),
                       ("sent_at", "INTEGER NOT NULL DEFAULT 0"),
@@ -702,7 +753,9 @@ def migrate(conn):
     for name, ddl in (("start_time", "TEXT NOT NULL DEFAULT ''"),
                       ("goal_sets", "INTEGER NOT NULL DEFAULT 0"),
                       ("rest_min", "INTEGER NOT NULL DEFAULT -1"),
-                      ("registered", "TEXT NOT NULL DEFAULT ''")):
+                      ("registered", "TEXT NOT NULL DEFAULT ''"),
+                      ("precise", "TEXT NOT NULL DEFAULT ''"),
+                      ("booking", "TEXT NOT NULL DEFAULT ''")):
         if sched_cols and name not in sched_cols:
             conn.execute("ALTER TABLE loop_schedule ADD COLUMN %s %s" % (name, ddl))
             conn.commit()
@@ -722,10 +775,17 @@ def migrate(conn):
                       ("name_prompt_id", "TEXT NOT NULL DEFAULT ''"),
                       ("precise_rate", "REAL NOT NULL DEFAULT 3.0"),
                       ("precise_add", "INTEGER NOT NULL DEFAULT 1000"),
-                      ("precise_ratio", "INTEGER NOT NULL DEFAULT 25")):
+                      ("min_margin", "INTEGER NOT NULL DEFAULT 20"),
+                      ("nyang_price", "INTEGER NOT NULL DEFAULT 0"),
+                      ("margin_cap", "INTEGER NOT NULL DEFAULT 200000"),
+                      ("margin_set", "INTEGER NOT NULL DEFAULT 0"),
+                      ("nyang_asked", "INTEGER NOT NULL DEFAULT 0")):
         if set_cols and name not in set_cols:
             conn.execute("ALTER TABLE app_settings ADD COLUMN %s %s" % (name, ddl))
             conn.commit()
+            if name == "nyang_asked":        # 설정을 한 번도 저장하지 않은 기존 회원도 물어본 뒤에 켠다 — updated_at 0 은 «저장한 적 없음» 그대로
+                conn.execute("INSERT OR IGNORE INTO app_settings(x_user, min_margin, nyang_price, nyang_asked) SELECT x_user, 25, 0, 0 FROM user_state")
+                conn.commit()
     if set_cols:
         for old, new in BANNER_STYLE_OLD.items():
             conn.execute("UPDATE app_settings SET banner_style=? WHERE banner_style=?", (new, old))
@@ -811,8 +871,8 @@ def drop_account(conn, x_user):
         conn.execute("DELETE FROM %s WHERE x_user=?" % table, (x_user,))
     _sets_cache.pop(x_user, None)
     _thumb_prompt_cache.pop(x_user, None)
-    conn.execute("DELETE FROM app_meta WHERE k=?", ("keypull:" + x_user,))
-    conn.execute("DELETE FROM app_meta WHERE k=?", ("domeme:" + x_user,))       # 사업자는 다음 점검·세트 시작 때 다시 맞춘다
+    conn.executemany("DELETE FROM app_meta WHERE k=?", [(k + x_user,) for k in ("keypull:", "okey:", "okey_done:", "biz_main:", "setup_park:")])
+    conn.execute("DELETE FROM app_meta WHERE k IN (?,?,?,?)", ("biz_wait:" + x_user, "domeme:" + x_user, "send_park:" + x_user, "biz_logins:" + x_user))       # 사업자는 다음 점검·세트 시작 때 다시 맞춘다
     drop_cache(conn, x_user, drop_ent=True)
 
 
@@ -883,12 +943,12 @@ def ent_view(ent):
 # catmad.kr 호출
 # --------------------------------------------------------------------------
 def _named_not_found(resp):
-    """404 라도 서버가 «그 세트·초대 코드 없음»(SET_NOT_FOUND 등)을 JSON 으로 답했으면 엔드포인트 없음이 아니다."""
+    """404 라도 서버가 «그 세트·초대 코드·카드 없음»(SET_NOT_FOUND · SALE_CARD_NONE 등)을 JSON 으로 답했으면 엔드포인트 없음이 아니다."""
     try:
         data = resp.json()
     except ValueError:
         return False
-    return isinstance(data, dict) and str(data.get("code") or "").endswith("_NOT_FOUND")
+    return isinstance(data, dict) and str(data.get("code") or "").endswith(("_NOT_FOUND", "_NONE"))
 
 
 def upstream(action, payload=None, token=None, deadline=None, read_timeout=None):
@@ -1175,6 +1235,7 @@ def load():
         app="nyangamo",
         product="냥아모",
         build=BUILD,
+        version=VERSION,
         platform=ctx["platform"],
         trial_days=int(trial_days) if isinstance(trial_days, (int, float)) else 14,
         server_deployed=deployed,

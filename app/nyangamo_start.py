@@ -29,7 +29,7 @@ START_STEPS = {
     "flow": ("Google Flow 가입", "대표이미지를 그리는 구글 Flow 에 내 구글 계정으로 한 번 로그인해요 · 1~2분", "Flow 가입하기", "ask"),
     "supplier": ("첫 공급사", "AI 가 인기 상품에서 시작하기 좋은 공급사 한 곳을 골라 담아요", "AI 가 골라 담기", "ask"),
     "set": ("첫 세트", "세트권 1장으로 상품 20개의 이름·사진·상세를 만들어요", "첫 세트 시작", "run"),
-    "result": ("결과 확인", "바뀐 상품명과 사진을 가공내역에서 전후로 볼 수 있어요", "결과 보기", "result"),
+    "result": ("결과 확인", "바뀐 상품명과 사진을 전후로 견줘 볼 수 있어요", "결과 보기", "result"),
     "send": ("마켓 전송", "마음에 들면 마켓에 올려요 · 보내기 전에 꼭 물어봐요", "마켓에 보내기", "ask"),
     "auto": ("매일 자동 작업", "정한 시각마다 AI 가 알아서 다음 상품을 만들어요", "자동 작업 켜기", "ask"),
 }
@@ -214,7 +214,7 @@ def sourcing_filter():
             data = request.get_json(silent=True)
             body = {k: data[k] for k in ("price_min", "price_max", "defaults_on") if k in data} if isinstance(data, dict) else {}
             if not body or not all(isinstance(v, bool) if k == "defaults_on" else type(v) is int and 0 <= v <= FILTER_PRICE_MAX for k, v in body.items()):
-                return jsonify(ok=False, code="BAD_REQUEST", error="최저가·최고가는 0 이상 정수(0 = 제한 없음), 기본 제외는 켜기/끄기입니다."), 400
+                return jsonify(ok=False, code="BAD_REQUEST", error="공급가는 0 이상 정수(0 = 제한 없음), 허가 상품 빼기는 켜기/끄기입니다."), 400
             if len(body) < 3:                          # 안 보낸 칸은 지금 값 그대로
                 message = second_call(conn, x_user, FILTER_FEATURE, action, {})
                 if not message.get("ok"):
@@ -222,7 +222,7 @@ def sourcing_filter():
                 now_set = filter_view(message["res"]) or {}
                 body = dict({k: now_set[k] for k in ("price_min", "price_max", "defaults_on") if k in now_set}, **body)
             if body.get("price_max") and body.get("price_min", 0) > body["price_max"]:
-                return jsonify(ok=False, code="BAD_REQUEST", error="최저가가 최고가보다 커요."), 400
+                return jsonify(ok=False, code="BAD_REQUEST", error="가장 싼 공급가가 더 커요."), 400
             action = "sourcing_filter_set"
         message = second_call(conn, x_user, FILTER_FEATURE, action, body)
         if not message.get("ok"):

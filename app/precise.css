@@ -1,0 +1,232 @@
+/* 맞춤가공(정밀모드) 화면 — precise.js 가 부른다. 색·모서리·글자 크기는 index.html :root 변수만 쓴다 */
+/* 창 하나 — 아래에서 화면의 2/3 쯤. 머리와 아래 단추는 그대로 있고 안쪽만 넘긴다. 뒤 화면은 멈춘다 */
+#pcSheet .panel{display:flex; flex-direction:column; height:68vh; height:68dvh; overflow:hidden; padding-top:0; padding-bottom:0}
+#pcSheet.zoom .panel{height:88vh; height:88dvh}
+#pcBody{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin:0 -16px; padding:0 16px 14px}
+#pcSheet:is(.pick, .shops) #pcBody{display:flex; flex-direction:column; overflow:hidden; padding-bottom:0}
+#pcSheet .pc-top{flex:none; padding:0 4px 0 8px}
+#pcSheet .pc-top h3{padding-left:8px; text-align:left}
+@keyframes pcin{from{transform:translateX(28px); opacity:.4}to{transform:none; opacity:1}}
+@media (prefers-reduced-motion:reduce){ #pcSheet .panel, .pc-item.new{animation:none} }
+html.pc-page{overflow:hidden}
+#pcHome{margin-top:14px; scroll-margin-top:110px}
+body:has(#paneAdv:not([hidden]) .pc-next){padding-bottom:calc(76px + env(safe-area-inset-bottom))}      /* 아래 고정 단추가 있으면 footer 는 단추 바로 위 */
+.pc-top{position:sticky; top:0; z-index:4; display:flex; align-items:center; gap:4px; min-height:56px; margin:0 -16px; padding:env(safe-area-inset-top) 52px 0 8px; background:var(--card); border-bottom:1px solid var(--line-2)}
+.pc-top h3{flex:1; min-width:0; margin:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pc-ico{flex:none; width:44px; height:44px; border:0; border-radius:12px; background:none; color:var(--ink-2); font:inherit; font-size:24px; cursor:pointer}
+.pc-tap{display:block; width:100%; padding:0; border:0; background:none; cursor:zoom-in; font:inherit; color:inherit}
+
+.pc-pic.duo.pc-none{display:grid}
+.pc-slide > .pc-pic{flex:0 0 100%; width:100%}
+#pcHome .btn.small, #pcBody .btn.small{min-height:44px}
+.pc-slide{display:flex; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scroll-snap-type:x mandatory; scrollbar-width:none; border-radius:14px}
+.pc-slide::-webkit-scrollbar{display:none}
+.pc-slide > *{flex:0 0 100%; width:100%; min-width:0; scroll-snap-align:center; scroll-snap-stop:always}
+.pc-sub b{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px}
+.pc-sub strong{display:block; margin-top:2px; font-size:16px; color:var(--accent-text)}
+.pc-sub .why{display:block; margin-top:2px; font-size:var(--fs-sub); font-weight:600; color:var(--muted); word-break:keep-all}
+/* 크게 보기 */
+.pc-pic.zoom{height:auto; aspect-ratio:1; border-radius:16px}
+.pc-znum{display:block; min-height:20px; margin-top:6px; text-align:center; font-size:var(--fs-sub); color:var(--muted)}
+#pcBody h4{margin-bottom:0; margin-top:4px; font-size:17px; line-height:1.45; word-break:keep-all; overflow-wrap:anywhere}
+.pc-zprice{margin:6px 0 0; font-size:14px; font-weight:800}
+.pc-long{margin-top:12px}
+.pc-pic.long{display:block; width:100%; height:auto; border:0; border-radius:0}
+.pc-out{color:var(--ink-2); display:block; padding:14px 0; text-align:center; font-size:var(--fs-sub); color:var(--muted)}
+.pc-say + .pc-sup, .pc-top + .pc-say{margin-top:10px}
+#pcSups{margin-top:10px}
+#pcSups .pc-set:first-child{border-top:0}
+#pcBody > .pc-say:first-child, #pcBody > .pc-focus{margin-top:14px}
+.pc-in{flex:none; color:var(--accent-text); font-size:13px; font-weight:800}
+/* 옆으로 미는 한 줄(쇼츠 색·글꼴) */
+.pc-h{display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:18px 0 8px; font-size:var(--fs-row); font-weight:800}
+.pc-h small{font-size:var(--fs-sub); font-weight:600; color:var(--muted)}
+.pc-say{margin:6px 0 0; font-size:var(--fs-sub); color:var(--muted); line-height:1.55; word-break:keep-all}
+.pc-msg{margin:10px 0 0; padding:10px 12px; border-radius:12px; background:var(--accent-soft); color:var(--accent-text); font-size:13px; font-weight:700; line-height:1.5; word-break:keep-all}
+.pc-msg.warn{background:var(--warn-soft); color:var(--warn-ink)}
+.pc-pic{flex:none; width:64px; height:64px; border-radius:12px; border:1px solid var(--line-2); background:var(--photo); object-fit:contain}
+.pc-pic.mid{width:76px; height:76px}
+.pc-plus{flex:none; font-size:18px; font-weight:800; color:var(--muted)}
+.pc-none{background:var(--card-2); display:grid; place-items:center; border-style:dashed; border-color:var(--line); color:var(--muted); font-size:11px; font-weight:700}
+.pc-foot{position:sticky; bottom:0; display:flex; flex-wrap:wrap; gap:8px; margin:14px -16px 0; padding:12px 16px calc(14px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line-2)}
+.pc-foot .btn{flex:1 1 0; min-width:0; min-height:50px; padding:10px 8px; text-align:center}
+.pc-foot .btn.full{flex-basis:100%}
+.pc-shot{display:block; width:100%; aspect-ratio:1; border-radius:16px; border:1px solid var(--line-2); background:var(--photo); object-fit:contain}
+.pc-wait{display:grid; place-items:center; align-content:center; gap:12px; aspect-ratio:1; border:1px dashed var(--line); border-radius:16px; background:var(--card-2); color:var(--ink-2); font-size:14px; font-weight:700; text-align:center; line-height:1.6; padding:20px}
+.pc-check{margin:12px 0 0; padding:0; list-style:none}
+.pc-check li{display:flex; align-items:center; gap:8px; min-height:34px; font-size:14px; font-weight:700}
+.pc-check i{flex:none; display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--accent-soft); color:var(--accent-text); font-size:12px; font-style:normal; font-weight:800}
+.pc-check .no i{background:var(--warn-soft); color:var(--warn-ink)}
+.pc-num{display:flex; align-items:center; gap:4px}
+.pc-num b{min-width:44px; text-align:center; font-size:16px}
+.pc-num button{width:44px; height:44px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); font:inherit; font-size:18px; font-weight:800; cursor:pointer}
+.pc-sup{width:100%; min-height:48px; padding:0 12px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); font:inherit; font-size:15px; font-weight:700}
+.pc-set .btn{flex:none}
+.pc-set{display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:56px; border-top:1px solid var(--line-2)}
+.pc-set > span{min-width:0; font-size:14px; font-weight:800}
+.pc-set small{display:block; margin-top:2px; font-size:var(--fs-sub); font-weight:600; color:var(--muted); word-break:keep-all}
+.pc-strip{display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px}
+.pc-strip img{width:100%; aspect-ratio:1; border-radius:10px; border:1px solid var(--line-2); object-fit:cover}
+.pc-tall{display:block; width:100%; border-radius:12px; border:1px solid var(--line-2)}
+.pc-video{display:block; width:min(62%, 230px); aspect-ratio:9/16; margin:0 auto; border-radius:14px; background:var(--card-2)}
+.pc-video ~ .btn{display:flex; margin-top:10px}
+.pc-chat{display:block; width:fit-content; margin:10px auto 0}
+.pc-foot{z-index:3}
+#pcBody > .pc-foot{bottom:-14px; margin-bottom:-14px}      /* 창 아래 여백으로 내용이 비치지 않게 */
+.pc-attr{width:100%; border-collapse:collapse; font-size:13px}
+.pc-attr td{padding:9px 4px; border-top:1px solid var(--line-2); vertical-align:top; word-break:keep-all}
+.pc-attr td:last-child{color:var(--muted); font-size:var(--fs-sub); text-align:right; white-space:nowrap}
+.pc-prog{margin-top:12px; padding:14px; border-radius:var(--r); background:var(--card)}
+.pc-prog b{flex:1; min-width:0; font-size:15px}
+.pc-prog small{font-size:var(--fs-sub); font-weight:700; color:var(--ink-2); text-align:right; word-break:keep-all}
+.pc-prog .pc-say{color:var(--ink-2)}
+.pc-prog .btn.full{width:100%; min-height:48px; margin-top:10px}
+.pc-tools{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
+.pc-tools .btn{flex:1 1 40%; min-width:0; min-height:46px; padding:8px; text-align:center}
+:is(#pcBody, #pcHome) > .btn.full{width:100%; min-height:50px; margin-top:10px}
+.pc-wait span{white-space:pre-line}
+.pc-wait{text-align:center}
+/* 홈 — 지금 할 일 카드 하나 + 접힌 줄 */
+.pc-focus{padding:14px; border:1px solid var(--line); border-radius:var(--r); background:var(--card); box-shadow:var(--shadow)}
+.pc-focus > .btn.full{width:100%; min-height:50px; margin-top:12px}
+.pc-step{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; margin-bottom:12px}
+.pc-step button{display:flex; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:44px; padding:0 4px; border:0; border-bottom:3px solid var(--line); background:none; color:var(--muted); font:inherit; font-size:13px; font-weight:700; white-space:nowrap; cursor:pointer}
+.pc-step i{display:grid; place-items:center; flex:none; width:20px; height:20px; border-radius:50%; background:var(--off); color:var(--off-ink); font-size:11px; font-style:normal; font-weight:800}
+.pc-step .has{color:var(--ink); border-color:var(--accent-soft)}
+.pc-step .now{color:var(--accent-text); border-color:var(--accent); font-weight:800}
+.pc-step .now i{background:var(--accent); color:var(--accent-ink)}
+.pc-step button:disabled{cursor:default}
+@media (max-width:380px){ .pc-step button{gap:4px; padding:0; font-size:12px} }
+/* 다음 할 일 — 늘 화면 아래 같은 자리에 단추 하나 */
+.pc-next{position:fixed; left:0; right:0; bottom:0; z-index:22; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); box-shadow:0 -10px 24px -18px rgba(15,23,42,.35)}
+.pc-next .biztag{max-width:568px; margin:0 auto 8px}
+.pc-next .btn{display:flex; align-items:center; justify-content:center; width:100%; max-width:568px; min-height:52px; margin:0 auto; font-size:16px; text-align:center}
+html:has(#paneAdv:not([hidden])) .toast{bottom:calc(92px + env(safe-area-inset-bottom))}
+.pc-shop{display:flex; align-items:center; gap:10px; width:100%; min-height:50px; padding:0 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); font:inherit; text-align:left; cursor:pointer}
+.pc-shop span{flex:none; font-size:var(--fs-sub); font-weight:700; color:var(--muted)}
+.pc-shop b{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px}
+.pc-shop i{flex:none; font-style:normal; color:var(--muted)}
+.pc-shop + .pc-set{border-top:0; margin-top:6px}
+.pc-now{display:flex; align-items:center; gap:8px; min-height:44px; margin-top:6px; padding:0 0 0 12px; border-radius:12px; background:var(--accent-soft); color:var(--accent-text); font-size:13px; font-weight:700; line-height:1.4; word-break:keep-all}
+.pc-now span:nth-child(2){flex:1; min-width:0}
+.pc-now .lnkbtn{flex:none; min-height:44px; padding:0 12px; white-space:nowrap}
+.pc-items{margin-top:8px}
+.pc-item{display:flex; align-items:center; gap:12px; width:100%; min-width:0; padding:10px 0; border:0; border-top:1px solid var(--line-2); background:none; color:var(--ink); font:inherit; text-align:left; cursor:pointer}
+.pc-item:active{background:var(--hover)}
+.pc-item .pc-two .pc-pic{width:60px; height:60px}
+.pc-item > i{flex:none; font-style:normal; font-size:18px; color:var(--muted)}
+.pc-item.new{animation:up .3s ease-out}
+.pc-itxt{flex:1; min-width:0}
+.pc-itxt b, .pc-itxt small{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pc-itxt b{font-size:14px}
+.pc-itxt small{margin-top:2px; font-size:var(--fs-sub); font-weight:600; color:var(--ink-2)}
+.pc-itxt strong{display:block; word-break:keep-all; margin-top:3px; font-size:13px; color:var(--accent-text)}
+.pc-itxt .warn{color:var(--warn-ink)}
+.pc-hole{display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:56px; margin-top:4px; padding:0 8px 0 14px; border:1px dashed var(--line); border-radius:12px; color:var(--muted); font-size:13px; font-weight:700}
+.pc-fold{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:50px; margin-top:10px; padding:0 14px; border:0; border-radius:12px; background:var(--card-2); color:var(--ink); font:inherit; cursor:pointer}
+.pc-fold span{font-size:14px; font-weight:800}
+.pc-fold small{font-size:var(--fs-sub); font-weight:700; color:var(--muted)}
+/* 공급사 고르기 */
+.pc-list{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin-top:8px}
+.pc-cap{margin:10px 0 2px; font-size:12px; font-weight:700; color:var(--muted)}
+.pc-shoprow{display:flex; align-items:center; gap:10px; width:100%; min-height:52px; padding:0 2px; border:0; border-bottom:1px solid var(--line-2); background:none; color:var(--ink); font:inherit; text-align:left; cursor:pointer}
+.pc-shoprow i{display:grid; place-items:center; flex:none; width:22px; height:22px; border:2px solid var(--line); border-radius:7px; font-size:13px; font-style:normal; font-weight:800}
+.pc-shoprow[role=radio] i{border-radius:50%}
+.pc-shoprow[aria-checked=true] i{border-color:var(--accent); background:var(--accent); color:var(--accent-ink)}
+.pc-shoprow[aria-checked=true] i::after{content:"✓"}
+.pc-shoprow b{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px}
+.pc-shoprow small{flex:none; font-size:var(--fs-sub); font-weight:600; color:var(--muted)}
+.pc-slots{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:12px}
+.pc-slot{display:flex; align-items:center; justify-content:center; gap:7px; min-width:0; min-height:52px; padding:5px; border:1.5px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink-2); font:inherit; cursor:pointer}
+.pc-slot[aria-pressed="true"]{border-color:var(--accent); background:var(--accent-soft)}
+.pc-slot.add{border-style:dashed; color:var(--muted); font-size:20px}
+.pc-slot > img, .pc-slot > .pc-pic{flex:none; width:40px; height:40px; border:0; border-radius:8px; object-fit:cover}
+.pc-slot small{min-width:0; font-size:11.5px; font-weight:700}
+.pc-two{display:inline-flex; flex:none; gap:4px}
+.pc-two .pc-pic{width:52px; height:52px; border-radius:10px}
+.pc-slot .pc-two .pc-pic{width:36px; height:36px; border-radius:8px}
+.pc-duo{display:grid; grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr); align-items:center; gap:8px; max-width:420px; margin:12px auto 0}
+.pc-cell{position:relative; display:block; width:100%; min-width:0; padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer}
+.pc-pic.duo{display:block; width:100%; height:auto; aspect-ratio:1; border-radius:14px}
+.pc-none.duo{display:grid; align-content:center; gap:4px; font-size:13px}
+.pc-none.duo b{font-size:26px; font-weight:500; line-height:1; color:var(--accent-text)}
+.pc-lab{display:grid; place-items:center; min-height:44px; margin-top:6px; border:1px solid var(--line); border-radius:12px; background:var(--card); font-size:14px; font-weight:800}
+.pc-cell:disabled{cursor:default}
+.pc-cell:disabled .pc-lab{border-color:transparent; color:var(--muted)}
+.pc-sub{margin-top:12px}
+.pc-sub b{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; font-size:14px; line-height:1.45; word-break:keep-all}
+.pc-sub strong{margin-top:4px}
+.pc-lines{display:grid; margin-top:14px; border:1px solid var(--line); border-radius:var(--r); background:var(--card); overflow:hidden}
+.pc-line1{display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:52px; padding:0 14px; border:0; border-top:1px solid var(--line-2); background:none; color:var(--ink); font:inherit; text-align:left; cursor:pointer}
+.pc-line1:first-child{border-top:0}
+.pc-line1 span{flex:none; font-size:14px; font-weight:800}
+.pc-line1 small{min-width:0; font-size:var(--fs-sub); font-weight:600; color:var(--muted); text-align:right}
+.pc-focus .pc-prog{margin:0; padding:0}
+.pc-seg{display:flex; gap:6px; margin:12px 0}
+.pc-seg button{flex:1 1 auto; min-width:0; min-height:44px; padding:0 4px; border:1.5px solid transparent; border-radius:10px; background:var(--card-2); color:var(--ink-2); font:inherit; font-size:12px; font-weight:700; letter-spacing:-.04em; white-space:nowrap; cursor:pointer}
+.pc-seg button[aria-pressed="true"]{border-color:var(--accent); background:var(--accent-soft); color:var(--accent-text)}
+.pc-seg i{margin-left:3px; color:var(--warn-ink); font-style:normal; font-weight:800}
+.pc-shotbox{position:relative}
+.pc-two.mini{position:absolute; left:10px; bottom:10px; gap:6px}
+.pc-two.mini .pc-pic{width:56px; height:56px; box-shadow:0 2px 8px #0003}
+/* 직접 고르기 — 왼쪽 사진 줄, 오른쪽 큰 사진, 아래 단추. 스크롤은 사진 줄과 오른쪽이 따로 */
+#pcSheet:is(.pick, .shops) :is(.pc-shop, .pc-sup){flex:none}
+#pcSheet:is(.pick, .shops) .pc-shop{margin-top:10px}
+.pc-bar .bcchip{flex:none; min-height:44px}
+#pcFind, #pcFindShop{margin:8px 0 0}
+.pc-bar{flex:none; display:flex; align-items:center; gap:12px; min-height:48px}
+.pc-bar small{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-sub); font-weight:700; color:var(--muted)}
+.pc-bar .lnkbtn{flex:none; min-height:48px}
+.pc-area{flex:1; min-height:0; display:grid; grid-template-columns:84px minmax(0, 1fr); gap:12px}
+.pc-rail{min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:6px; padding-bottom:12px; scrollbar-width:none}
+.pc-rail::-webkit-scrollbar{display:none}
+.pc-th{display:block; flex:none; width:100%; min-width:0; min-height:48px; padding:3px; border:2px solid transparent; border-radius:14px; background:none; color:var(--ink-2); font:inherit; font-size:13px; font-weight:700; text-align:center; cursor:pointer}
+.pc-th .pc-pic{display:block; width:100%; height:auto; aspect-ratio:1; border-radius:10px}
+.pc-th .pc-none{display:grid}
+.pc-th small{display:block; margin-top:3px; font-size:12px; font-weight:700}
+.pc-th[aria-checked="true"]{border-color:var(--accent)}
+.pc-th.more{display:grid; place-items:center; border:1px dashed var(--line); aspect-ratio:1}
+.pc-area.grid{display:block; overflow-y:auto}
+.pc-area.grid .pc-rail{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); overflow:visible}
+.pc-big{position:relative; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-bottom:12px}
+.pc-pic.big{display:block; width:100%; height:auto; aspect-ratio:1; border-radius:16px}
+.pc-big .pc-tag{position:absolute; left:8px; top:8px; padding:4px 9px; border-radius:999px; background:var(--accent); color:var(--accent-ink); font-size:11px; font-weight:800}
+.pc-name{display:block; margin-top:10px; font-size:15px; line-height:1.4; word-break:keep-all; overflow-wrap:anywhere}
+.pc-price{margin:6px 0 0; font-size:13px; font-weight:600; color:var(--ink-2)}
+.pc-won{margin:2px 0 0; font-size:15px; font-weight:800; color:var(--accent-text)}
+.pc-with{display:flex; align-items:center; gap:8px; margin:10px 0 0; font-size:12.5px; font-weight:700; line-height:1.4}
+.pc-with .pc-pic{width:44px; height:44px; border-radius:10px}
+.pc-nil{grid-column:1 / -1}
+#pcSheet:is(.pick, .shops) .pc-foot{position:static; flex:none; margin:0 -16px}
+@media (min-width:700px){ .pc-pic.big{max-width:320px} .pc-shotbox, .pc-focus > .pc-shot, .pc-focus > .pc-wait{max-width:480px; margin-inline:auto} }
+/* 결합 보기 — 메인 + 추가 = 한 세트 */
+.pc-how{margin-top:12px; padding:14px 10px 10px; border-radius:14px; background:var(--accent-soft)}
+.pc-howrow{display:flex; align-items:flex-start; justify-content:center; gap:7px}
+.pc-howrow > b{flex:none; margin-top:24px; font-size:20px; line-height:1.4; color:var(--ink-2)}
+.pc-howrow > span{flex:0 1 92px; min-width:0; text-align:center}
+.pc-howrow i{display:block; aspect-ratio:1; border:1px solid var(--line); border-radius:14px; background:#fff; overflow:hidden}
+.pc-howrow .set i{border:2px solid var(--accent)}
+.pc-howrow svg{display:block; width:100%; height:100%}
+.pc-howrow small{display:block; margin-top:6px; font-size:12px; font-weight:800; color:var(--ink); white-space:nowrap}
+.pc-rule{text-align:center; color:var(--ink-2)}
+/* 그림 방식 — 이 결합의 사진으로 두 모양을 미리 */
+.pc-ways{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:14px}
+.pc-way{min-width:0; min-height:44px; padding:8px; border:1.5px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); font:inherit; text-align:center; cursor:pointer}
+.pc-way[aria-checked=true]{border-color:var(--accent); background:var(--accent-soft)}
+.pc-way b{display:block; margin-top:8px; font-size:13px; white-space:nowrap}
+.pc-way small{display:block; min-height:18px; margin-top:2px; font-size:12px; font-weight:700; color:var(--accent-text)}
+.pc-way .art{position:relative; display:flex; align-items:center; aspect-ratio:1.5; border-radius:10px; background:#fff; overflow:hidden}
+.pc-way .pc-pic{border:0; border-radius:0; background:none; mix-blend-mode:multiply}
+.pc-way .together .pc-pic{width:50%; height:auto; aspect-ratio:1}
+.pc-way .circle .pc-pic{width:auto; height:100%; aspect-ratio:1; margin:0 auto}
+.pc-way .circle .pc-pic + .pc-pic{position:absolute; right:6px; bottom:6px; width:38px; height:38px; border:2px solid #fff; border-radius:50%; background:#fff; object-fit:cover; mix-blend-mode:normal; box-shadow:0 0 0 1px var(--line)}
+/* 아래 단추 위 한 줄 */
+.pc-note{display:flex; flex-wrap:wrap; align-items:center; justify-content:center; max-width:568px; margin:-10px auto 0; font-size:13px; font-weight:700; color:var(--ink-2)}
+.pc-note .pc-say{flex:1 0 100%; margin:0 0 8px; text-align:center}
+.pc-i{width:44px; height:44px; border:0; background:none; color:var(--muted); font:inherit; font-size:16px; cursor:pointer}
+.pc-item.fixed{cursor:default}
+.pc-item.fixed:active, .pc-item:disabled:active{background:none}
+.pc-item:disabled{cursor:default}
+.pc-sub .btn{margin-top:8px}
+.pc-drop{display:block; min-height:44px; margin:6px auto 0; color:var(--muted)}
+/* 정밀 진행 — 상품마다 한 줄 */

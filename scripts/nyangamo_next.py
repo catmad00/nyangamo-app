@@ -6,6 +6,7 @@
     python3 scripts/nyangamo_next.py invite <코드|none>  받은 추천 코드 넣기(none = 없다고 함)
     python3 scripts/nyangamo_next.py pick-supplier       첫 공급사 후보 5곳까지 — AI 가 한 곳을 고른다
     python3 scripts/nyangamo_next.py add-supplier <ID>   고른 곳을 대기열에 담기(못 쓸 곳이면 다음 후보를 보여 준다)
+    python3 scripts/nyangamo_next.py booking             앱에 켜 둔 예약을 피클 예약에 맞추기 → booking done --basic HH:MM --precise HH:MM | booking fail "까닭"
     python3 scripts/nyangamo_next.py flow                Google Flow 가입 안내만(앱 설정의 Flow 가입 시트에서 부른다)
     python3 scripts/nyangamo_next.py key                 앱의 [스피드고에서 가져오기] — 스피드고에 있는 도매꾹 키를 냥허브에 바로 넣는다(--hand = 금고에 계정이 없다 → 사용자가 스피드고에 직접 로그인)
     python3 scripts/nyangamo_next.py ack <단계>          사용자가 확인했거나 나중에 하겠다고 함: shipping · filter · flow · result · send · auto
@@ -23,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import install_config as cfg  # noqa: E402
 import live_signal  # noqa: E402
+import login_sets  # noqa: E402
 import nyangamo_api_client as client  # noqa: E402
 from nyangamo_set import NEXT_GUIDE, app_call  # noqa: E402
 from nyangamo_update import TRUST  # noqa: E402
@@ -146,7 +148,7 @@ def run_key(hand: bool, call=app_call, env=os.environ, pull=None) -> int:
         return EXIT_OK
     again = f"{ME} key"
     if not now.get("has_key") and not hand and not (env.get("DOMEGGOOK_ID") and env.get("DOMEGGOOK_PW")):
-        show(KEY_HEAD, [f'이 말은 전하지 말고 바로 `DOMEGGOOK_ID="$DOMEGGOOK_ID" DOMEGGOOK_PW="$DOMEGGOOK_PW" {again}` 로 다시 실행한다 — 앞부분이 있어야 금고의 도매매 계정이 들어간다.',
+        show(KEY_HEAD, [f'이 말은 전하지 말고 바로 `{login_sets.prefix()} {again}` 로 다시 실행한다 — 앞부분이 있어야 금고의 도매매 계정이 들어간다.',
                         f"그래도 이 줄이 또 나오면 금고에 그 두 이름이 없는 것 → `{again} --hand`."], "", again=False)
         return EXIT_OK
     if pull is None:
@@ -188,7 +190,7 @@ def guide(step: dict) -> tuple[list[str], str]:
         if os.environ.get("DOMEGGOOK_PW") and not os.environ.get("DOMEGGOOK_ID"):
             return lines, only_id
         return [*lines, f"비밀번호는 있고 아이디만 없으면 아래 말 대신: «{only_id}»"], \
-            "스피드고에 들어가려면 도매매 아이디와 비밀번호가 필요해요. 보안 카드에 넣으면 금고에만 저장되고 채팅에는 남지 않아요. 지금 하실 일: 방금 띄운 보안 카드 채우기."
+            "스피드고에 들어가려면 도매매 아이디와 비밀번호가 필요해요. 보안 카드에 넣으면 금고에만 저장되고 채팅에는 남지 않아요. 도매매 아이디 하나에는 사업자 하나만 연결해 주세요. 한 아이디에 여러 사업자의 마켓이 있으면 다른 상점으로 올라갈 수 있어요. 지금 하실 일: 방금 띄운 보안 카드 채우기."
     if key == "check":
         return [f"{READY} «2. 스피드고 점검» 대로(읽기만)."], "스피드고에 마켓이 어디까지 연결됐는지 읽어 볼게요. 2분쯤 걸려요. 지금 하실 일: 없어요. 끝나면 알려 드릴게요."
     if key == "market":
@@ -196,7 +198,7 @@ def guide(step: dict) -> tuple[list[str], str]:
             return ["답을 받으면 `" + APP + " POST api/setup/prefs --data '{\"rate\":1.8,\"add_price\":1000,\"contact\":{\"shop_name\":\"…\",\"as_phone\":\"…\",\"as_content\":\"상품 문의는 남겨 주시면 차례로 답해 드려요\"}}'`(판매가를 바꿔 달라고 하면 rate·add_price 를 그 값으로)."], \
                 "마켓에 보일 상점 이름과 고객 문의 전화번호를 알려 주세요. 판매가는 공급가의 1.8배에 1,000원을 더해 정할게요. 다르게 하고 싶으면 같이 말씀해 주세요. 지금 하실 일: 상점 이름과 전화번호 알려 주기."
         return ["guides/playbooks/speedgo-setup-run.md 대로 [세팅 시작]을 한다 — 이미 된 마켓은 건너뛰고, 동의는 한 번만 받는다.", "사람이 할 일로 남은 마켓이 있어도 한 곳이라도 되면 다음 단계로 간다."], \
-            "이제 마켓을 연결할게요. 마켓 로그인이 필요하면 그때마다 한 곳씩 알려 드릴게요. 한 곳만 돼도 시작할 수 있어요. 지금 하실 일: 없어요. 물어볼 게 생기면 하나씩 여쭤볼게요."
+            "이제 마켓을 연결할게요. 마켓 로그인이 필요하면 그때마다 한 곳씩 알려 드릴게요. 도매매 아이디 하나에는 사업자 하나만 연결해 주세요. 한 아이디에 여러 사업자의 마켓이 있으면 다른 상점으로 올라갈 수 있어요. 한 곳만 돼도 시작할 수 있어요. 지금 하실 일: 없어요. 물어볼 게 생기면 하나씩 여쭤볼게요."
     if key == "shipping":
         if step.get("hold_start"):
             return ["아래 말 뒤에 «막힌 까닭»의 첫 마켓 하나만 그 마켓 실행서(guides/playbooks/speedgo-setup-*.md)의 배송 부분대로 같이 본다.", f"고쳤다고 하면 {READY} «2. 스피드고 점검» 을 다시 한다."], \
@@ -233,7 +235,7 @@ def guide(step: dict) -> tuple[list[str], str]:
                 f"나중에 하겠다고 하면 {ack('send')}. 다시 권하지 않는다."], \
             "마켓에 보낼까요? 보내면 실제로 판매가 시작돼요. 지금 하실 일: 보내려면 «네», 더 보고 싶으면 «나중에»라고 해 주세요."
     if key == "auto":
-        return ["한다고 하면 `" + APP + " POST api/schedule --data '{\"enabled\":true,\"start_time\":\"<HH:MM>\",\"goal_sets\":1,\"rest_min\":10}'` 로 저장하고 그 시각에 피클 예약을 만든다 — 예약이 할 말: «냥아모 남은 세트 이어서 돌려 줘 — scripts/nyangamo_set.py start --scheduled 로 시작하고 출력대로».",
+        return ["한다고 하면 `" + APP + " POST api/schedule --data '{\"enabled\":true,\"start_time\":\"<HH:MM>\",\"goal_sets\":1,\"rest_min\":10}'` 로 저장하고 `" + ME + " booking` 의 출력대로 피클 예약을 만든다.",
                 f"나중에 하겠다고 하면 {ack('auto')}."], \
             "매일 정한 시각에 제가 알아서 다음 상품을 만들어 둘 수 있어요. 하루 1세트(상품 20개, 세트권 1장)부터 해요. 지금 하실 일: 하려면 «매일 아침 5시»처럼 시각을, 안 하려면 «나중에»라고 해 주세요."
     return ["이 앱 판이 모르는 단계다 — 앱 [업데이트]를 안내한다."], ""
@@ -272,10 +274,9 @@ def run_next(call=app_call, env=os.environ, head: str = "") -> int:
         biz = call("GET", "api/biz/list?refresh=1")
         why = (biz.get("current") or {}).get("why")
         if biz.get("ok") and biz.get("businesses") and why:
-            site = f"{(step.get('hub_url') or HUB)}pages/tools/order-hub.php"
-            many = why == "many"
-            show("냥허브 사업자 맞추기", ["대신 고치지 않는다. 고쳤다고 하면 이 스크립트를 다시 실행한다.", f"도매매 계정이 잘못 들어간 것이면 {READY} «도매매 계정 바꾸기»."],
-                 f"냥허브에 도매매 아이디 {biz['current']['domeme_id']} 사업자가 {'둘 이상이에요' if many else '없어요'}. {site} 의 설정에서 {'하나만 남겨 주세요' if many else '사업자의 도매매 아이디를 넣어 주세요'}. 지금 하실 일: 고치고 «했어요»라고 알려 주세요.",
+            said = {"many": ("사업자가 둘 이상이에요", "하나만 남겨 주세요"), "choose": ("를 어느 사업자에 연결할지 정해야 해요", "맞는 사업자를 골라 주세요")}.get(why, ("사업자가 없어요", "사업자를 연결해 주세요"))
+            show("냥허브 사업자 맞추기", ["대신 고치지 않는다. 고쳤다고 하면 이 스크립트를 다시 실행한다.", f"도매매 계정이 잘못 들어간 것이면 {READY} «사업자 바꾸기»."],
+                 f"냥허브에 도매매 아이디 {login_sets.domeme_mask(biz['current']['domeme_id'])} {said[0]}. 냥아모 첫 화면의 안내대로 {said[1]}. 지금 하실 일: 고치고 «했어요»라고 알려 주세요.",
                  block="도매매 계정과 맞는 냥허브 사업자를 찾지 못했어요")
             return EXIT_OK
         if biz.get("ok") and not biz.get("businesses"):
@@ -367,7 +368,7 @@ def run_pick(call=app_call) -> int:
     if rows is None:
         return EXIT_NETWORK
     if not rows:
-        show("첫 공급사", [], "지금은 추천할 공급사를 찾지 못했어요. 앱의 [대기열 · 사은품] → [키워드 / 카테고리]에서 팔고 싶은 물건을 검색해 공급사 한 곳을 담아 주세요. 지금 하실 일: 한 곳 담고 «했어요»라고 알려 주세요.")
+        show("첫 공급사", [], "지금은 추천할 공급사를 찾지 못했어요. 앱의 [대기열 · 상품결합] → [키워드 / 카테고리]에서 팔고 싶은 물건을 검색해 공급사 한 곳을 담아 주세요. 지금 하실 일: 한 곳 담고 «했어요»라고 알려 주세요.")
         return EXIT_OK
     print("첫 공급사 후보(앞일수록 조건이 좋다) — 하나를 골라 바로 담는다. 사용자에게 고르라고 하지 않는다.")
     note(why={i["seller_id"]: supplier_line(i) for i in rows})
@@ -404,6 +405,40 @@ def run_add(supplier: str, call=app_call) -> int:
     return print_next(call("GET", "api/next"), f"첫 공급사로 «{name}» 한 곳을 골랐어요. {f'이유: {why}. ' if why else ''}마음에 안 들면 바꿔 드릴게요.")
 
 
+BOOK_SAY = {"basic": "냥아모 남은 세트 이어서 돌려 줘 — scripts/nyangamo_set.py start --scheduled 로 시작하고 출력대로",
+            "precise": "냥아모 정밀 예약 — scripts/precise_run.py auto 로 시작하고 출력대로"}
+
+
+def run_booking(args, call=app_call) -> int:
+    """앱의 예약을 피클 예약에 맞춘다. 앱은 done 이 온 예약만 켜짐으로 보인다."""
+    names = {"basic": "기본", "precise": "정밀"}
+    if args.what == "fail" or args.what == "done" and (args.basic or args.precise):
+        body = {"fail": args.why or "피클이 예약을 만들지 못했어요"} if args.what == "fail" else {k: v for k in names if (v := getattr(args, k))}
+        res = call("POST", "api/schedule/booked", body)
+        if not res.get("ok"):
+            print(f"막힌 까닭: {res.get('error') or '앱이 대답하지 않아요'}")
+            return EXIT_NETWORK
+        left = [names[k] for k, b in res["book"].items() if b["state"] not in ("off", "on")]
+        show("예약 맞추기 끝", ["앱의 시각이 그새 바뀌었다 — `" + ME + " booking` 을 다시 실행한다."] if left and args.what == "done" else [],
+             "예약을 걸지 못했어요. 앱의 예약 창에서 [다시 예약하기]를 눌러 주세요." if args.what == "fail" else "" if left else "예약을 걸었어요. 매일 그 시각에 저절로 시작해요. 앱에서 언제든 끌 수 있어요.", again=False)
+        return EXIT_OK
+    res = call("GET", "api/schedule")
+    if not res.get("ok"):
+        print(f"막힌 까닭: {res.get('error') or '앱이 대답하지 않아요'}")
+        return EXIT_NETWORK
+    view = res["schedule"]
+    want = {k: start for k, on, start in (("basic", view["enabled"], view["start_time"]),
+                                          ("precise", (view.get("precise") or {}).get("on"), (view.get("precise") or {}).get("start_time"))) if on}
+    if not want:
+        show("예약 맞추기", ["피클 예약을 새로 만들지 않는다."], "앱에 켜진 예약이 없어요. 앱의 «오늘 작업»에서 예약을 켜 주세요.", again=False)
+        return EXIT_OK
+    show("예약 맞추기", ["피클에 이미 있는 예약을 먼저 본다. 할 말이 아래와 같은 일을 시키는 것(`nyangamo_set.py start` · `precise_run.py auto`)이 있으면 시각만 고친다. 같은 것이 둘이면 하나만 남긴다.",
+                        *(f"{names[k]}: 매일 {at}(한국 시각)에 되풀이 — 할 말 «{BOOK_SAY[k]}»." for k, at in want.items()),
+                        "예약 목록을 다시 읽어 시각과 할 말이 맞는 것을 본 뒤에만 알린다: `" + ME + " booking done " + " ".join(f"--{k} {at}" for k, at in want.items()) + "`. 보지 않고 알리지 않는다.",
+                        "만들지 못했으면 `" + ME + " booking fail \"까닭 한 줄\"`."], "", again=False)
+    return EXIT_OK
+
+
 def main(argv=None, call=app_call) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
@@ -413,6 +448,11 @@ def main(argv=None, call=app_call) -> int:
     sub.add_parser("flow")
     key = sub.add_parser("key")
     key.add_argument("--hand", action="store_true")
+    book = sub.add_parser("booking")
+    book.add_argument("what", nargs="?", choices=("done", "fail"))
+    book.add_argument("why", nargs="?")
+    book.add_argument("--basic")
+    book.add_argument("--precise")
     sub.add_parser("ack").add_argument("step", choices=("shipping", "filter", "flow", "result", "send", "auto"))
     args = ap.parse_args(argv)
     if args.cmd == "invite":
@@ -424,6 +464,8 @@ def main(argv=None, call=app_call) -> int:
     if args.cmd == "flow":
         show(START_FLOW, *guide({"step": "flow"}))
         return EXIT_OK
+    if args.cmd == "booking":
+        return run_booking(args, call)
     if args.cmd == "key":
         return run_key(args.hand, call)
     if args.cmd == "ack":

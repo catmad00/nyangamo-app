@@ -29,6 +29,7 @@ CURATION_IMG_MIN_AGE = 3600          # 방금 저장한 이미지(줄이 붙기 
 CURATION_DELETE_MAX = 100            # 한 번에 지울 수 있는 건수
 SEND_QUIET_SEC = 3600                # 전송 중인데 이만큼 소식이 없으면 멈춘 것으로 보고 잠금·배지를 푼다(묶음 하나를 보내는 동안 ack 가 없다)
 SEND_RECENT_SEC = 86400              # 끝난 전송을 카드에 되살리는 기간
+SEND_UNSURE = "앞서 보냈는데 결과를 못 받음"      # 결과 없이 다시 줄 세운 상품 — 피클이 스피드고 전송 목록부터 본다(item 의 recheck)
 SEND_NOTES_MAX = 20000               # 카드 응답에 싣는 마켓별 사유 합(글자) — 넘으면 한 줄 사유만(응답 192KB 상한)
 # 마켓 전송 필수값 — 스피드고 수정 폼의 itemName · categoryVal(스마트스토어 카테고리 코드). 브랜드는 비어도 마켓이 받는다
 SEND_REQUIRED = ("after_title", "ss_cate_code")
@@ -36,12 +37,7 @@ SS_CATE_RE = re.compile(r"^\d{6,10}$")
 # 마켓별 전송 기록 — 하나라도 성공이면 목록 «대기»에서 빠지고(sent·partial), 부분완료는 빠진 마켓만 [재전송]
 CURATION_MARKETS = ("smartstore", "coupang", "elevenst", "gmkt", "iac", "lotteon")
 CURATION_ARCHIVE_DAYS = 7            # sent·partial 이고 마지막 전송이 이보다 오래면 archived=1(목록에서 감춤, 지우지 않음)
-CURATION_FILTERS = {
-    "wait": "sent=0",
-    "failed": "send_state='failed'",
-    "partial": "send_state='partial'",
-    "done": "send_state='sent'",
-}
+CURATION_STATES = ("wait", "check", "partial", "done")      # 보내기 전 · 확인 필요 · 부분완료 · 완료 — 한 상품은 한 칸에만
 
 
 def _market_dict(raw):
@@ -58,8 +54,51 @@ def _market_dict(raw):
 def _market_notes(raw):
     """{마켓: 사유} — 아는 마켓의 빈칸 아닌 사유만."""
     raw = raw if isinstance(raw, dict) else {}
-    notes = {m: _text(raw.get(m), 60).strip() for m in CURATION_MARKETS}
+    notes = {m: _no_private(raw.get(m))[:60].strip() for m in CURATION_MARKETS}
     return {m: note for m, note in notes.items() if note}
+
+
+# 마켓 거절 글 → (코드, 화면에 보일 말, 거르는 모양). 위에서부터 먼저 맞는 것. 코드는 계약 §28.4
+SEND_CODES = (
+    ("account", "판매자 계정 제한", r"(?:계정|판매자|셀러|스토어)[^.]{0,20}(?:제한|정지|위반)|이용\s*(?:정지|제한)"),
+    ("limit", "등록 한도가 참", r"limit_full|등록\s*한도|최대[^.]{0,12}개까지|최대\s*판매\s*수량"),
+    ("policy", "판매 제한 상품", r"판매\s*(?:금지|제한|불가)|KC\s*인증|안전\s*인증|지식\s*재산|상표권|저작권"),
+    ("login", "마켓 연결·로그인", r"로그인|연동|토큰|세션|hmac|api\s*key|인증\s*(?:실패|오류|만료|키)|IP\s*(?:등록|차단|주소)"),
+    ("category", "카테고리", r"카테고리"),
+    ("option", "옵션·속성", r"옵션|속성"),
+    ("brand", "브랜드·제조사", r"브랜드|제조사"),
+    ("shipping", "배송·반품지", r"배송|반품|출고지|택배"),
+    ("image", "이미지", r"이미지|사진"),
+    ("name", "상품명·금칙어", r"상품명|금칙어|금지어|태그|검색어"),
+    ("price", "가격", r"가격|판매가|할인|마진"),
+    ("timeout", "결과를 못 받음", r"시간\s*초과|결과를?\s*(?:받지|못)|응답\s*(?:없|이\s*없)|time\s*-?out"),
+)
+SEND_PRIVATE_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|https?://\S+|0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|[A-Za-z0-9_-]{20,}|\d{9,}")
+
+
+def _no_private(note):
+    """자르기 전에 가린다 — 잘린 뒤에는 키 토막을 알아볼 수 없다."""
+    return SEND_PRIVATE_RE.sub("…", " ".join(_text(note, 600).split()))
+
+
+def send_code(note):
+    """마켓 거절 글 하나 → 까닭 코드. ⛔ 서버에는 코드와 SEND_CODES 의 말만 보낸다 — 마켓 글에는 사람 이름이 섞일 수 있다."""
+    return next((c for c, _, pat in SEND_CODES if re.search(pat, _no_private(note), re.I)), "other")
+
+
+def send_missed(rows):
+    """안 올라간 것 한눈에 — {count, ids(바로 보낼 수 있는 것), lack(필수값이 빈 것), markets:[{market, n, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
+    labels, by = {c: label for c, label, _ in SEND_CODES}, {}
+    for r in rows:
+        done, notes = _market_dict(_json(r["sent_markets"])), _market_notes(_json(r["market_notes"]))
+        for m in [m for m, ok in done.items() if not ok] or ([""] if r["send_state"] == "failed" else []):
+            note = notes.get(m, "") if m else r["send_note"]
+            hit = by.setdefault(m, {}).setdefault(send_code(note), [0, re.sub(r"^limit_full\s*", "", _no_private(note)).strip()[:80]])
+            hit[0] += 1
+    out = [{"market": m, "n": sum(h[0] for h in whys.values()),
+            "whys": [{"code": c, "label": labels.get(c, ""), "n": n, "text": text} for c, (n, text) in sorted(whys.items(), key=lambda x: -x[1][0])]} for m, whys in by.items()]
+    lack = [int(r["id"]) for r in rows if send_missing(r)]
+    return {"count": len(rows), "ids": [int(r["id"]) for r in rows if int(r["id"]) not in lack], "lack": lack, "markets": sorted(out, key=lambda x: -x["n"])}
 
 
 def _market_list(raw):
@@ -292,7 +331,7 @@ def _prune_curation_images(conn, ts=None):
 
 def prune_curation_logs(conn, x_user=None, keep_days=CURATION_KEEP_DAYS,
                         keep_max=CURATION_KEEP_MAX, now_ts=None):
-    """완료 내역을 (a) 7일 초과 / (b) 사람별 최신 200건 초과분에서 지운다.
+    """보낸 기록을 (a) 7일 초과 / (b) 사람별 최신 200건 초과분에서 지운다. 안 보낸 기록은 보낼 때까지 둔다.
 
     `POST /api/curation/log` 가 한 건을 저장한 뒤 부른다. 돌려주는 값:
     `{"rows": 지운 줄 수, "files": 지운 이미지 수}`.
@@ -305,11 +344,11 @@ def prune_curation_logs(conn, x_user=None, keep_days=CURATION_KEEP_DAYS,
         users = [r[0] for r in conn.execute("SELECT DISTINCT x_user FROM curation_logs").fetchall()]
     removed = 0
     for who in users:
-        cur = conn.execute("DELETE FROM curation_logs WHERE x_user=? AND created_at < ?",
+        cur = conn.execute("DELETE FROM curation_logs WHERE x_user=? AND sent=1 AND created_at < ?",
                            (who, cutoff))
         removed += cur.rowcount or 0
         cur = conn.execute(
-            "DELETE FROM curation_logs WHERE x_user=? AND id NOT IN ("
+            "DELETE FROM curation_logs WHERE x_user=? AND sent=1 AND id NOT IN ("
             "SELECT id FROM curation_logs WHERE x_user=? ORDER BY created_at DESC, id DESC LIMIT ?)",
             (who, who, max(1, int(keep_max))))
         removed += cur.rowcount or 0
@@ -365,6 +404,7 @@ def curation_view(row):
         "market_notes": _market_notes(_json(row["market_notes"])),
         "send_markets": _market_list(_json(row["send_markets"])),
         "sent_at": int(row["sent_at"] or 0),
+        "recheck": row["send_state"] == "queued" and row["send_note"] == SEND_UNSURE,
         "missing": send_missing(row),
         "gift_item_no": row["gift_item_no"],
         "gift_price": row["gift_price"],
@@ -373,7 +413,7 @@ def curation_view(row):
         "gift_opt_code": row["gift_opt_code"],
         "gift_opt_name": row["gift_opt_name"],
         "gift_opt_count": int(row["gift_opt_count"] or 0),
-        "gift_check": not row["sent"] and not row["send_state"] and gift_needs_check(row),   # 자동 전송(사은품 바로 전송 끔)이면 «사은품 확인»
+        "gift_check": not row["sent"] and not row["send_state"] and gift_needs_check(row),   # 자동 전송(추가 상품 바로 전송 끔)이면 «상품결합 확인»
         "banner_wait": bool(row["banner_wait"]),
         "note": row["note"],
         "created_at": int(row["created_at"] or 0),
@@ -461,8 +501,19 @@ def _run_results(conn, x_user, since):
     return out
 
 
+def curation_state(item, auto):
+    """가공내역의 칸. 실패했거나 까닭이 있어 남긴 것은 «확인 필요» — 자동 전송을 켰으면 필수값이 빠졌거나 결합을 봐야 해서 못 나간 것도."""
+    if item["send_state"] in ("sent", "partial"):
+        return "done" if item["send_state"] == "sent" else "partial"
+    if item["send_state"] == "failed" or item.get("held") or auto and (item["missing"] or item.get("look")):
+        return "check"
+    return "done" if item["sent"] else "wait"
+
+
 @app.get("/api/curation/list")
 def curation_list():
+    """?state=wait|check|partial|done · kind=all|basic|precise(처음 basic) · item_no · biz_id · offset · limit · include_sent.
+    counts = 이 거르기의 칸마다 수, kinds = {basic, precise}마다의 counts(오늘 작업 카드가 본다)."""
     x_user = user_key()
     if not x_user:
         return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
@@ -481,20 +532,17 @@ def curation_list():
     include_sent = str(request.args.get("include_sent") or "").strip().lower() in {
         "1", "true", "yes", "on"}
     state = _text(request.args.get("state"), 12).strip().lower() or "wait"
-    if state not in CURATION_FILTERS:
+    if state not in CURATION_STATES:
         state = "wait"
+    kind = request.args.get("kind") if request.args.get("kind") in ("all", "precise") else "basic"
     where, args = "x_user=? AND archived=0", [x_user]
-    item_no = _item_no(request.args.get("item_no"))      # 저장 스크립트가 한 상품의 사은품을 읽는다
+    item_no = _item_no(request.args.get("item_no"))      # 저장 스크립트가 한 상품의 추가 상품을 읽는다
     if item_no:
         where += " AND item_no=?"
         args.append(item_no)
     if biz_id:
         where += " AND biz_id=?"
         args.append(biz_id)
-    base, base_args = where, list(args)
-    sent_where, sent_args = where + " AND sent=1", list(args)
-    if not include_sent:
-        where += " AND " + CURATION_FILTERS[state]
     conn = db()
     try:
         # 7일 정리 — 전송 끝난(sent·partial) 지 오래된 기록은 지우지 않고 목록에서만 감춘다
@@ -502,26 +550,41 @@ def curation_list():
                      " AND send_state IN ('sent','partial') AND sent_at>0 AND sent_at<?",
                      (x_user, now() - CURATION_ARCHIVE_DAYS * 86400))
         conn.commit()
-        total = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE " + where,
-                             args).fetchone()["n"]
-        sent_hidden = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE " + sent_where,
-                                   sent_args).fetchone()["n"]
-        counts = {key: conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE %s AND %s" % (base, cond),
-                                    base_args).fetchone()["n"]
-                  for key, cond in CURATION_FILTERS.items()}
-        rows = conn.execute(
-            "SELECT * FROM curation_logs WHERE " + where +
-            " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+        gift_look = not _settings_values(_settings_row(conn, x_user))["gift_auto_send"]
+        auto, kinds, every = _send_auto(conn, x_user), {}, {"basic": [], "precise": []}
+        for r in conn.execute("SELECT * FROM curation_logs WHERE " + where + " ORDER BY created_at DESC, id DESC", args):
+            every["basic"].append((curation_state({"send_state": r["send_state"], "sent": r["sent"], "missing": send_missing(r), "look": gift_look and not r["send_state"] and gift_needs_check(r)}, auto), r["created_at"] or 0, r))
+        if not item_no:
+            _precise_prune(conn, x_user)
+            conn.commit()
+            every["precise"] = [(curation_state(p, auto), p["created_at"], p) for p in precise_rows(conn, x_user) if not biz_id or p["biz_id"] == biz_id]
+        for key, got in every.items():
+            kinds[key] = {s: sum(1 for x in got if x[0] == s) for s in CURATION_STATES}
+        seen = every["basic"] + every["precise"] if kind == "all" else every[kind]
+        counts = {s: sum(1 for x in seen if x[0] == s) for s in CURATION_STATES}
+        sent_hidden = counts["partial"] + counts["done"]
+        picked = sorted((x for x in seen if include_sent or x[0] == state), key=lambda x: -x[1])
+        total, rows = len(picked), [x[2] for x in picked[offset:offset + limit]]
+        extra, rows = {n: r for n, r in enumerate(rows) if isinstance(r, dict)}, [r for r in rows if not isinstance(r, dict)]
         rows = [_before_fill(conn, x_user, r) for r in rows]      # 원본이 빈 옛 기록 — 이 사람 신호·캐시로 채워 둔다
-        items = [curation_view(r) for r in rows]
+        items = [dict(curation_view(r), kind="basic") for r in rows]
         why = _run_results(conn, x_user, now() - CURATION_ARCHIVE_DAYS * 86400) if items else {}
+        look = margin_look(conn, x_user) if items else None
         for it, r in zip(items, rows):
+            if not it["sent"] and not look["old_way"]:               # 보내기 전에만 알린다(최소 마진을 정한 회원만)
+                it["low"] = send_low(look, int(r["supply_price"] or 0), int(r["gift_price"] or 0) if r["gift_enabled"] else 0, r["item_no"], r["gift_item_no"])
+                it["paid"] = pair_paid(look) if r["gift_enabled"] else []
             hit = why.get(r["item_no"])
             if hit and hit[0] >= int(r["created_at"] or 0) - 3600:        # 이 기록을 만든 세트(또는 그 뒤)의 결과만
                 it["run_result"] = {"state": hit[1], "reason": hit[2], "text": hit[3]}
-        return jsonify(ok=True, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
-                       include_sent=include_sent, state=state, counts=counts, sent_hidden=sent_hidden,
-                       has_more=offset + len(rows) < total, items=items)
+        for n, p in sorted(extra.items()):                           # 정밀 상품은 제자리에 끼운다
+            items.insert(n, p)
+        missed = None
+        if state in ("partial", "check") and kind != "precise" and not offset:
+            missed = send_missed([r for s, _, r in every["basic"] if s == state and r["send_state"] in ("partial", "failed")])
+        return jsonify(ok=True, missed=missed, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
+                       include_sent=include_sent, state=state, kind=kind, counts=counts, kinds=kinds, sent_hidden=sent_hidden,
+                       has_more=offset + len(items) < total, items=items)
     finally:
         conn.close()
 
@@ -604,9 +667,10 @@ def redo_in_set(conn, x_user, row):
 
 
 def auto_send_queue(conn, x_user, rows):
-    """자동 전송이 켜져 있으면 보낼 수 있는 기록을 전송 대기로 — 필수값이 빠졌거나 사은품을 확인할 상품(사은품 바로 전송이 꺼져 있으면)은 남긴다. 올린 수."""
+    """자동 전송이 켜져 있으면 보낼 수 있는 기록을 전송 대기로 — 필수값이 빠졌거나 추가 상품을 확인할 상품(자동 전송을 예전에 켜 두고 다시 켜지 않은 회원)은 남긴다. 올린 수."""
     look = _settings_values(_settings_row(conn, x_user))
-    rows = [r for r in rows if not (r["sent"] or r["send_state"] or send_missing(r) or (gift_needs_check(r) and not look["gift_auto_send"]))]
+    biz = send_biz(conn, x_user)[0]
+    rows = [r for r in rows if (biz is None or r["biz_id"] == biz) and not (r["sent"] or r["send_state"] or send_missing(r) or (gift_needs_check(r) and not look["gift_auto_send"]))]
     if not rows or not look["auto_send"]:
         return 0
     send_batch_open(conn, x_user)
@@ -650,9 +714,9 @@ def curation_log():
         gift_summary = _text(data.get("gift_summary"), 80).strip()
         given = set(data) - ({"before_title"} if not before_title else set())   # 빈 원본명으로 지우지 않는다
         gift_no = _item_no(data.get("gift_item_no"))
-        if "gift_item_no" in data:          # AI 가 고른 사은품(가이드 «사은품 고르기») — 빈 값이면 안 고름
+        if "gift_item_no" in data:          # AI 가 고른 추가 상품(가이드 «추가 상품 고르기») — 빈 값이면 안 고름
             if gift_no and not gift_no.isdigit():
-                return jsonify(ok=False, code="BAD_REQUEST", error="사은품 상품번호는 숫자입니다."), 400
+                return jsonify(ok=False, code="BAD_REQUEST", error="추가 상품 번호는 숫자입니다."), 400
             gift_enabled, gift_summary = bool(gift_no), _label(data.get("gift_title"), 80) if gift_no else ""
             given |= {"gift_enabled", "gift_summary", "gift_price", "gift_thumb", "gift_why",
                       "gift_opt_code", "gift_opt_name", "gift_opt_count"}
@@ -748,7 +812,7 @@ def curation_log():
             item_id, created = row["id"], False
         saved = _before_fill(conn, x_user, conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone())
         # 자동 전송(맞춤설정 auto_send)이면 필수값이 다 찬 기록을 바로 전송 대기로 올린다
-        # (같은 타겟으로 고른 사은품은 gift_auto_send 가 꺼져 있으면 남겨 둔다 — 화면 «사은품 확인» 배지, 사용자가 [선택 전송])
+        # (같은 타겟으로 고른 추가 상품은 gift_auto_send 가 꺼져 있으면 남겨 둔다 — 화면 «상품결합 확인» 배지, 사용자가 [선택 전송])
         if row is not None and row["gift_item_no"] != saved["gift_item_no"]:
             gift_send_hold(conn, x_user, item_id)
             saved = conn.execute("SELECT * FROM curation_logs WHERE id=?", (item_id,)).fetchone()
@@ -1001,6 +1065,9 @@ def curation_send_queue_add():
             % ", ".join("?" for _ in ids), [x_user] + ids).fetchall()
         if not rows:
             return jsonify(ok=False, code="NOT_FOUND", error="보낼 항목을 찾지 못했습니다."), 404
+        biz, why = send_biz(conn, x_user)
+        if why or (biz and any(r["biz_id"] != biz for r in rows)):
+            return jsonify(ok=False, code="OTHER_BIZ", error=why or "지금 도매매 계정의 상품이 아닌 것이 있어요. 다른 사업자로 만든 상품은 빼고 골라 주세요."), 409
         lacking = [{"id": int(r["id"]), "item_no": r["item_no"], "missing": send_missing(r)}
                    for r in rows if send_missing(r)]
         if lacking:
@@ -1012,11 +1079,14 @@ def curation_send_queue_add():
         for r in rows:
             # 부분완료 재전송 = 아직 안 간 마켓만(고른 마켓이 없으면 기록에서 실패한 마켓)
             done = _market_dict(_json(r["sent_markets"]))
-            todo = asked or ([m for m, ok in done.items() if not ok] if r["send_state"] == "partial" else [])
+            todo = asked or ([m for m, ok in done.items() if not ok] if any(done.values()) else [])
             todo = [m for m in todo if not done.get(m)]
-            conn.execute("UPDATE curation_logs SET send_state='queued', send_note='', send_queued_at=?,"
+            if asked and not todo:                             # 고른 마켓에 이미 다 갔다 — 빈 목록으로 줄을 세우면 «모든 마켓»이 되어 두 번 올라간다
+                queued.remove(int(r["id"]))
+                continue
+            conn.execute("UPDATE curation_logs SET send_state='queued', send_note=?, send_queued_at=?,"
                          " send_markets=? WHERE id=?",
-                         (now(), json.dumps(todo) if todo else "", int(r["id"])))
+                         (SEND_UNSURE if r["send_state"] == "sending" else "", now(), json.dumps(todo) if todo else "", int(r["id"])))
         conn.commit()
         waiting = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE x_user=?"
                                " AND send_state='queued'", (x_user,)).fetchone()["n"]
@@ -1028,18 +1098,22 @@ def curation_send_queue_add():
 @app.get("/api/curation/send-queue")
 def curation_send_queue():
     """전송 대기 목록 — 피클이 읽어 스피드고로 보낸다(오래 기다린 것부터, 최대 50건).
-    사은품을 바꿔 배너·대표이미지를 다시 만들 상품은 빼고 held 로 센다 — 재생성 ack 가 오면 저절로 실린다."""
+    추가 상품을 바꿔 배너·대표이미지를 다시 만들 상품은 빼고 held 로 센다 — 재생성 ack 가 오면 저절로 실린다."""
     conn = db()
     try:
         x_user, _ = curation_writer(conn)
         if not x_user:
             return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 401
-        rows = conn.execute(
+        biz, why = send_biz(conn, x_user)
+        queued = conn.execute(                               # 지금 도매매 계정의 것만 — 다른 사업자의 상품은 새 계정으로 보내지 않는다
             "SELECT * FROM curation_logs WHERE x_user=? AND send_state='queued' AND banner_wait=0"
-            " ORDER BY send_queued_at, id LIMIT 50", (x_user,)).fetchall()
+            " AND (? IS NULL OR biz_id=?) ORDER BY send_queued_at, id LIMIT 50", (x_user, biz, biz)).fetchall()
         held = conn.execute("SELECT COUNT(*) AS n FROM curation_logs WHERE x_user=? AND send_state='queued'"
                             " AND banner_wait=1", (x_user,)).fetchone()["n"]
-        return jsonify(ok=True, count=len(rows), held=held, items=[curation_view(r) for r in rows])
+        if send_old_way(conn, x_user):
+            return jsonify(ok=True, count=len(queued), held=held, why=why, items=[curation_view(r) for r in queued])
+        rows, group = send_first(conn, x_user, queued)       # 템플릿이 다른 상품은 한 번에 못 보낸다 — 한 묶음씩 준다
+        return jsonify(ok=True, count=len(rows), more=len(queued) - len(rows), held=held, why=why, template=send_basic_view(conn, x_user, group), items=[curation_view(r) for r in rows])
     finally:
         conn.close()
 
@@ -1181,7 +1255,7 @@ def curation_send_queue_ack():
                     " market_status=CASE WHEN ? THEN '전송완료' ELSE market_status END, send_note=?,"
                     " market_notes=?, sent_at=?, send_act_at=?, updated_at=? WHERE id=?",
                     (json.dumps(merged), state, 1 if good else 0, 1 if good else 0,
-                     "" if state == "sent" else (notes or _text(data.get("note"), 120).strip())[:120],
+                     "" if state == "sent" else (notes or _no_private(data.get("note")))[:120],
                      json.dumps(kept, ensure_ascii=False) if kept else "", now(), now(), now(), int(row["id"])))
                 count += 1
                 if state == "sent":
@@ -1193,14 +1267,22 @@ def curation_send_queue_ack():
         if status == "done":
             sets, vals = "market_status='전송완료', sent=1, send_state='sent', send_note='', market_notes='', send_markets='', sent_at=?", [now()]
         elif status == "failed":
-            sets, vals = "send_state='failed', market_notes='', send_note=?", [_text(data.get("note"), 120).strip()]
+            # 이미 간 마켓이 있으면 «전부 실패»가 아니다 — 다음에도 안 간 마켓만 다시 보낸다
+            sets, vals = "send_state=CASE WHEN sent_markets LIKE '%: true%' THEN 'partial' ELSE 'failed' END, market_notes='', send_note=?", [_no_private(data.get("note"))[:120].strip()]
         else:
+            if _send_now(conn, x_user):
+                return jsonify(ok=False, code="PRECISE_SENDING", error="정밀 상품을 보내는 중이에요 — 끝난 다음에 보내세요."), 409
             send_batch_open(conn, x_user)
             sets, vals = "send_state='sending', send_note=''", []
+            biz, why = send_biz(conn, x_user)
+            if biz is not None:
+                where += " AND biz_id=?"
+                args.append(biz)
             where += " AND (sent=0 OR send_state='queued')"
         cur = conn.execute("UPDATE curation_logs SET %s, send_act_at=?, updated_at=? WHERE %s" % (sets, where), vals + [now(), now()] + args)
         conn.commit()
         if status != "done":
+            send_state_sync(conn, x_user)
             return jsonify(ok=True, status=status, count=cur.rowcount)
         all_sent = [r["item_no"] for r in conn.execute("SELECT item_no FROM curation_logs WHERE " + where, args).fetchall()]
         return jsonify(ok=True, status=status, count=cur.rowcount, queue=queue_sent_sync(conn, x_user, all_sent))
@@ -1213,8 +1295,8 @@ def curation_send_queue_ack():
 # «냥아모: 재생성 요청 처리해 줘» 하나. 피클은 GET api/curation/regen 으로 읽어 그 상품의 그 단계만
 # 다시 하고(guides/speedgo-curation-rules.md §6.2) ack 로 지운다. 같은 상품·단계는 한 줄로 합친다.
 # --------------------------------------------------------------------------
-REGEN_PARTS = {"name": "상품명", "image": "대표이미지", "banner": "상단 배너", "thumb": "대표이미지 사은품 다시 얹기", "all": "상품명·대표이미지·상단 배너 전체"}
-GIFT_REDO_PARTS = ("banner", "thumb")     # 사은품이 바뀌면 둘 다 — 다 끝나야 전송 보류가 풀린다
+REGEN_PARTS = {"name": "상품명", "image": "대표이미지", "banner": "상단 배너", "thumb": "대표이미지 추가 상품 다시 얹기", "all": "상품명·대표이미지·상단 배너 전체"}
+GIFT_REDO_PARTS = ("banner", "thumb")     # 추가 상품이 바뀌면 둘 다 — 다 끝나야 전송 보류가 풀린다
 REGEN_MAX = 50              # 사람당 쌓아 두는 요청 상한
 
 

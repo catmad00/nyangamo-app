@@ -240,6 +240,8 @@ class SafeSession(requests.Session):
 
 
 class Speedgo:
+    wrong_set = ""                                  # 고른 사업자의 로그인이 아니면 멈출 까닭(login_sets.check)
+
     def __init__(self, speedgo_base: str = DEFAULT_SPEEDGO, login_base: str = DEFAULT_LOGIN,
                  session_cache: str | None = DEFAULT_SESSION_CACHE, timeout: float = 30.0,
                  js_login_url: str = DEFAULT_JS_LOGIN):
@@ -252,9 +254,12 @@ class Speedgo:
         self.s.headers.update({"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
         self.account = account_key()
         self._load_session()
+        from login_sets import check                     # 사업자별 로그인 세트 — 고른 사업자의 것이 아니면 스피드고에 가지 않는다
+        self.wrong_set = check(account_key() or self.account)
 
     def require_own(self) -> None:
         """금고의 아이디와 저장된 로그인이 같은 계정인지 — 누구 것인지 모르면 멈춘다."""
+        self._own_set()
         if self.account != account_key():
             raise SpeedgoError(EXIT_AUTH, "저장된 스피드고 로그인이 어느 계정 것인지 확인할 수 없습니다 — 금고의 DOMEGGOOK_ID·DOMEGGOOK_PW 를 함께 넣어 다시 로그인하게 해 주세요.")
 
@@ -306,13 +311,19 @@ class Speedgo:
             pass
 
     # --- 요청 -------------------------------------------------------------
+    def _own_set(self) -> None:
+        if self.wrong_set:
+            raise SpeedgoError(EXIT_AUTH, self.wrong_set)
+
     def _get(self, url: str, **kw) -> requests.Response:
+        self._own_set()
         try:
             return self.s.get(url, timeout=self.timeout, **kw)
         except requests.RequestException as exc:
             raise SpeedgoError(EXIT_NETWORK, f"연결 실패: {type(exc).__name__}") from exc
 
     def _post(self, url: str, data, **kw) -> requests.Response:
+        self._own_set()
         try:
             return self.s.post(url, data=data, timeout=self.timeout, **kw)
         except requests.RequestException as exc:
