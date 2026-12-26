@@ -3,7 +3,8 @@
 """쇼츠 — 상세의 실제 사진과 대본 7줄로 세로 영상(1080×1920)을 만든다. 틀과 값은 docs/shorts-template.md.
 
     python3 scripts/make_shorts.py cuts --dir <폴더> <상세 그림 파일이나 주소…>     상세를 장면감으로 나눠 pics/<번호>.jpg 와 번호 시트를 낸다(AI 없이)
-    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/1~7 로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json · shots.jpg(눈으로 볼 컷 모음)
+    python3 scripts/make_shorts.py lines --dir <폴더>                             줄마다 만들 목소리 파일 이름과 읽을 글(글이 바뀌면 이름도 바뀐다)
+    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/ 의 목소리로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json · shots.jpg(눈으로 볼 컷 모음)
 
 plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"line":"자막 겸 대본","shots":[{"pic":3,"at":[0.5,0.4],"move":"in"}, …]} × 7]}
   shots = 그 줄 동안 넘길 컷 하나나 둘(컷이 하나면 pic·crop·at·move 를 줄에 바로 적어도 된다). 1번 줄 = 공감 연출 컷(pics/hook1.jpg → "pic":"hook1"), 2번 줄 = 해결.
@@ -30,6 +31,7 @@ LINE, TOTAL = (8, 30), 170                       # 대본 한 줄 글자 수 · 
 SPEED, GAP, PAUSE, LOUD = 1.30, 0.06, 0.18, -15.1
 SHORTEST, LONGEST = 1.4, 3.6                     # 장면 하나(초)
 FIRST = 2.6                                      # 공감 줄은 여기까지 — 3초 안에 해결이 보이게
+SYNC = 0.1                                       # 완성본에서 자막이 바뀐 뒤 그 말이 들리기까지 — 이보다 어긋나면 멈춘다
 SHOTS, PICS = 10, 6                              # 서로 다른 컷(그림+자른 자리)·서로 다른 그림이 적어도 이만큼
 MOVES = {"in": (1.02, 1.15, 0), "out": (1.15, 1.02, 0), "left": (1.12, 1.12, 1), "right": (1.12, 1.12, -1)}
 FILE_MAX = 11 * 1024 * 1024
@@ -275,23 +277,44 @@ def length(path):
         raise Stop("소리 파일을 읽지 못했습니다: " + os.path.basename(path)) from None
 
 
-def voices(folder, count, silent=False):
+def voice_name(n, line):
+    """n번 줄의 목소리 이름 — 읽는 글이 이름에 들어 있어, 글을 고치면 옛 목소리를 쓰지 못한다."""
+    return "%d-%s" % (n, hashlib.sha256(" ".join(line.split()).encode()).hexdigest()[:6])
+
+
+def onset(path, start=0.0, length=0.0):
+    """말이 들리기 시작하는 때(초) — 그 구간에서 가장 큰 소리의 6% 를 처음 넘는 곳. 소리가 없으면 None."""
+    import array
+    got = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True)
+    data = array.array("h", got.stdout[:len(got.stdout) // 2 * 2])
+    data = data[round(start * 16000):round((start + length) * 16000) if length else len(data)]
+    loud = [max(map(abs, data[i:i + 80])) for i in range(0, len(data) - 79, 80)]
+    top = max(loud, default=0)
+    return next(i * 0.005 for i, v in enumerate(loud) if v >= top * 0.06) if top > 300 else None
+
+
+def voices(folder, lines, silent=False):
     """줄마다 빠르게 하고 긴 쉼을 줄인 소리 → [(파일, 초)]. 소리가 없으면 멈춘다(--silent 는 확인용)."""
     out, lack = [], []
     os.makedirs(os.path.join(folder, "voice"), exist_ok=True)
-    for n in range(1, count + 1):
-        src = next((p for p in (os.path.join(folder, "voice", "%d.%s" % (n, x)) for x in ("mp3", "wav", "m4a", "ogg")) if os.path.isfile(p)), "")
+    for n, line in enumerate(lines, 1):
+        name = voice_name(n, line)
+        src = next((p for p in (os.path.join(folder, "voice", "%s.%s" % (name, x)) for x in ("mp3", "wav", "m4a", "ogg")) if os.path.isfile(p)), "")
         if not src:
-            lack.append(str(n))
+            lack.append(name + ".mp3")
             out.append(("", 0.0))
             continue
-        to = os.path.join(folder, "voice", "%d.fast.flac" % n)
+        to = os.path.join(folder, "voice", name + ".fast.flac")
         if not os.path.isfile(to) or os.path.getmtime(to) < os.path.getmtime(src):
             quiet = "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=%s:stop_threshold=-45dB" % (PAUSE * SPEED)
             run(["-i", src, "-af", "%s,atempo=%s,aresample=48000" % (quiet, SPEED), "-ac", "1", to])
+            late = onset(to) or 0
+            if late > 0.03:                          # 숨소리처럼 작은 앞소리도 덜어 자막과 같이 시작하게
+                run(["-ss", "%.3f" % (late - 0.02), "-i", to, to + ".cut.flac"])
+                os.replace(to + ".cut.flac", to)
         out.append((to, length(to)))
     if lack and not silent:
-        raise Stop("목소리가 없습니다: voice/%s.mp3 — 줄마다 한 파일씩 만들어 두세요." % ",".join(lack))
+        raise Stop("목소리가 없습니다: voice/%s — `lines` 가 찍는 글 그대로 읽혀 그 이름으로 두세요. 글이 바뀐 줄은 새로 만듭니다(옛 목소리의 이름만 바꾸면 자막과 다른 말을 합니다)." % " · ".join(lack))
     return out
 
 
@@ -382,7 +405,7 @@ def make(folder, silent=False):
     plan, look = checked(folder), read(folder, "look.json")
     look = {k: look.get(k) or v for k, v in (("color", "navy"), ("hex", "#14243C"), ("font", "Pretendard"))}
     os.makedirs(os.path.join(folder, "scenes"), exist_ok=True)
-    said = voices(folder, SCENES, silent)
+    said = voices(folder, [r["line"] for r in plan["scenes"]], silent)
     secs = [min(LONGEST, max(SHORTEST, (s or len(r["line"]) / 9.5) + GAP)) for (_, s), r in zip(said, plan["scenes"])]
     slow = [str(n) for n, (_, s) in enumerate(said, 1) if s + GAP > LONGEST]
     if slow:
@@ -405,6 +428,13 @@ def make(folder, silent=False):
     out = os.path.join(folder, "shorts.mp4")
     run(["-f", "concat", "-safe", "0", "-i", os.path.join(folder, "scenes", "list.txt"), *parts, "-filter_complex", ";".join(chain + [join + loud + "[a]"]),
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", "%.3f" % (sum(frames) / FPS), out])
+    late, at = [], 0
+    for n, (path, _) in enumerate(said):
+        got = onset(out, at, frames[n] / FPS) if path else 0
+        late.append(1.0 if got is None else got)
+        at += frames[n] / FPS
+    if max(late) > SYNC:
+        raise Stop("자막과 목소리가 어긋납니다: " + " · ".join("%d번 %.2f초" % (n, v) for n, v in enumerate(late, 1) if v > SYNC) + " — 그 줄의 목소리를 다시 만드세요.")
     run(["-i", out, "-vf", "scale=480:854", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", os.path.join(folder, "small.mp4")])
     run(["-ss", "0.7", "-i", out, "-frames:v", "1", "-vf", "scale=720:1280", "-q:v", "4", os.path.join(folder, "cover.jpg")])
     middle, start = [], 0
@@ -417,8 +447,8 @@ def make(folder, silent=False):
         raise Stop("영상이 너무 큽니다(%.1fMB)." % (os.path.getsize(out) / 1048576))
     with open(os.path.join(folder, "shorts.json"), "w", encoding="utf-8") as fh:
         json.dump({"title": plan["name"], "color": look["color"], **({"font_missed": font} if missed else {})}, fh, ensure_ascii=False)
-    return "쇼츠를 만들었습니다 — %.1f초 · %.1fMB(앱에서 보는 것 %.1fMB) · 새로 만든 장면 %d개%s%s" % (
-        sum(frames) / FPS, os.path.getsize(out) / 1048576, os.path.getsize(os.path.join(folder, "small.mp4")) / 1048576, sum(fresh), " · 소리 없음(확인용)" if silent else "",
+    return "쇼츠를 만들었습니다 — %.1f초 · %.1fMB(앱에서 보는 것 %.1fMB) · 새로 만든 장면 %d개 · 자막과 말의 어긋남 가장 큰 곳 %.2f초%s%s" % (
+        sum(frames) / FPS, os.path.getsize(out) / 1048576, os.path.getsize(os.path.join(folder, "small.mp4")) / 1048576, sum(fresh), max(late), " · 소리 없음(확인용)" if silent else "",
         "\n고른 글꼴 «%s»을 받지 못해 기본체로 만들었습니다 — 회원에게 그대로 알려 주세요." % font if missed else "")
 
 
@@ -428,12 +458,16 @@ def main(argv=None):
     c = sub.add_parser("cuts")
     c.add_argument("--dir", required=True)
     c.add_argument("sources", nargs="+")
+    sub.add_parser("lines").add_argument("--dir", required=True)
     m = sub.add_parser("make")
     m.add_argument("--dir", required=True)
     m.add_argument("--silent", action="store_true", help="목소리 없이 확인만 — 올리지 않는다")
     a = p.parse_args(argv)
     try:
-        print(cuts(a.dir, a.sources) if a.cmd == "cuts" else make(a.dir, a.silent))
+        if a.cmd == "lines":
+            print("\n".join("voice/%s.mp3 | %s" % (voice_name(n, r["line"]), r["line"]) for n, r in enumerate(checked(a.dir)["scenes"], 1)))
+        else:
+            print(cuts(a.dir, a.sources) if a.cmd == "cuts" else make(a.dir, a.silent))
         return 0
     except Stop as exc:
         print(str(exc))

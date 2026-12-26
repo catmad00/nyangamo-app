@@ -8,6 +8,7 @@ import re
 
 import make_shorts as ms
 
+ANY_COLOR = False      # 추가 상품을 재고 있는 색으로 발주할 수 있나 — 색 하나로 고정돼 발주되는 동안은 «랜덤»이라고 적지 않고 실제로 보내는 색을 적는다. 열면 «색상 랜덤 발송»이 붙는다
 INTRO_FROM = (("base.jpg", "main.jpg"), ("photo-gift.jpg", "gift.jpg"))      # 대표이미지를 만들 때 둔 컷 → 배너에 쓸 이름
 
 CIRCLE = """만드는 법(사은품으로 붙이기) — 메인 상품은 기본 모드처럼 문구 없는 새 대표이미지, 그 위에 추가 상품 하나.
@@ -24,14 +25,14 @@ TOGETHER = """만드는 법(함께 찍기) — 메인 상품·추가 상품 사�
 
 SHORTS = """만드는 법 — 색·글꼴은 look.json 에 있다(고치지 않는다).
 1. python3 scripts/make_shorts.py cuts --dir {path} <메인 상품 상세 그림 주소…> → 번호 시트를 한 번 본다.
-2. 연출 컷 {path}/pics/hook1.jpg(정사각): 이 상품이 없어 불편한 순간의 한국 사람·한국의 집이나 거리. 이미 쓰는 그림 도구(Flow → 막히면 자체 AI)로, 따로 돈이 드는 것은 쓰지 않는다. 상품·글자·상표는 그리지 않는다 — 상품은 늘 상세의 실제 사진. 어색하거나 상품처럼 보이는 것이 나오면 버리고 한 번만 다시. 못 그리면 plan 의 "hook_missed" 에 까닭.
+2. 연출 컷 {path}/pics/hook1.jpg(정사각): 이 상품이 없어 곤란한 순간을, 넘기려다 멈추게 하는 한 장면으로 — «저러면 어떡해?»(터지기 직전의 난처함) · «왜 저러지?»(까닭이 궁금한 모습) · 크게 드러난 표정 가운데 하나. 상품과 어울리면 매력적인 모델도 좋다. 사람은 늘 **한국인 성인**(그리는 말에 Korean 을 적는다), 장소도 한국의 집·거리. 팔짱 끼고 서 있는 밋밋한 자세는 다시. 실제 인물을 닮게 하거나 노출로 끌지 않고, 상품이 못 하는 효과를 보여 주지 않는다. 이미 쓰는 그림 도구(Flow → 막히면 자체 AI)로, 따로 돈이 드는 것은 쓰지 않는다. 상품·글자·상표는 그리지 않는다 — 상품은 늘 상세의 실제 사진. 어색하거나 상품처럼 보이는 것이 나오면 버리고 한 번만 다시. 못 그리면 plan 의 "hook_missed" 에 까닭.
 3. {path}/plan.json — 모양은 make_shorts.py 맨 위 설명. 줄마다 shots 1~2개, 서로 다른 컷 {shots}개·그림 {pics}가지 넘게. 글자·연락처·다른 상품은 crop 으로 빼고, 못 빼면 쓰지 않는다. 인증서·안내 글 그림도 쓰지 않는다.
 4. 대본 7줄, 줄마다 15~23자: ① 불편한 순간에 공감(연출 컷, {first}초까지) → ② 그걸 해결하는 이 상품(쓰는 모습 컷) → ③ 쓰는 사람 → ④⑤ 장점 → ⑥ 쓰임 → ⑦ «아래 상품 태그에서 확인하세요!». 상세에 적힌 것만, 적힌 만큼만(○ 생활방수 ✗ 물도 막아요). 과장·사은품 이야기는 넣지 않는다. 목소리를 만들기 전에 맞춤법을 한 번 더 본다.
-5. 목소리 ko-kr-podcaster-4 로 줄마다 한 파일씩 {path}/voice/1.mp3 … 7.mp3(빠르기는 손대지 않는다). 못 만들면 --failed "목소리를 만들지 못했어요".
+5. python3 scripts/make_shorts.py lines --dir {path} → 줄마다 만들 파일 이름과 읽을 글이 나온다. 목소리 ko-kr-podcaster-4 로 **그 글 그대로** 그 이름에(빠르기는 손대지 않는다). 글을 고치면 이름도 바뀐다 — 옛 목소리의 이름만 바꿔 쓰지 않는다(자막과 다른 말을 한다). 못 만들면 --failed "목소리를 만들지 못했어요".
 6. python3 scripts/make_shorts.py make --dir {path} → 컷마다 한 장씩 모은 shots.jpg 를 열어 본다: 상품이 무엇인지 바로 보이나(자전거만·검은 천만 보이는 컷은 바꾼다) · 가장자리에 흰 띠나 기운 사진 끝이 없나 · 자막이 그 그림과 맞고 오타가 없나. 다 맞으면 put. 고치면 다시 make — 그 장면만 새로 만든다."""
 
 INTRO = """만드는 법 — 상세 맨 위에 붙일 배너 한 장(본품 + 사은품). 공급사 상세가 바로 아래 있으니 다른 글이나 사진은 더하지 않는다. 폴더에 앞서 만든 컷: {have}. 없는 것만 글자 없는 사진으로 잘라 둔다.
-1. {path}/intro.json — 모양은 make_set_intro.py 맨 위 설명. title 은 상품을 사야 할 까닭 1~2줄, 상세에 적힌 것만(후기·순위·없는 수치는 쓰지 않는다).{random}
+1. {path}/intro.json — 모양은 make_set_intro.py 맨 위 설명. title 은 상품을 사야 할 까닭 1~2줄, 상세에 적힌 것만(후기·순위·없는 수치는 쓰지 않는다).{note}
 2. python3 scripts/make_set_intro.py --dir {path} → intro.jpg 를 열어 글자가 잘리지 않았는지 본 뒤 put."""
 
 
@@ -75,5 +76,7 @@ def how(part, path, job, made) -> str:
     from make_thumb_gift import GIFT_LEAST
     gift = job.get("gift") or {}
     many = (gift.get("opt_count") or 0) >= 2 or gift.get("opt_code") not in (None, "", "00")      # 앞서 만든 것엔 옵션 수가 없다
-    return text.format(path=path, no=job["item_no"], option="보내는 옵션(%s — 색은 랜덤이니 아무 색이나)" % (gift.get("opt_name") or "옵션 하나") if many else "이 상품",
-                       random=' 추가 상품이 색·무늬를 고르는 옵션이면 gift 에 "random": true — 배너에 «색상·디자인 랜덤»이 들어간다.' if many else "", least=GIFT_LEAST, shots=ms.SHOTS, pics=ms.PICS, first=ms.FIRST, **made)
+    sent = " ".join((gift.get("opt_name") or "").split())
+    note = "" if not many else "색상 랜덤 발송" if ANY_COLOR else (sent + " 발송")[:20] if sent else ""
+    return text.format(path=path, no=job["item_no"], option="보내는 옵션(%s)" % sent if many and sent and not ANY_COLOR else "보내는 옵션(아무 색이나)" if many else "이 상품",
+                       note=' gift 에 "note": "%s" 를 그대로 넣는다 — 실제로 보내는 것과 배너가 같게.' % note if note else "", least=GIFT_LEAST, shots=ms.SHOTS, pics=ms.PICS, first=ms.FIRST, **made)

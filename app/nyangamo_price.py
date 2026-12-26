@@ -12,7 +12,7 @@ PRICE_SHIP_FEE = 33                            # 구매자가 따로 낸 배송�
 PRICE_FEE = {"smartstore": 66, "coupang": 120, "elevenst": 130, "gmkt": 130, "iac": 130, "lotteon": 130}      # 천분율, 부가세 포함. 카테고리마다 달라 잡화에서 가장 높은 값
 PRICE_FEE_GUESS = ("smartstore", "elevenst", "iac", "lotteon")      # 공식 표를 못 읽어 어림한 마켓(쿠팡·G마켓은 공식 표)
 PRICE_DISCOUNT = {"smartstore": 5, "coupang": 5, "elevenst": 6, "gmkt": 4, "iac": 4, "lotteon": 5}      # 우리가 만드는 템플릿의 할인(%) — scripts/speedgo_setup_apply.py DISCOUNT 와 같은 값
-COUPANG_OPEN = False                           # 쿠팡 템플릿도 저절로 만드나 — 스피드고에 처음 저장한 것(speedgo_templates.py coupang --apply)을 눈으로 확인한 뒤 연다. 닫혀 있으면 쿠팡은 회원의 대표 템플릿으로 센다
+COUPANG_OPEN = True                            # 쿠팡 템플릿도 저절로 만드나 — 12-26 첫 저장(140052·140053)을 다시 읽어 확인하고 열었다. 닫혀 있으면 쿠팡은 회원의 대표 템플릿으로 센다
 PRICE_STEPS, PRICE_ADD = (18, 21, 24, 27, 31), 2000      # 최소 마진 25% 일 때 스마트스토어 배수(10배) · 추가금액. 다른 마켓은 +0.2배
 PRICE_EXTRA = 10000                            # 비싼 상품용에 추가 상품을 붙일 때 — 이 값까지 한 벌로
 

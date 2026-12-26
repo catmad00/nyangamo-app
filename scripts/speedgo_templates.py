@@ -6,7 +6,7 @@
 
     ahead   [--apply]                        보내기 전에 미리 — 앱에 물어 이 회원이 쓸 단계만 준비하고 앱에 알린다. 만들 것이 없으면 아무것도 하지 않는다
     report  --input out.json                 prepare 의 출력을 앱에 올린다(앱은 이것을 보고 보낼 템플릿을 정한다)
-    coupang [--step 단계] [--apply]          쿠팡 템플릿 하나만 — 저절로 만들기를 열기 전에 사람이 눈으로 확인하는 첫 저장. 단계를 안 주면 앱이 지금 쓸 첫 단계
+    coupang [--step 단계] [--apply]          쿠팡 템플릿 하나만 — 눈으로 확인하며 만들 때. 단계를 안 주면 앱이 지금 쓸 첫 단계
     prepare --input plan.json [--apply]     마켓마다 맞는 템플릿이 있으면 건너뛰고, 없으면 만들고 다시 읽어 확인한다
     window  --input group.json [--pick]     전송 창에서 실행할 JS — --pick 이면 그 묶음 템플릿을 고르고, 늘 지금 값을 읽어 돌려준다
     check   --input group.json --window read.json    읽은 값이 그 묶음 것인지. 종료코드 0 일 때만 전송한다
@@ -28,7 +28,7 @@ group.json = POST api/precise/send 답의 group — {"kind","markets":{"smartsto
 - 기본: 회원의 대표 템플릿이 있으면 그대로 쓴다. 템플릿은 있는데 대표가 없으면 만들지 않고 choose_default. 하나도 없을 때만 앱의 기본 배수로 만든다.
 - 권장가격 단계(nyang, 기본·정밀 공용 — 값은 앱의 app/nyangamo_price.py 가 정한다): 그 마켓의 대표 템플릿을 베껴 배수·추가금·할인·배송비 포함·제목만 바꾼다(배송지·반품지·정책·연락처를 지어내지 않는다). 대표로 지정하지 않는다.
 - 저장하면 목록과 값을 다시 읽는다. 다르면 needs_ai — 그 템플릿으로 보내지 않는다.
-🔴 쿠팡은 app/nyangamo_price.py COUPANG_OPEN 이 닫혀 있는 동안 저절로 만들지 않는다(coupang_identity_unknown). 첫 저장은 coupang 명령으로만.
+🔴 쿠팡에 문제가 보이면 app/nyangamo_price.py COUPANG_OPEN 을 닫는다 — 저절로 만들지 않고(coupang_identity_unknown) 회원의 대표 템플릿으로 보낸다.
 """
 from __future__ import annotations
 

@@ -4,8 +4,8 @@
 
     python3 scripts/make_set_intro.py --dir <폴더>      intro.json 과 그림들로 intro.jpg 를 만든다
 
-intro.json = {"color":"coral", "title":["첫 줄","둘째 줄"], "main":{"pic":"main.jpg","name":"상품 이름","count":1}, "gift":{"pic":"gift.jpg","name":"추가 상품 이름","line":"같이 쓰면 좋은 까닭","random":true}}
-random = 색·무늬가 여럿인 추가 상품 — «색상·디자인 랜덤»을 적는다(없으면 뺀다).
+intro.json = {"color":"coral", "title":["첫 줄","둘째 줄"], "main":{"pic":"main.jpg","name":"상품 이름","count":1}, "gift":{"pic":"gift.jpg","name":"추가 상품 이름","line":"같이 쓰면 좋은 까닭","note":"핑크 발송"}}
+note = 색·무늬가 여럿인 추가 상품에서 실제로 보내는 것(precise_run.py start 가 적어 준다, 없으면 뺀다).
 그림은 폴더 안 파일 이름. 틀과 글자 크기는 여기서 정하고, 글은 상세에 적힌 것만 쓴다.
 """
 from __future__ import annotations
@@ -118,7 +118,7 @@ def make(folder) -> str:
 
     n = data["main"].get("count") if isinstance(data["main"].get("count"), int) else 1
     card(PAD, data["main"], "본품 %d개" % n)
-    card(W - PAD - side, gift, "사은품 1개", gift["line"], "색상·디자인 랜덤" if gift.get("random") is True else "")
+    card(W - PAD - side, gift, "사은품 1개", gift["line"], str(gift.get("note") or "").strip()[:20])
     x, y = W / 2, top + 92 + side / 2
     d.ellipse((x - 36, y - 36, x + 36, y + 36), fill="#FFFFFF")
     d.ellipse((x - 30, y - 30, x + 30, y + 30), fill=c["accent"])

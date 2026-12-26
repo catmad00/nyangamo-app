@@ -531,7 +531,7 @@ def build_template(key: str, html: str, inp: dict, ss_address: dict | None) -> t
 
 
 def coupang_gate(client, key: str) -> None:
-    """쿠팡 템플릿은 첫 실제 저장을 눈으로 확인하기 전까지 저절로 만들지 않는다 — app/nyangamo_price.py COUPANG_OPEN. 그 첫 저장은 speedgo_templates.py coupang 만 한다."""
+    """app/nyangamo_price.py COUPANG_OPEN 을 닫으면 쿠팡 템플릿을 저절로 만들거나 고치지 않는다. 닫혀 있어도 speedgo_templates.py coupang 은 만든다."""
     if key == "coupang" and not (COUPANG_OPEN or getattr(client, "coupang", False)):
         raise NeedsAI("coupang_identity_unknown")
 
