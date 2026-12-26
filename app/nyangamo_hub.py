@@ -881,7 +881,7 @@ def save_biz_account(conn, x_user, domeme_id, biz="", **more):
 
 
 def _biz_swap(conn, x_user, old_id, new_id):
-    """도매매 계정이 바뀐다 — 앞 계정의 스피드고 점검값은 적어 두고, 새 계정에서 전에 읽은 것이 있으면 되살린다(대표를 오갈 때마다 2분 점검을 다시 하지 않게). 공간 확보는 지우는 일이라 꺼진 채로 둔다."""
+    """도매매 계정이 바뀐다 — 앞 계정의 스피드고 점검값은 적어 두고, 새 계정에서 전에 읽은 것이 있으면 되살린다(대표를 오갈 때마다 2분 점검을 다시 하지 않게). 공간 확보도 사업자마다 따로 두고 되살린다(cleanup_swap)."""
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("setup_park:" + x_user,)).fetchone()
     parks, seen = (_json(row["v"]) if row else None) or {}, _setup_row(conn, x_user)
     if seen and seen["state_json"]:
@@ -1046,8 +1046,8 @@ def biz_picked(conn, x_user, domeme_id):
 
 @app.post("/api/biz/main")
 def biz_main():
-    """{biz_id, books?: move|keep} — 앱에서 대표를 골랐다(화면에서 회원만). → 사업자 목록 응답 + clean_off(켜 두었던 공간 확보가 꺼졌다).
-    켜 둔 예약이 다른 사업자의 것으로 남게 되면 books 없이는 409 BOOKS_ASK {books: [{kind, at, name}], clean}."""
+    """{biz_id, books?: move|keep} — 앱에서 대표를 골랐다(화면에서 회원만). → 사업자 목록 응답.
+    켜 둔 예약이 다른 사업자의 것으로 남게 되면 books 없이는 409 BOOKS_ASK {books: [{kind, at, name}]}."""
     conn = db()
     try:
         x_user, via_token = curation_writer(conn)
@@ -1068,11 +1068,10 @@ def biz_main():
             return jsonify(ok=False, code="BIZ_NO_ACCOUNT", error="첫 점검이 끝난 뒤에 바꿀 수 있어요."), 409
         biz_settle(conn, x_user)
         old = _biz_account(conn, x_user)
-        clean = conn.execute("SELECT 1 FROM cleanup_plan WHERE x_user=? AND enabled=1", (x_user,)).fetchone()
         left, on = _books_leave(conn, x_user, who), _books_on(conn, x_user)
         same = who.lower() == _biz_chosen(conn, x_user)["id"].lower()        # 이미 대표다 — 남겨 둔 예약을 다시 묻지 않는다
         if left and not same and data.get("books") not in ("move", "keep"):
-            return jsonify(ok=False, code="BOOKS_ASK", error="켜 둔 예약을 어떻게 할지 골라 주세요.", clean=bool(clean),
+            return jsonify(ok=False, code="BOOKS_ASK", error="켜 둔 예약을 어떻게 할지 골라 주세요.",
                            books=[{"kind": k, "at": on[k], "name": b["name"]} for k, b in left.items()]), 409
         left = left if data.get("books") == "keep" or same and data.get("books") != "move" else {}
         book_biz_save(conn, x_user, left)
@@ -1082,7 +1081,7 @@ def biz_main():
         if not wait:
             save_biz_account(conn, x_user, who, row["id"])
         _biz_main_save(conn, x_user, {"id": who, "biz": row["id"], "name": row["name"], "wait": wait, **({"turn": turn} if turn else {}), **({"ask": True} if _vault_other(conn, x_user, who, old["id"]) else {})})
-        return jsonify(ok=True, clean_off=bool(clean and not wait and other), **biz_body(conn, x_user, rows))
+        return jsonify(ok=True, **biz_body(conn, x_user, rows))
     finally:
         conn.close()
 

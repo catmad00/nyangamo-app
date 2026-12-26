@@ -994,6 +994,20 @@ window.Precise = function (ui) {
     else return void card.appendChild(wait(j.doing.indexOf(key) >= 0 ? "만드는 중이에요" : "차례를 기다리고 있어요"));
     if (fix) card.appendChild(ask(NAMES[key] + " 다시", "ghost full", function () { act(j.item_no, "ask", { part: key }); }, "pc-redo"));
   }
+  /** 드라이브가 연결되지 않아 쇼츠를 정리하지 못했을 때만 — 닫으면 다시 안 뜬다 */
+  function driveAsk(box) {
+    if (!st.data.clip_ask) return;
+    var row = el("div", "pc-drive");
+    row.appendChild(el("span", null, "드라이브에 클립용 폴더(영상 + 커버 + 제목·태그 요약)를 자동으로 정리하려면 연결하세요"));
+    row.appendChild($("pcDriveAsk").firstElementChild.cloneNode(true));
+    var no = btn("닫기", "ghost", function () {
+      st.data.clip_ask = false;
+      row.remove();
+      api("api/precise/clip", { method: "POST", body: { hide: true } });
+    }, "pc-drive-no");
+    row.appendChild(no);
+    box.appendChild(row);
+  }
   var KEPT = "앱에 저장했어요. 마켓에는 아직 함께 가지 않아요";
   var SHOW = {
     intro: function (d, box, j) {
@@ -1011,6 +1025,7 @@ window.Precise = function (ui) {
       if (d.font_missed) box.appendChild(el("p", "pc-msg warn", "고른 글꼴 «" + clean(d.font_missed, 20) + "»을 받지 못해 기본체로 만들었어요. [쇼츠 다시]를 누르면 다시 받아 봐요"));
       box.appendChild(st.clip.box);
       box.appendChild(el("p", "pc-say", KEPT));
+      driveAsk(box);
     },
     attrs: function (d, box, j) {
       [["smartstore", "스마트스토어"], ["coupang", "쿠팡"]].forEach(function (m) {

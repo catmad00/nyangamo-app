@@ -24,7 +24,20 @@ def _gift_drop_cache(conn, x_user, biz_id, only=None):
 
 
 # 이름에 들어 있으면 늘 빼는 말(지침 §0.1) — «운동화 세척솔»처럼 본품 보조용품일 수 있는 말은 넣지 않는다(그건 AI 가 본다)
-GIFT_NEVER = re.compile("성인용품|콘돔|딜도|오나홀|러브젤|섹스|포켓몬|산리오|헬로키티|쿠로미|시나모롤|디즈니|카카오프렌즈|짱구")
+GIFT_NEVER = re.compile("성인용품|콘돔|딜도|오나홀|러브젤|섹스")
+# 남의 상표·캐릭터 — 새로 고르는 상품에만 쓴다(이미 만들었거나 올린 상품은 내리지 않는다). 평범한 말과 겹치는 이름(반스타킹·대리석 마블·폴로 넥·프라다 원단·샤넬 라인)은 빼거나 뒤 낱말로 가른다.
+# 전자제품 이름은 «아이폰 호환»처럼 어디에 맞는지 알리는 말이라 넣지 않는다
+BRAND_RE = re.compile("(?:나이키|아디다스|뉴발란스|언더아머|노스페이스|아크테릭스|파타고니아|룰루레몬|라코스테|랄프로렌|타미힐피거|캘빈클라인|스투시|슈프림|톰브라운|몽클레어|구찌|루이비통|에르메스|버버리|발렌시아가|발렌티노|"
+                      "보테가베네타|크리스찬디올|까르띠에|롤렉스|크록스|스타벅스|프라다(?!천|원단|소재)|샤넬(?!라인|트위드|자켓|재킷))(?!호환|전용|용)|"
+                      "포켓몬|피카츄|산리오|헬로키티|쿠로미|시나모롤|마이멜로디|폼폼푸린|디즈니|미키마우스|미니마우스|곰돌이푸(?!쉬|시)|스누피|도라에몽|짱구는|짱구캐릭터|카카오프렌즈|뽀로로|티니핑|스파이더맨|어벤져스|슈퍼마리오|지브리|토토로")
+BRAND_EN_RE = re.compile(r"(?<![a-z])(?:nike|adidas|new balance|under armour|the north face|arc'?teryx|patagonia|lululemon|lacoste|ralph lauren|tommy hilfiger|calvin klein|stussy|thom browne|hood by air|moncler|gucci|louis vuitton|hermes|"
+                         r"burberry|balenciaga|valentino|chanel|christian dior|cartier|rolex|crocs|starbucks|pokemon|pikachu|sanrio|hello kitty|disney|snoopy|doraemon|super mario)(?![a-z])", re.I)
+
+
+def brand_in(title):
+    """상품명에 든 남의 상표·캐릭터 이름 | ''."""
+    hit = BRAND_RE.search(title.replace(" ", "")) or BRAND_EN_RE.search(title)
+    return hit[0] if hit else ""
 
 
 def gift_why_text(raw):
@@ -43,7 +56,7 @@ def gift_prompt_lines(items):
     """
     seen, first, rest = set(), [], []
     for it in items:
-        if GIFT_NEVER.search(it["title"].replace(" ", "")):
+        if GIFT_NEVER.search(it["title"].replace(" ", "")) or brand_in(it["title"]):
             continue
         name = " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)|\|", " ", it["title"]).split())[:GIFT_PROMPT_NAME]
         key = name.replace(" ", "")[:4]
@@ -652,7 +665,7 @@ def gift_candidates():
             items = fit
         lines = gift_prompt_lines(items)
         if items and not lines:
-            extra["why"] = "excluded 후보 %d개 모두 성인용품·캐릭터 상품" % len(items)
+            extra["why"] = "excluded 후보 %d개 모두 성인용품·상표나 캐릭터 상품" % len(items)
         if via_token or not item_no:                   # 화면의 [바꾸기](item_no 로 조회)는 세트 진행이 아니다
             live_auto(conn, x_user, "추가 상품 후보 %d개 확인" % len(lines))
         return jsonify(ok=True, biz_id=biz_id, supplier_id=sid, items=items, total=payload.get("total", len(items)),

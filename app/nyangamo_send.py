@@ -72,10 +72,10 @@ def send_park(conn, x_user, old_id, new_id):
 
 
 def biz_changed(conn, x_user, old_id, new_id):
-    """도매매 계정이 바뀌었다 — 앞 계정에서 읽은 것(마켓 연결·템플릿·등록 수·지우기 확인)을 비운다. 연락처는 사업자마다 따로 두고, 가공 기록·배수는 남고, 전송 대기는 그 계정으로 돌아오면 되살아난다."""
+    """도매매 계정이 바뀌었다 — 앞 계정에서 읽은 것(마켓 연결·템플릿)을 비운다. 공간 확보와 연락처는 사업자마다 따로 두고, 가공 기록·배수는 남고, 전송 대기는 그 계정으로 돌아오면 되살아난다."""
     contact_swap(conn, x_user, old_id, new_id)
     conn.execute("UPDATE speedgo_setup SET state_json='' WHERE x_user=?", (x_user,))
-    conn.execute("UPDATE cleanup_plan SET enabled=0, confirmed=0, last_json='', registered_json='', limits_json='' WHERE x_user=?", (x_user,))
+    cleanup_swap(conn, x_user, old_id, new_id)
     conn.execute("DELETE FROM app_meta WHERE k IN (?,?,?)", ("send_tpl:" + x_user, "keypull:" + x_user, "okey:" + x_user))
     send_park(conn, x_user, old_id, new_id)
 
@@ -149,16 +149,50 @@ def send_old_way(conn, x_user):
     return gift_old_way(conn, x_user) and not _precise_docs(conn, x_user)
 
 
+SEND_FULL = "등록 한도가 차서 이 마켓은 빼고 보냈어요 — 자리를 비운 뒤 다시 보내 주세요"
+SEND_FULL_FRESH = 86400        # 초 — 한도 거절 뒤 등록 수를 다시 세지 못했을 때 «찼다»고 보는 시간
+
+
+def send_room(conn, x_user):
+    """남은 등록 자리 {마켓: 수} — 마켓이 한도로 거절해 실제 한도를 아는 곳만. 센 등록 수에 그 뒤 올라간 수를 더해 뺀다. 모르는 마켓은 싣지 않는다(짐작으로 막지 않는다)."""
+    row, ts = _cleanup_row(conn, x_user), now()
+    limits = _cleanup_limits(row)
+    if not limits:
+        return {}
+    plan, reg = cleanup_plan_from(_json(row["plan_json"])), _json(row["registered_json"]) or {}
+    counts, at, biz = _cleanup_counts(reg.get("counts")), int(reg.get("at") or 0), send_biz(conn, x_user)[0]
+    went = [_market_dict(_json(r["sent_markets"])) for r in conn.execute("SELECT sent_markets FROM curation_logs WHERE x_user=? AND sent_at>? AND (? IS NULL OR biz_id=?)", (x_user, at, biz, biz)).fetchall()]
+    went += [{m: v[0] for m, v in _send_of(d, biz)["markets"].items()} for d in (_precise_docs(conn, x_user) if PRECISE_SHOW else []) if (d.get("sent_at") or 0) > at and _send_of(d, biz)]
+    out = {}
+    for m, rec in limits.items():
+        got = cleanup_learned(limits, m, plan["markets"][m]["limit"], ts)
+        if rec.get("full", 0) > at and ts - rec["full"] < SEND_FULL_FRESH:
+            out[m] = 0
+        elif got and m in counts:
+            out[m] = max(0, got[0] - counts[m] - sum(bool(w.get(m)) for w in went))
+    return out
+
+
+def _take_room(room, markets):
+    """이 상품을 보낼 때 자리가 없는 마켓 — 나머지 마켓의 자리는 하나씩 쓴다."""
+    full = [m for m in markets if room.get(m) == 0]
+    for m in markets:
+        if room.get(m):
+            room[m] -= 1
+    return full
+
+
 def send_first(conn, x_user, rows):
     """전송 대기에서 지금 보낼 한 묶음 → (행들, 묶음 번호). 템플릿이 준비된 묶음부터, 같으면 오래 기다린 것부터.
-    묶음 번호 = 단계 + 마진이 모자라 뺄 마켓(«단계!쿠팡»). 정한 마진이 안 남는 상품은 보내지 않고 까닭을 적어 내린다. 내준 상품에는 단계를 적어 둔다."""
-    look, groups = margin_look(conn, x_user), {}
+    묶음 번호 = 단계 + 뺄 마켓(마진이 모자람 «단계!쿠팡» · 등록 한도가 참 «단계!쿠팡:full»). 회원이 마켓을 골라 다시 보내는 상품은 한도로 빼지 않는다. 정한 마진이 안 남는 상품은 보내지 않고 까닭을 적어 내린다. 내준 상품에는 단계를 적어 둔다."""
+    look, room, groups = margin_look(conn, x_user), send_room(conn, x_user), {}
     for r in rows:
         got = _row_step(look, r)
         if not got["step"]:
             conn.execute("UPDATE curation_logs SET send_state=CASE WHEN sent=1 THEN 'partial' ELSE 'failed' END, send_note=?, send_act_at=?, updated_at=? WHERE id=?", (got["why"], now(), now(), r["id"]))
             continue
-        groups.setdefault("!".join([got["step"]] + got["skip"]), []).append(r)
+        full = [] if _json(r["send_markets"]) else _take_room(room, [m for m in room if m not in got["skip"]])
+        groups.setdefault("!".join([got["step"]] + got["skip"] + [m + ":full" for m in full]), []).append(r)
     gid = next((g for g in groups if send_basic_view(conn, x_user, g)["ready"]), next(iter(groups), "basic"))
     conn.executemany("UPDATE curation_logs SET price_step=? WHERE id=?", [(gid.split("!")[0], r["id"]) for r in groups.get(gid, [])])
     conn.commit()
@@ -483,10 +517,11 @@ def _send_held(conn, x_user, report, gid="basic"):
 
 
 def send_basic_view(conn, x_user, gid="basic"):
-    """기본 전송 때 고를 템플릿 — {ready, group, held:[{market, label, why}]}. 템플릿이 없거나 상점이 다르거나 마진이 모자란 마켓만 빼고 나머지는 보낸다(그 마켓은 실패로 보고한다)."""
-    gid, *low = gid.split("!")
+    """기본 전송 때 고를 템플릿 — {ready, group, held:[{market, label, why}]}. 템플릿이 없거나 상점이 다르거나 마진이 모자라거나 등록 한도가 찬 마켓만 빼고 나머지는 보낸다(그 마켓은 실패로 보고한다)."""
+    gid, *cut = gid.split("!")
+    low = {c.split(":")[0]: SEND_FULL if ":" in c else "정한 마진이 안 남아 이 마켓은 빼고 보내요" for c in cut}
     report = _send_report(conn, x_user)
-    rows = [dict(m, state="low_margin", why="정한 마진이 안 남아 이 마켓은 빼고 보내요") if m["market"] in low else m for m in _basic_markets(conn, x_user, report, gid)]
+    rows = [dict(m, state="cut", why=low[m["market"]]) if m["market"] in low else m for m in _basic_markets(conn, x_user, report, gid)]
     good = [m["market"] for m in rows if m["state"] in SEND_READY]
     fresh = now() - report["at"] < SEND_TPL_FRESH
     return {"ready": bool(good) and fresh, "group": _send_window(report, gid, good) if fresh else None,
@@ -543,6 +578,8 @@ def precise_send():
             return _precise_bad("빼고 보낼 마켓을 읽지 못했습니다: %s 중에서." % "·".join(SEND_LABELS))
         g["held"] += [{**m, "why": "이번에는 빼고 보냈어요"} for m in g["markets"] if m["market"] in without]
         report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"] if m["market"] not in without], {}, [], []
+        cut = []
+        room = send_room(conn, x_user)
         for d in docs:
             item = next((i for i in g["items"] if i["item_no"] == d["item_no"]), None)
             if not item or not item["ask"] or only and d["item_no"] not in map(str, only):      # 회원이 아직 보내라고 하지 않았다
@@ -553,8 +590,17 @@ def precise_send():
             old = dict(_send_of(d, biz) or {"markets": {}}, step=g["id"])
             old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]},
                               **{m["market"]: [False, m["why"]] for m in g["held"] if not (old["markets"].get(m["market"]) or [False])[0]}}
-            left = [m for m in on if m not in item["skip"] and not (old["markets"].get(m) or [False])[0]]
-            if not left:
+            left = [m for m in on if m not in item["skip"] and not (old["markets"].get(m) or [False])[0] and (not d.get("only") or m in d["only"])]
+            if left and item["saved"] and not d.get("only") and item["state"] == "wait":      # 처음 보내는 상품만 — 다시 보내기는 회원이 자리를 비우고 눌렀을 수 있다
+                full = _take_room(room, left)
+                old["markets"].update({m: [False, SEND_FULL] for m in full})
+                left = [m for m in left if m not in full]
+                cut += [m for m in full if m not in cut]
+            if not left and without:                        # 이번에만 빼고 보내는 것이라 부탁은 그대로 둔다
+                continue
+            if not left:                                    # 보낼 마켓이 하나도 없다 — 까닭만 적고 부탁은 거둔다(두면 같은 묶음을 끝없이 다시 낸다)
+                d.setdefault("sends", {})[biz] = {**old, "at": 0, "why": ""}
+                _precise_put(conn, x_user, dict(d, ask=False, only=[]))
                 continue
             if not item["saved"]:                           # 마이박스에 정밀로 만든 것이 안 들어간 상품 — 보내면 공급사 원본이 나간다
                 unsaved.append(d["item_no"])
@@ -562,6 +608,7 @@ def precise_send():
             batches.setdefault(tuple(left), []).append(d["item_no"])
             d.setdefault("sends", {})[biz] = {**old, "at": now(), "why": "", "asked": left}
             _precise_put(conn, x_user, d)
+        g["held"] += [{**m, "why": SEND_FULL} for m in g["markets"] if m["market"] in cut]
         return jsonify(ok=True, id=g["id"], held=[{k: m[k] for k in ("market", "label", "why")} for m in g["held"]], recheck=recheck, unsaved=unsaved, batches=[{"item_nos": nos, "group": _send_window(report, g["id"], ms)} for ms, nos in batches.items()])
     return _precise_open(write)
 
@@ -599,7 +646,7 @@ def supply_now():
 
 @app.post("/api/precise/ask-send")
 def precise_ask_send():
-    """{item_nos} — 회원이 가공내역에서 [보내기]를 눌렀다. 화면에서만 부른다. 안 간 마켓만 다시 간다."""
+    """{item_nos, fit?} — 회원이 가공내역에서 [보내기]를 눌렀다. 화면에서만 부른다. 안 간 마켓만 다시 간다. fit:true = 그중 다시 보내면 올라갈 만한 마켓만(send_fit)."""
     def write(conn, x_user, via_token, data):
         nos, prefs = data.get("item_nos"), _precise_prefs(conn, x_user)
         if via_token:
@@ -608,8 +655,11 @@ def precise_ask_send():
         if not isinstance(nos, list) or not nos or not all(isinstance(n, str) and n in docs and docs[n]["go"] and _precise_stage(docs[n], prefs) == "ok"
                                                            and _send_state(_send_of(docs[n], biz)) in ("wait", "partial", "failed") for n in nos):
             return _precise_bad("지금 보낼 수 없는 상품이 있어요. 화면을 다시 봐 주세요.", "NOT_NOW", 409)
+        rows = {r["item_no"]: r for r in precise_rows(conn, x_user)} if data.get("fit") is True else {}
+        fit = {n: send_fit(rows[n]) for n in nos if n in rows}
+        nos = [n for n in nos if fit.get(n) != []]             # 먼저 풀어야 하는 마켓만 남은 상품은 그대로 둔다
         for n in nos:
-            _precise_put(conn, x_user, dict(docs[n], ask=True))
+            _precise_put(conn, x_user, dict(docs[n], ask=True, only=[m for m in fit.get(n, []) if m]))
         return jsonify(ok=True, count=len(nos))
     return _precise_open(write)
 
@@ -673,7 +723,7 @@ def precise_sent():
                     send.pop(FILL_BOX.get(m), None)
             send.update(at=0, why="" if got else SEND_WHY.get(data["reason"], "") or _label(data["reason"], 80))
             if busy or fix or _send_state(send) == "sent":
-                docs[n]["ask"] = False                      # 다시 보내는 것은 회원이 또 누를 때만
+                docs[n].update(ask=False, only=[])          # 다시 보내는 것은 회원이 또 누를 때만
             for m, box in FILL_BOX.items():
                 if not data.get("fix") and (got.get(m) or [False])[0] and not send.get(box) and _fill_what(docs[n], m):
                     send[box] = {"state": "want", "why": "", "at": 0}

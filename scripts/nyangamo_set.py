@@ -930,8 +930,6 @@ def _open_locked(args, app, clock) -> Work:
             raise Halt(EXIT_NETWORK, f"시작 보고 실패({res.get('error')}) — 같은 명령을 다시 실행하세요.")
         clean = sched.get("cleanup") or {}
         work.update(reported=True, clean_on=bool(clean.get("on") and clean.get("confirmed") is True))
-        if clean.get("on") and not clean.get("confirmed"):
-            print("공간 확보: 켜기 확인이 필요해요 — 앱 «공간 확보» 카드의 [켜기 확인]을 눌러 달라고 전한다(확인 전에는 지우지 않는다).")
         if res.get("stop"):
             work.stop(USER_STOP)
     return work
@@ -984,7 +982,7 @@ def speedgo_turn(work: Work | None = None, close: bool = True) -> None:
 
 @contextlib.contextmanager
 def cleaning(work: Work, seconds: float):
-    """이미지를 기다리는 동안만 공간 확보(꺼져 있으면 하루 한 번 등록 수 세기)를 한 조각 — 셸이 뒤 프로세스를 정리하므로
+    """이미지를 기다리는 동안만 공간 확보(확인 전이면 하루 한 번 지울 수 세기, 꺼져 있으면 등록 수 세기)를 한 조각 — 셸이 뒤 프로세스를 정리하므로
     앞에서 도는 명령 안에서 시작하고 함께 끝낸다. 곁일이라 실패해도 이미지 작업은 그대로 간다."""
     proc = None
     try:
@@ -1026,11 +1024,15 @@ def _clean_start(work: Work, seconds: float):
         write_json(work.path("clean_plan"), conf["plan"])
         cmd = script + ["run", "--plan", work.path("clean_plan"), "--apply", "--progress", work.path("clean"), *stops]
     else:
-        today = datetime.fromtimestamp(work.clock(), KST).date()
-        count = not state.get("counted") and conf.get("plan") and datetime.fromtimestamp(conf.get("registered_at") or 0, KST).date() != today
-        work.update(counted=True)
+        ask = conf.get("on") is True and conf.get("confirmed") is not True and isinstance(conf.get("plan"), dict)      # 켜져 있지만 회원이 아직 확인하지 않았다 — 지우지 않고 지울 수만 센다
+        at = (conf.get("last") or {}).get("at") if ask else conf.get("registered_at")
+        count = not state.get("counted") and conf.get("plan") and datetime.fromtimestamp(at or 0, KST).date() != datetime.fromtimestamp(work.clock(), KST).date()
+        tries = state.get("counts", 0) + 1
+        work.update(counted=not (count and ask) or tries >= RECHECKS, counts=tries)
         if count:
-            cmd = script + ["count", "--progress", work.path("count"), *stops]
+            if ask:
+                write_json(work.path("clean_plan"), conf["plan"])
+            cmd = script + (["run", "--plan", work.path("clean_plan")] if ask else ["count"]) + ["--progress", work.path("count"), *stops]
         else:                                                # 지우기·세기가 끝났으면 — 올린 상품이 아직 있는지 번호로 묻기
             if not (work.app("GET", "api/sourcing/queue/check-list?limit=1").get("nos")):
                 work.update(checked=True)
@@ -1056,6 +1058,7 @@ def _clean_end(work: Work, proc) -> None:
     if not state.get("clean_on"):
         out = (read_json(work.path("count")) or {}).get("out") or {}
         if out.get("registered"):
+            work.update(counted=True)
             work.app("POST", "api/cleanup/report", out)
         return
     if code == 4:
@@ -1412,7 +1415,7 @@ def send_next(work: Work) -> str:
 
 def skip_lines(state: dict) -> list[str]:
     """사은품으로 건너뛴 블록 상품 — 작업도 완료 보고도 하지 않는다(미니앱이 제외로 채운다)."""
-    return [f"건너뜀(이미 사은품으로 쓰는 상품 — 작업·완료 보고 안 함): {' '.join(state['skips'])}"] if state.get("skips") else []
+    return [f"건너뜀(이미 사은품으로 쓰거나 이름에 남의 상표가 든 상품 — 작업·완료 보고 안 함): {' '.join(state['skips'])}"] if state.get("skips") else []
 
 
 def times_text(state: dict) -> str:

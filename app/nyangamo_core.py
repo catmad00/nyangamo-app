@@ -21,8 +21,8 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-VERSION = "0.1.14"        # 회원에게 보이는 버전 — 여기 한 곳. 재배포할 때마다 끝자리를 하나 올린다(0.1 → 0.1.1 → … 0.1.9 → 0.1.10 · 큰 기능을 열 때 0.2 · 정식 1.0)(안 올리면 repo_sync.py release 가 멈춘다)
-BUILD = "51cc68f33de2"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+VERSION = "0.1.15"        # 회원에게 보이는 버전 — 여기 한 곳. 재배포할 때마다 끝자리를 하나 올린다(0.1 → 0.1.1 → … 0.1.9 → 0.1.10 · 큰 기능을 열 때 0.2 · 정식 1.0)(안 올리면 repo_sync.py release 가 멈춘다)
+BUILD = "642c1866f580"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -393,7 +393,7 @@ CREATE TABLE IF NOT EXISTS start_guide (
     state_json TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL DEFAULT 0
 );
--- 공간 확보(세트 전 안 팔린 상품 삭제) — 계획·켜짐·확인·마지막 결과·등록 수. 사업자는 세팅처럼 'default' 하나
+-- 공간 확보(세트 전 안 팔린 상품 삭제) — 계획·켜짐·확인·마지막 결과·등록 수. 'default' = 지금 사업자, 'id:<도매매 아이디>' = 다른 사업자로 바꾸며 치워 둔 것
 CREATE TABLE IF NOT EXISTS cleanup_plan (
     x_user          TEXT NOT NULL,
     biz             TEXT NOT NULL DEFAULT 'default',

@@ -1221,6 +1221,8 @@ def setup_prefs():
 # 공간 확보 — 세트 시작 전 피클이 scripts/speedgo_cleanup.py 로 안 팔린 상품을 지워 마켓 등록 한도 자리를 만든다
 #
 #   GET  api/cleanup               → 켜짐·확인·계획·등록 수·마지막 결과·막대(bars)
+#   처음부터 켜져 있다(_cleanup_on) — 단 지우는 것은 되돌릴 수 없어, 확인 전에는 피클이 지울 수만 세어(dry_run 보고) 카드에 보이고 회원이 한 번 [켜기]를 누른 뒤부터 지운다.
+#   사업자(도매매 계정)마다 따로 — 계정을 바꾸면 앞 사업자의 줄을 치워 두고 그 사업자의 줄을 되살린다(cleanup_swap)
 #   POST api/cleanup/prefs         {on?, plan?, agreed?}  범위 검사 · 확인 창에서 [켜기](on+agreed)를 눌러야 confirmed=true —
 #                                  그 전엔 켜져 있어도 지우지 않는다. 확인한 계획을 넓히려면 다시 확인(409 NEED_AGREE)
 #   plan 의 limit = 계산에 쓰는 값(한도 자동 맞춤이 켜져 있으면 실제 한도) · user_plan 의 limit = 사용자가 적은 값
@@ -1410,7 +1412,7 @@ def cleanup_bars(user_plan, registered, limits=None):
         reg = registered.get(key)
         # 스크립트와 같은 셈 — 남길 수 = ceil(한도 × pct / 100)
         keep = -(-m["limit"] * plan["pct"] // 100) if plan["mode"] == "ratio" else None
-        # 다음 세트 때 지울 수(오래된 상품 삭제를 켠 마켓만 · 주문이력없음 수는 몰라 상한으로만 자른다)
+        # 다음 세트 때 지울 수(켠 마켓만 · 주문이력없음 수는 몰라 상한으로만 자른다)
         trim = 0
         if m["on"] and reg:
             trim = min(max(0, reg - keep), plan["max"]) if keep is not None else min(plan["count"], reg)
@@ -1461,9 +1463,24 @@ def _cleanup_row(conn, x_user):
     return conn.execute("SELECT * FROM cleanup_plan WHERE x_user=? AND biz=?", (x_user, SETUP_BIZ)).fetchone()
 
 
+def _cleanup_on(row):
+    """켜져 있나 — 한 번도 정한 적 없으면 켜진 것이다. 직접 끈 회원은 plan_json 이 남아 있어 꺼진 채로 둔다."""
+    return row is None or bool(row["enabled"]) or not row["plan_json"]
+
+
+def cleanup_swap(conn, x_user, old_id, new_id):
+    """도매매 계정이 old → new 로 바뀐다 — 앞 사업자의 설정·등록 수를 그 이름으로 치워 두고, 새 사업자 것이 있으면 되살린다."""
+    old, new = "id:" + old_id.lower(), "id:" + new_id.lower()
+    if old == new:
+        return
+    conn.execute("DELETE FROM cleanup_plan WHERE x_user=? AND biz=?", (x_user, old))
+    conn.execute("UPDATE cleanup_plan SET biz=? WHERE x_user=? AND biz=?", (old, x_user, SETUP_BIZ))
+    conn.execute("UPDATE cleanup_plan SET biz=? WHERE x_user=? AND biz=?", (SETUP_BIZ, x_user, new))
+
+
 def cleanup_summary(row):
     """예약 실행(api/load · api/schedule · 내보내기)이 읽는 요약."""
-    return {"on": bool(row and row["enabled"]), "confirmed": bool(row and row["enabled"] and row["confirmed"]),
+    return {"on": _cleanup_on(row), "confirmed": bool(row and row["enabled"] and row["confirmed"]),
             "plan": cleanup_effective(cleanup_plan_from(_json(row["plan_json"]) if row else None), _cleanup_limits(row), now())}
 
 
@@ -1537,6 +1554,8 @@ def cleanup_prefs():
             cols["plan_json"] = _cleanup_stored(plan, given, _json(row["plan_json"]) if row else None, agreed)
         if "on" in data:
             cols["enabled"] = data["on"]
+            if not data["on"] and not (row and row["plan_json"]):
+                cols.setdefault("plan_json", "{}")          # 직접 껐다는 표시 — 비어 있으면 처음부터 켜진 것으로 본다
             if agreed or not data["on"] or not view["on"]:
                 cols["confirmed"] = agreed
         _cleanup_write(conn, x_user, **cols)

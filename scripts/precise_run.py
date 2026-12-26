@@ -19,6 +19,7 @@
 
     fill --item-no N [--market coupang]       올라간 상품의 속성·쇼츠를 판매자센터(쿠팡은 윙)에서 넣는 순서와 값
     filled --item-no N [--market coupang] --product-no P [--attrs 재질,색상] [--skip "크기=목록에 없음"] [--shorts] | --later | --failed "까닭"      저장한 뒤 다시 열어 본 대로
+    clip --item-no N        만든 쇼츠(영상·커버·글)를 회원의 구글 드라이브 «냥아모-클립» 폴더에 정리 — put 이 스스로 하고, 못 했을 때만 다시
     fix --item-no N --market gmkt,iac --why "까닭"      «올라감»으로 잘못 적힌 마켓을 실패로 고친다 — 스피드고 목록에 정말 없을 때만. 부탁해 둔 다시 보내기도 거둔다
 
 🔴 전송 단추는 press 가 종료코드 0 으로 끝난 바로 다음에 한 번만 누른다. 그 밖에는 누르지 않는다.
@@ -36,6 +37,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -68,6 +70,8 @@ MATERIALS = ("폴라플리스", "폴리에스테르", "폴리에스터", "폴리
 PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
 PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
 SOON = ("NETWORK_ERROR", "UPSTREAM_ERROR", "SERVER_ERROR", "BUSY", "RATE_LIMITED")      # 다시 하면 될 수 있는 실패
+CLIP_ROOT, FOLDER = "냥아모-클립", "application/vnd.google-apps.folder"
+CLIP_LATER = "timeout|rate|network|unavailable|internal|quota"      # 연결은 됐는데 잠깐 안 된 것 — 회원에게 «연결하세요»라고 하지 않는다
 INTRO_ALT = "세트 소개"
 INTRO_RE = re.compile(r'<p[^>]*>\s*<img[^>]*alt="%s"[^>]*>\s*</p>\s*' % INTRO_ALT)
 
@@ -75,12 +79,13 @@ INTRO_RE = re.compile(r'<p[^>]*>\s*<img[^>]*alt="%s"[^>]*>\s*</p>\s*' % INTRO_AL
 class Run:
     """앱 호출과 작업 폴더. 상태의 정본은 앱이고, 폴더에는 만든 파일과 «전송 단추를 눌렀나»만 있다."""
 
-    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None, listed=None):
+    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None, listed=None, gog=None):
         self.app, self.root, self.editor, self.client, self.clock = app, root or os.path.join(ROOT, "precise"), editor, client, clock
         self.account = account or (lambda booked="": _set_biz(app, "", booked))      # 금고의 도매매 아이디 = 지금 사업자 — 다르면 저장·전송 전에 멈춘다
         self.mine = mine or (lambda: who.mine(tpl.sap.ApplyClient()))      # 금고 계정의 스피드고 — 전송 직전에 피클 브라우저와 맞대 본다
         self.login = login or (lambda: speedgo_login())
         self.listed = listed or sent_list               # 스피드고 전송 목록에서 그 상품들이 올라갔나·실패로 남았나
+        self.gog = gog or drive_call
         os.makedirs(self.root, exist_ok=True)
 
     def signed(self, ok=None):
@@ -499,9 +504,89 @@ def put(run, no, part, check=None, failed="", gift="") -> str:
     got = run.call("POST", "api/precise/result", body)
     if not failed:
         write_json(os.path.join(path, SENT), {})
+    note = "\n  " + clip(run, no) if part == "shorts" and not failed else ""
     if part == "photo" and "photo" in got["todo"]:
         return "올렸습니다. 원본과 달라 한 번 더 그립니다 — todo 를 보세요."
-    return "올렸습니다." + (" 회원이 기본을 이어서 해 달라고 했습니다: python3 scripts/nyangamo_set.py start" if got.get("then") == "basic" else " 다음은 todo.")
+    return "올렸습니다." + (" 회원이 기본을 이어서 해 달라고 했습니다: python3 scripts/nyangamo_set.py start" if got.get("then") == "basic" else " 다음은 todo.") + note
+
+
+# ---- 쇼츠를 회원의 드라이브에 ---------------------------------------------------
+class NoDrive(Exception):
+    """드라이브에 정리하지 못했다 — off = 연결이 안 됐다."""
+
+    def __init__(self, why, off=False):
+        super().__init__(why)
+        self.off = off
+
+
+def drive_call(*args) -> dict:
+    """구글 드라이브 명령 하나 → data. 거절돼도 종료코드 0 일 수 있어 답의 ok 로 가른다."""
+    try:
+        done = subprocess.run(["gog", "drive", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        got = json.loads(done.stdout or "{}")
+    except FileNotFoundError:
+        raise NoDrive("드라이브 도구가 없습니다", off=True) from None
+    except subprocess.TimeoutExpired:
+        raise NoDrive("드라이브가 답하지 않습니다") from None
+    except (OSError, ValueError):
+        raise NoDrive("드라이브의 답을 읽지 못했습니다") from None
+    if isinstance(got, dict) and got.get("ok") is True:
+        return got.get("data") or {}
+    code = str(got.get("code") or "") if isinstance(got, dict) else ""
+    if code == "skill_not_read":
+        raise NoDrive("구글 드라이브 스킬을 먼저 읽은 뒤 위 clip 명령을 한 번 실행하세요")
+    raise NoDrive("드라이브가 거절했습니다(%s)" % (code or "까닭 모름"), off=bool(code) and not re.search(CLIP_LATER, code, re.I))
+
+
+def _made_id(data) -> str:
+    """새로 만든 폴더의 번호 — 답이 {id} 거나 {folder:{id}} 거나."""
+    found = data.get("id") or next((v["id"] for v in data.values() if isinstance(v, dict) and v.get("id")), "")
+    if not found:
+        raise NoDrive("새 폴더의 번호를 받지 못했습니다")
+    return found
+
+
+def _drive_folder(run, name, parent="") -> str:
+    """그 이름의 폴더 번호 — 없으면 만든다. 이름이 똑같은 폴더만 찾는다(다른 파일은 보지 않는다)."""
+    at = ["--parent", parent] if parent else []
+    hit = run.gog("ls", *at, "--query", "name = '%s' and mimeType = '%s' and trashed = false" % (name.replace("\\", "").replace("'", "\\'"), FOLDER)).get("files") or []
+    return next((f["id"] for f in hit if f.get("name") == name and f.get("mimeType") == FOLDER), "") or _made_id(run.gog("mkdir", name, *at))
+
+
+def clip(run, no) -> str:
+    """영상·커버·글을 «냥아모-클립/<날짜>/<번호_이름>»에 둔다. 이 폴더 안에만 쓰고 지우는 일은 없다. 곁일이라 무엇이 안 돼도 쇼츠와 전송은 그대로 간다."""
+    try:
+        job = run.job(no)
+        shorts = job["shorts"]
+        if shorts.get("state") != "ready":
+            return "정리할 쇼츠가 없습니다."
+        name = (job.get("naming") or {}).get("name") or job.get("name") or job["title"]
+        tags = read_json(os.path.join(run.folder(job, "naming"), "names.json")) or {}
+        tags = tags[0] if isinstance(tags, list) and tags else tags
+        path = os.path.join(run.root, no, "clip")
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "글.txt"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(["제목: %s" % (shorts.get("title") or name), "상품: %s" % name, "태그: %s" % " ".join("#" + re.sub(r"\s+", "", str(t)) for t in (tags.get("tags") if isinstance(tags, dict) else None) or [])]) + "\n")
+        files = {"영상.mp4": ("shorts.mp4", "file"), "커버.jpg": ("cover.jpg", "cover")}
+        for to, (file, key) in files.items():               # 방금 만든 것이 이 기기에 있으면 그것을, 없으면 앱에서 받는다
+            here = os.path.join(run.folder(job, "shorts"), file)
+            files[to] = here if os.path.isfile(here) else fetch(run, job, "shorts", shorts[key]) if shorts.get(key) else ""
+        files = {**files, "글.txt": os.path.join(path, "글.txt")}
+        box = _drive_folder(run, CLIP_ROOT)
+        for step in (time.strftime("%Y-%m-%d", time.gmtime(run.clock() + 9 * 3600)), re.sub(r"[^\w가-힣 -]+", " ", "%s_%s" % (no, name)).strip()[:60]):
+            box = _drive_folder(run, step, box)
+        have = {f.get("name"): f.get("id") for f in run.gog("ls", "--parent", box).get("files") or []}
+        for to, src in files.items():
+            if src:
+                run.gog("upload", src, *(["--replace", have[to]] if have.get(to) else ["--parent", box]), "--name", to)
+        state, said = "on", "드라이브 «%s»에 영상·커버·글을 정리했습니다." % CLIP_ROOT
+    except NoDrive as exc:
+        state, said = "off" if exc.off else "", "드라이브에는 정리하지 못했습니다: %s. 쇼츠는 앱에 있으니 그대로 이어 갑니다(%s clip --item-no %s)." % (exc, ME, no)
+    except (Halt, OSError, KeyError, TypeError, ValueError):
+        state, said = "", "드라이브 정리를 건너뛰었습니다. 쇼츠는 앱에 있으니 그대로 이어 갑니다."
+    if state:
+        run.app("POST", "api/precise/clip", {"off": state == "off"})
+    return said
 
 
 def pairs(run, data, done, path="") -> str:
@@ -812,6 +897,7 @@ def _parser():
     p = sub.add_parser("hold")
     p.add_argument("--item-no", required=True)
     p.add_argument("--why", required=True)
+    sub.add_parser("clip").add_argument("--item-no", required=True)
     for name in ("start", "put"):
         p = sub.add_parser(name)
         p.add_argument("--item-no", required=True)
@@ -875,6 +961,8 @@ def command(run, a) -> str:
     if a.cmd == "hold":
         run.call("POST", "api/precise/auto", {"hold": a.item_no, "why": a.why})
         return "보류했습니다. 다음은 todo."
+    if a.cmd == "clip":
+        return clip(run, a.item_no)
     if a.cmd == "start":
         return start(run, a.item_no, a.part)
     if a.cmd == "put":

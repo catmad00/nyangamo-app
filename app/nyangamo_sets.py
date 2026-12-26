@@ -19,12 +19,12 @@ QUEUE_RESULT_STATES = ("done", "sent", "excluded", "failed")
 RESULT_WHY = (("gift", "추가 상품", ("사은품", "gift")), ("removed", "직접 뺌", ("직접 뺌", "removed")),
               ("sold_out", "품절", ("품절", "sold", "재고")), ("already_sent", "이미 전송", ("기전송", "이미 전송", "already", "전송완료")), ("precise", "정밀", ("정밀", "고급", "precise")),
               ("other_biz", "다른 사업자가 함", ("다른 사업자",)),
-              ("banned", "금칙어", ("금칙", "ban")), ("duplicate", "중복", ("중복", "dup")),
+              ("brand", "상표", ("상표", "brand")), ("banned", "금칙어", ("금칙", "ban")), ("duplicate", "중복", ("중복", "dup")),
               ("no_category", "카테고리 불가", ("카테고리", "category")), ("other", "기타", ()))
 
 
 def result_why(reason):
-    """사유 → 분류 키(gift·removed·sold_out·already_sent·banned·duplicate·no_category·other) · 빈 사유는 ''."""
+    """사유 → 분류 키(gift·removed·sold_out·already_sent·brand·banned·duplicate·no_category·other) · 빈 사유는 ''."""
     text = " ".join(str(reason or "").split()).lower()
     if not text:
         return ""
@@ -541,6 +541,9 @@ def _queue_block(raw):
             "skipped": skipped, **({"biz": raw["biz"]} if raw.get("biz") in ("new", "redo") else {}), **({"retry": True} if raw.get("retry") is True else {})}      # 못 만든 상품만 다시 받은 블록
 
 
+SET_SKIPS = {"gift": "gift 사은품으로 쓰는 상품", "brand": "brand 이름에 상표가 든 상품"}      # 세트를 시작할 때 앱이 빼는 것 — 작업하지 않고 세트권도 쓰지 않는다
+
+
 def run_skips(run):
     """schedule_runs.skips → {상품번호: 사유 키} — 칸에서 작업하지 않는 상품(없거나 깨졌으면 빈 dict)."""
     data = _json(run["skips"]) if run is not None else None
@@ -654,9 +657,9 @@ def sourcing_queue_finish():
         run = conn.execute("SELECT nos, skips FROM schedule_runs WHERE x_user=? AND run_id=?", (x_user, run_id)).fetchone()
         skips = run_skips(run)
         told = {_item_no(r.get("no")) for r in rows if isinstance(r, dict)}
-        # 추가 상품으로 건너뛴 상품은 피클이 빼먹어도 제외로 채운다 — 세트 정산이 작업한 수만 차감한다(서버 set_finish)
-        rows = rows + [{"no": no, "state": "excluded", "reason": "gift 사은품으로 쓰는 상품"}
-                       for no in (_json(run["nos"]) if run else None) or [] if skips.get(no) == "gift" and no not in told]
+        # 추가 상품이거나 상표 때문에 건너뛴 상품은 피클이 빼먹어도 제외로 채운다 — 세트 정산이 작업한 수만 차감한다(서버 set_finish)
+        rows = rows + [{"no": no, "state": "excluded", "reason": SET_SKIPS[skips[no]]}
+                       for no in (_json(run["nos"]) if run else None) or [] if skips.get(no) in SET_SKIPS and no not in told]
         if not rows:
             return "results 는 받은 상품 전부를 담은 배열입니다."
         out = []
@@ -713,7 +716,7 @@ def sourcing_queue_release():
 
 @app.post("/api/sourcing/queue/gift-skip")
 def sourcing_queue_gift_skip():
-    """{run_id, biz_id} — 받은 블록 중 이미 추가 상품으로 쓰는 상품(서버 추가 상품 규칙 active 의 gift_item_no)을 «건너뜀·추가 상품»으로.
+    """{run_id, biz_id} — 받은 블록 중 이미 추가 상품으로 쓰는 상품(서버 추가 상품 규칙 active 의 gift_item_no)은 «건너뜀·추가 상품»으로, 이름에 남의 상표가 든 상품(짝을 정할 때 적어 둔 상품명으로 본다)은 «건너뜀·상표»로.
     본품으로 또 등록하지 않는다 · 칸 경계·결제는 그대로 · 완료 보고 때 excluded 로 저절로 채운다. 여러 번 불러도 같다."""
     conn = db()
     try:
@@ -733,10 +736,11 @@ def sourcing_queue_gift_skip():
         rules = message["res"].get("rules")
         gifts = {_item_no(r.get("gift_item_no")) for r in rules if isinstance(r, dict) and r.get("active")} if isinstance(rules, list) else set()
         skips = run_skips(run)
-        skips.update({no: "gift" for no in nos if no in gifts and no not in skips})
+        names = {no: str(m.get("title") or "") for no, m in _pair_marks(conn, x_user, "basic", set(nos)).items()}
+        skips.update({no: "gift" if no in gifts else "brand" for no in nos if no not in skips and (no in gifts or brand_in(names.get(no, "")))})
         conn.execute("UPDATE schedule_runs SET skips=? WHERE x_user=? AND run_id=?", (json.dumps(skips) if skips else "", x_user, run_id))
         conn.commit()
-        return jsonify(ok=True, run_id=run_id, skipped=[no for no in nos if skips.get(no) == "gift"])
+        return jsonify(ok=True, run_id=run_id, skipped=[no for no in nos if skips.get(no) in SET_SKIPS])
     finally:
         conn.close()
 

@@ -137,8 +137,8 @@ def ban_check(client, texts: list[str], biz_id: str | None):
         raise ItemFail("ban", f"금칙어 검사 실패: {exc}") from None
     if not data.get("ok"):
         hits = [f"{texts[r['text_index']] if isinstance(r.get('text_index'), int) and r['text_index'] < len(texts) else '?'}"
-                f"({', '.join(map(str, r.get('hits') or []))})" for r in data.get("results") or [] if not r.get("ok", True)]
-        raise ItemFail("ban", "금칙어: " + "; ".join(hits)[:300])
+                f"({', '.join(str(h.get('word') if isinstance(h, dict) else h) for h in r.get('hits') or [])})" for r in data.get("results") or [] if not r.get("ok", True)]
+        raise ItemFail("ban", "금칙어: " + "; ".join(hits)[:300] + " — 괄호 안 낱말은 다른 말 속에 들어 있어도 거절된다(필라 → 필라테스). 그 말을 빼고 이 상품에 맞는 다른 검색어로 바꾼다(띄어 쓰거나 글자를 바꾸지 않는다)")
 
 
 def pick_category(item: dict, pool: dict) -> tuple[str, str]:

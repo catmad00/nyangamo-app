@@ -73,6 +73,7 @@ SEND_CODES = (
     ("price", "가격", r"가격|판매가|할인|마진"),
     ("timeout", "결과를 못 받음", r"시간\s*초과|결과를?\s*(?:받지|못)|응답\s*(?:없|이\s*없)|time\s*-?out"),
 )
+SEND_STUCK = ("account", "limit", "policy", "login", "name")      # 마켓·이름에서 먼저 풀어야 하는 까닭 — 그대로 다시 보내면 또 막힌다
 SEND_PRIVATE_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|https?://\S+|0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|[A-Za-z0-9_-]{20,}|\d{9,}")
 
 
@@ -86,21 +87,38 @@ def send_code(note):
     return next((c for c, _, pat in SEND_CODES if re.search(pat, _no_private(note), re.I)), "other")
 
 
+def _missed_notes(row):
+    """안 올라간 마켓과 거절 글 {마켓: 글} — 마켓별 결과가 없는 전부 실패는 {"": 글}. row = 기본 줄 또는 정밀 dict."""
+    fine = isinstance(row, dict)
+    done, notes = (row["sent_markets"], row["market_notes"]) if fine else (_market_dict(_json(row["sent_markets"])), _market_notes(_json(row["market_notes"])))
+    left = {m: notes.get(m, "") for m, ok in done.items() if not ok}
+    return left or ({"": row["note"] if fine else row["send_note"]} if row["send_state"] == "failed" else {})
+
+
+def send_fit(row):
+    """다시 보내면 올라갈 만한 마켓 [마켓 | ""(모두)] — 먼저 풀어야 하는 까닭으로 막힌 마켓은 뺀다."""
+    return [m for m, note in _missed_notes(row).items() if send_code(note) not in SEND_STUCK]
+
+
 def send_missed(rows):
-    """안 올라간 것 한눈에(기본 줄 + 정밀 dict) — {count, ids(바로 보낼 수 있는 기본), fine(바로 보낼 수 있는 정밀 상품번호), lack(필수값이 빈 것), markets:[{market, n, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
+    """안 올라간 것 한눈에(기본 줄 + 정밀 dict) — {count, ids·fine(바로 보낼 만한 기본·정밀 상품번호), stuck:{ids, fine}(먼저 풀어야 하는 것), lack(필수값이 빈 것), markets:[{market, n, stuck, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
     labels, by = {c: label for c, label, _ in SEND_CODES}, {}
     for r in rows:
-        fine = isinstance(r, dict)
-        done, notes = (r["sent_markets"], r["market_notes"]) if fine else (_market_dict(_json(r["sent_markets"])), _market_notes(_json(r["market_notes"])))
-        for m in [m for m, ok in done.items() if not ok] or ([""] if r["send_state"] == "failed" else []):
-            note = notes.get(m, "") if m else r["note"] if fine else r["send_note"]
+        for m, note in _missed_notes(r).items():
             hit = by.setdefault(m, {}).setdefault(send_code(note), [0, re.sub(r"^limit_full\s*", "", _no_private(note)).strip()[:80]])
             hit[0] += 1
-    out = [{"market": m, "n": sum(h[0] for h in whys.values()),
+    out = [{"market": m, "n": sum(h[0] for h in whys.values()), "stuck": all(c in SEND_STUCK for c in whys),
             "whys": [{"code": c, "label": labels.get(c, ""), "n": n, "text": text} for c, (n, text) in sorted(whys.items(), key=lambda x: -x[1][0])]} for m, whys in by.items()]
-    fine, plain = [r for r in rows if isinstance(r, dict)], [r for r in rows if not isinstance(r, dict)]
-    lack = [int(r["id"]) for r in plain if send_missing(r)]
-    return {"count": len(rows), "ids": [int(r["id"]) for r in plain if int(r["id"]) not in lack], "lack": lack, "fine": [r["item_no"] for r in fine if not r["held"] and not r["redo"]], "markets": sorted(out, key=lambda x: -x["n"])}
+    lack = [int(r["id"]) for r in rows if not isinstance(r, dict) and send_missing(r)]
+    go, stuck = {"ids": [], "fine": []}, {"ids": [], "fine": []}
+    for r in rows:
+        to = go if send_fit(r) else stuck
+        if isinstance(r, dict):
+            if not r["held"] and not r["redo"]:
+                to["fine"].append(r["item_no"])
+        elif int(r["id"]) not in lack:
+            to["ids"].append(int(r["id"]))
+    return {"count": len(rows), **go, "stuck": stuck, "lack": lack, "markets": sorted(out, key=lambda x: -x["n"])}
 
 
 def _market_list(raw):
@@ -1069,7 +1087,7 @@ def curation_fields():
 
 @app.post("/api/curation/send-queue")
 def curation_send_queue_add():
-    """고른 항목을 전송 대기로 올린다 — 필수값이 빠진 항목이 하나라도 있으면 아무것도 올리지 않는다."""
+    """고른 항목을 전송 대기로 올린다 — 필수값이 빠진 항목이 하나라도 있으면 아무것도 올리지 않는다. fit:true = 다시 보내면 올라갈 만한 마켓에만(send_fit)."""
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify(ok=False, code="BAD_REQUEST", error="보낸 내용을 읽지 못했습니다."), 400
@@ -1103,8 +1121,11 @@ def curation_send_queue_add():
             # 부분완료 재전송 = 아직 안 간 마켓만(고른 마켓이 없으면 기록에서 실패한 마켓)
             done = _market_dict(_json(r["sent_markets"]))
             todo = asked or ([m for m, ok in done.items() if not ok] if any(done.values()) else [])
+            fit = send_fit(r) if data.get("fit") is True else None
+            if fit is not None and "" not in fit:
+                todo = fit
             todo = [m for m in todo if not done.get(m)]
-            if asked and not todo:                             # 고른 마켓에 이미 다 갔다 — 빈 목록으로 줄을 세우면 «모든 마켓»이 되어 두 번 올라간다
+            if (asked or fit == []) and not todo:                             # 고른 마켓에 이미 다 갔다 — 빈 목록으로 줄을 세우면 «모든 마켓»이 되어 두 번 올라간다
                 queued.remove(int(r["id"]))
                 continue
             conn.execute("UPDATE curation_logs SET send_state='queued', send_note=?, send_queued_at=?,"

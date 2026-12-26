@@ -1961,10 +1961,10 @@
         <button class="qf" id="curFPartial" type="button" data-state="partial" aria-pressed="false">부분완료<b id="curCntPartial">0</b></button>
         <button class="qf" id="curFDone" type="button" data-state="done" aria-pressed="false">완료<b id="curCntDone">0</b></button>
       </div>
-      <!-- 안 올라간 것 한눈에 — 마켓마다 몇 개·왜. 다시 보내기는 부분완료에서만, 안 간 마켓만 -->
+      <!-- 안 올라간 것 한눈에 — 마켓마다 몇 개·왜. 단추 하나로 안 간 마켓만 다시 보낸다(다시 보내도 막힐 마켓은 서버가 뺀다) -->
       <div class="curmiss" id="curMiss" hidden>
         <ul id="curMissList"></ul>
-        <a class="curbtn send" id="curMissGo" href="prompt:냥아모: 전송 대기 목록 스피드고로 전송해 줘 (가이드 §6 마켓 전송) (냥아모 미니앱)">빠진 마켓만 다시 보내기</a>
+        <a class="curbtn send" id="curMissGo" href="prompt:냥아모: 전송 대기 목록 스피드고로 전송해 줘 (가이드 §6 마켓 전송) (냥아모 미니앱)">안 올라간 마켓만 다시 보내기</a>
       </div>
       <div class="curtools" id="curTools" hidden>
         <button class="curbtn" id="curAll" type="button" aria-pressed="false">전체 선택</button>
@@ -2730,6 +2730,7 @@
 <!-- 정밀모드가 피클을 부르는 링크 — 피클은 여기 적힌 고정 링크만 받는다. precise.js 가 이 단추를 화면으로 옮겨 쓴다(한 화면에 8개까지) -->
 <div id="pcFillAsk" hidden><a class="curbtn curresend" data-demo="pc-fill" href="prompt:냥아모: 속성·쇼츠를 다시 넣어 줘 — precise.md «전송 뒤»대로 (냥아모 미니앱)">다시 넣기</a></div>
 <div id="pcClipAsk" hidden><a class="lnkbtn pc-chat" data-demo="pc-chat" href="prompt:냥아모: 정밀모드에서 만든 쇼츠 영상을 이 채팅에 첨부해 줘 — precise.md «쇼츠 보내기»대로 (냥아모 미니앱)">채팅으로 받기</a></div>
+<div id="pcDriveAsk" hidden><a class="lnkbtn" data-demo="pc-drive" href="prompt:냥아모: 쇼츠를 정리할 구글 드라이브를 연결해 줘 — precise.md «드라이브 정리»대로 (냥아모 미니앱)">연결하기</a></div>
 <div id="pcAsks" hidden>
   <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
   <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
@@ -2760,7 +2761,7 @@
     <div class="grab"></div>
     <h3>공간 확보 설정</h3>
     <p class="biznow" id="bizNowClean" hidden></p>
-    <p class="desc">판매중지(주문 없는 것)·전송실패는 6마켓 모두 · 오래된 상품은 켠 마켓만, 주문 이력 있는 상품은 지우지 않아요.</p>
+    <p class="desc">켠 마켓에서만 판매중지·전송실패·오래된 상품을 지워요. 주문 이력이 있는 상품은 지우지 않아요. 사업자마다 따로 정해요.</p>
     <div class="field">
       <span class="lbl2" id="cModeLbl">방식<span>비율 = 한도의 몇 %까지 남길지 · 개수 = 세트마다 몇 개씩</span></span>
       <select id="cMode" aria-labelledby="cModeLbl"><option value="ratio">비율</option><option value="count">개수</option></select>
@@ -2784,37 +2785,37 @@
       <span class="lbl2" id="cAutoLbl">한도 자동 맞춤<span>마켓이 막으면 한도를 스스로 낮추고, 괜찮으면 다시 올려요</span></span>
       <button class="switch" id="cAuto" type="button" role="switch" aria-checked="false" aria-labelledby="cAutoLbl"></button>
     </div>
-    <p class="sublbl">마켓별 — 켜면 오래된 상품도 지워요</p>
+    <p class="sublbl">마켓별 — 켠 마켓에서만 지워요</p>
     <div id="cMks">
     <div class="field cmk" id="cMk_smartstore">
       <span class="lbl2" id="cLim_smartstoreLbl">스마트스토어<span id="cUse_smartstore">등록 한도</span></span>
       <input id="cLim_smartstore" aria-labelledby="cLim_smartstoreLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_smartstore" type="button" role="switch" aria-checked="false" aria-label="스마트스토어 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_smartstore" type="button" role="switch" aria-checked="false" aria-label="스마트스토어 상품 삭제"></button>
     </div>
     <div class="field cmk" id="cMk_coupang">
       <span class="lbl2" id="cLim_coupangLbl">쿠팡<span id="cUse_coupang">등록 한도</span></span>
       <input id="cLim_coupang" aria-labelledby="cLim_coupangLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_coupang" type="button" role="switch" aria-checked="false" aria-label="쿠팡 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_coupang" type="button" role="switch" aria-checked="false" aria-label="쿠팡 상품 삭제"></button>
     </div>
     <div class="field cmk" id="cMk_elevenst">
       <span class="lbl2" id="cLim_elevenstLbl">11번가<span id="cUse_elevenst">등록 한도</span></span>
       <input id="cLim_elevenst" aria-labelledby="cLim_elevenstLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_elevenst" type="button" role="switch" aria-checked="false" aria-label="11번가 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_elevenst" type="button" role="switch" aria-checked="false" aria-label="11번가 상품 삭제"></button>
     </div>
     <div class="field cmk" id="cMk_lotteon">
       <span class="lbl2" id="cLim_lotteonLbl">롯데ON<span id="cUse_lotteon">등록 한도</span></span>
       <input id="cLim_lotteon" aria-labelledby="cLim_lotteonLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_lotteon" type="button" role="switch" aria-checked="false" aria-label="롯데ON 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_lotteon" type="button" role="switch" aria-checked="false" aria-label="롯데ON 상품 삭제"></button>
     </div>
     <div class="field cmk" id="cMk_iac">
       <span class="lbl2" id="cLim_iacLbl">옥션<span id="cUse_iac">등록 한도</span></span>
       <input id="cLim_iac" aria-labelledby="cLim_iacLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_iac" type="button" role="switch" aria-checked="false" aria-label="옥션 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_iac" type="button" role="switch" aria-checked="false" aria-label="옥션 상품 삭제"></button>
     </div>
     <div class="field cmk" id="cMk_gmkt">
       <span class="lbl2" id="cLim_gmktLbl">G마켓<span id="cUse_gmkt">등록 한도</span></span>
       <input id="cLim_gmkt" aria-labelledby="cLim_gmktLbl" type="number" inputmode="numeric" min="1" max="100000" step="1">
-      <button class="switch" id="cOn_gmkt" type="button" role="switch" aria-checked="false" aria-label="G마켓 오래된 상품 삭제"></button>
+      <button class="switch" id="cOn_gmkt" type="button" role="switch" aria-checked="false" aria-label="G마켓 상품 삭제"></button>
     </div>
     </div>
     <p class="msg" id="cleanMsg" hidden></p>
@@ -3202,7 +3203,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "51cc68f33de2";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "642c1866f580";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -5591,7 +5592,7 @@
   // 상품 카드 한 장 — 썸네일(확정되면 새 이미지) · 새 이름(없으면 원래 이름 흐리게) · 상품명·이미지·저장 표시
   var LIVE_MARKS = ["name", "image", "saved"], MARK_NAME = { name: "상품명", image: "이미지", shorts: "쇼츠", saved: "저장" };
   // 제외·실패 사유 — 서버가 피클의 reason 을 이 키로 나눈다(지침 §7.3 과 같은 말)
-  var RESULT_LABEL = { gift: "추가 상품", removed: "직접 뺌", sold_out: "품절", already_sent: "이미 전송", precise: "정밀로 만듦", other_biz: "다른 사업자가 함", banned: "금칙어", duplicate: "중복",
+  var RESULT_LABEL = { gift: "추가 상품", removed: "직접 뺌", sold_out: "품절", already_sent: "이미 전송", precise: "정밀로 만듦", other_biz: "다른 사업자가 함", brand: "상표", banned: "금칙어", duplicate: "중복",
                        no_category: "카테고리 불가", other: "기타" };
   function liveCardTap(li) {
     var raw = li.querySelector(".li-raw");
@@ -6997,11 +6998,18 @@
     return when + (d.last && !d.last.dry_run ? " · " + cleanGoneText(d.last) : "");
   }
 
+  /** 확인 전에 세어 둔 «지울 수» — 아직 못 셌으면 null */
+  function cleanPreview(d) {
+    var r = d.last && d.last.dry_run ? d.last.result || {} : null;
+    if (!r) return null;
+    var a = countSum(r.stopsell), b = countSum(r.error), c = countSum(r.old);
+    return { n: a + b + c, text: "지울 수 있는 상품 " + fmt(a + b + c) + "개(판매중지 " + fmt(a) + " · 전송실패 " + fmt(b) + " · 오래된 " + fmt(c) + ")" };
+  }
+
   function cleanOnList(plan) { return CLEAN_MARKETS.filter(function (m) { return (plan.markets[m] || {}).on; }); }
   function cleanPlanText(d) {
     var on = cleanOnList(d.user_plan);
-    return (d.on ? "" : "켜면 ") + "판매중지 · 전송실패" + (!on.length ? "만 지워요"
-      : " + 오래된 상품: " + on.map(function (m) { return CLEAN_SHORT[m]; }).join("·")
+    return !on.length ? "켠 마켓이 없어 지우지 않아요" : (d.on ? "" : "켜면 ") + "판매중지 · 전송실패 · 오래된 상품: " + (on.map(function (m) { return CLEAN_SHORT[m]; }).join("·")
         + (d.user_plan.mode === "count" ? ", " + fmt(d.user_plan.count) + "개씩" : ", " + d.user_plan.pct + "%부터"));
   }
 
@@ -7044,7 +7052,8 @@
     $("cleanLast").textContent = d ? cleanLastText(d) : "";
     var need = on && !d.confirmed;
     $("cleanBanner").hidden = !need && !space.wait;
-    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클 채팅을 확인해 주세요." : "확인이 필요해요";
+    $("cleanBannerText").textContent = space.wait ? "삭제 요청함 — 피클 채팅을 확인해 주세요."
+      : !need ? "" : !cleanPreview(d) ? "다음 세트 때 지울 수를 세어 여기 보여 드려요" : cleanPreview(d).n ? cleanPreview(d).text : "지금은 지울 상품이 없어요";
     $("cleanAgree").hidden = !!space.wait;
     $("cleanNowRow").hidden = !(on && d.confirmed && !space.wait);
     setOff("cleanNow", space.busy);
@@ -7088,14 +7097,16 @@
   function paintCleanAsk() {
     var plan = space.ask, on = cleanOnList(plan), list = $("cleanAskList");
     $("cleanAskAuto").setAttribute("aria-checked", plan.auto ? "true" : "false");
-    $("cleanAskText").textContent = "판매중지(주문 없는 것)와 전송실패는 모든 마켓에서 지워요. " + (!on.length ? "오래된 상품은 켠 마켓이 없어 지우지 않아요."
-      : plan.mode === "count" ? "오래된 상품(주문 없는 것)은 아래 마켓에서 세트마다 " + fmt(plan.count) + "개씩 지워요."
-        : "오래된 상품(주문 없는 것)은 아래 마켓에서 등록 한도의 " + plan.pct + "%를 넘은 만큼, 한 번에 마켓당 최대 " + fmt(plan.max) + "개까지 지워요.");
+    var ahead = space.data && !space.data.confirmed && cleanPreview(space.data);
+    $("cleanAskText").textContent = !on.length ? "켠 마켓이 없어 아무것도 지우지 않아요." : (ahead && ahead.n ? "세어 보니 " + ahead.text + ". " : "") + "판매중지(주문 없는 것)와 전송실패는 아래 마켓에서 모두 지워요. "
+      + (plan.mode === "count" ? "오래된 상품(주문 없는 것)은 세트마다 " + fmt(plan.count) + "개씩 지워요."
+        : "오래된 상품(주문 없는 것)은 등록 한도의 " + plan.pct + "%를 넘은 만큼, 한 번에 마켓당 최대 " + fmt(plan.max) + "개까지 지워요.")
+      + " 찜이 있는지는 확인하지 못해요.";
     list.innerHTML = "";
     space.bars[plan.auto ? "auto" : "manual"].forEach(function (b) {
       if (!b.on) return;
       list.appendChild(el("li", null, CLEAN_SHORT[b.market] + " " + (b.registered == null ? "한도 " + fmt(b.limit) + " → 세트 때 세요"
-        : fmt(b.registered) + " / " + fmt(b.limit) + (b.auto ? " · " + CLEAN_AUTO : "") + " → " + (b.trim > 0 ? "최대 " + fmt(b.trim) + "개" : "이번엔 없음"))));
+        : fmt(b.registered) + " / " + fmt(b.limit) + (b.auto ? " · " + CLEAN_AUTO : "") + " → " + "오래된 상품 " + (b.trim > 0 ? "최대 " + fmt(b.trim) + "개" : "없음"))));
     });
     $("cleanAskNote").hidden = !on.length;
   }
@@ -7357,13 +7368,13 @@
 
   // 전송 대기·삭제는 서버가 한 번에 CUR_ID_MAX 건까지 받는다(CURATION_DELETE_MAX) — 넘으면 나눠 차례로 보내고 결과를 합친다
   var CUR_ID_MAX = 100;
-  function postIdChunks(path, ids, key) {
+  function postIdChunks(path, ids, key, more) {
     var merged = { ok: true, count: 0 }, i = 0;
     merged[key] = [];
     function step() {
       var part = ids.slice(i, i + CUR_ID_MAX);
       i += CUR_ID_MAX;
-      return api(path, { method: "POST", body: { ids: part } }).then(function (data) {
+      return api(path, { method: "POST", body: Object.assign({ ids: part }, more) }).then(function (data) {
         if (!(data && data.ok)) return data;
         Object.keys(data).forEach(function (k) { if (k !== key && k !== "count") merged[k] = data[k]; });
         merged[key] = merged[key].concat(data[key] || part);
@@ -7608,7 +7619,13 @@
   }
 
   // 까닭마다 먼저 할 일 — 그대로 다시 보내면 또 막히는 것만
-  var MISS_TODO = { account: "마켓에서 제한을 푼 뒤에 보내 주세요", limit: "[공간 확보]로 자리를 비운 뒤에 보내 주세요", login: "스피드고에서 마켓 연결을 확인한 뒤에 보내 주세요" };
+  var MISS_TODO = { account: "마켓에서 제한을 푼 뒤에 보내 주세요", limit: "[공간 확보]로 자리를 비운 뒤에 보내 주세요", login: "스피드고에서 마켓 연결을 확인한 뒤에 보내 주세요",
+                    policy: "이 마켓에서는 팔 수 없는 상품이에요", name: "막힌 말이 상품명에 있으면 바꾼 뒤에 보내 주세요" };
+  /** 단추 하나가 할 일 — 바로 될 것이 있으면 그것만(fit), 없으면 먼저 풀어야 했던 것, 그것도 없으면 필수값 채우기 */
+  function missPlan() {
+    var m = curation.missed || {}, stuck = m.stuck || {}, fit = (m.ids || []).length + (m.fine || []).length, from = fit ? m : stuck;
+    return { fit: !!fit, ids: from.ids || [], fine: from.fine || [], n: (from.ids || []).length + (from.fine || []).length, left: fit ? (stuck.ids || []).length + (stuck.fine || []).length : 0, lack: (m.lack || []).length };
+  }
   function renderCurMiss() {
     var m = curation.missed, on = !!m && !!(m.markets || []).length && (curation.state === "partial" || curation.state === "check"), list = $("curMissList");
     $("curMiss").hidden = !on;
@@ -7623,14 +7640,15 @@
       }).join(" · ") + (todo ? " — " + todo : "")));
       list.appendChild(li);
     });
-    $("curMissGo").hidden = curation.state !== "partial";
-    var go = (m.ids || []).length + (m.fine || []).length, lack = (m.lack || []).length;
-    if (lack && !$("curMissGo").hidden) list.appendChild(el("li", null, "필수값이 빈 " + fmt(lack) + "개는 " + (go ? "남겨 두고 나머지만 보내요" : "채운 뒤에 보낼 수 있어요")));
-    $("curMissGo").textContent = go || !lack ? "빠진 마켓만 다시 보내기 (" + fmt(go) + "개)" : "필수값 채우기 (" + fmt(lack) + "개)";
+    var go = missPlan();
+    $("curMissGo").hidden = !go.n && !go.lack;
+    if (go.left) list.appendChild(el("li", null, "먼저 풀어야 하는 " + fmt(go.left) + "개는 남겨 두고 나머지만 보내요"));
+    if (go.lack) list.appendChild(el("li", null, "필수값이 빈 " + fmt(go.lack) + "개는 " + (go.n ? "남겨 두고 나머지만 보내요" : "채운 뒤에 보낼 수 있어요")));
+    $("curMissGo").textContent = !go.n ? "필수값 채우기 (" + fmt(go.lack) + "개)" : (go.fit ? "안 올라간 마켓만 다시 보내기 (" : "풀었으면 다시 보내기 (") + fmt(go.n) + "개)";
     setOff("curMissGo", !!curation.busy || sendState.busy);
   }
   function curMissSend(ev) {
-    var m = curation.missed || {}, ids = m.ids || [], fine = m.fine || [], go = ids.length + fine.length;
+    var m = curation.missed || {}, plan = missPlan(), ids = plan.ids, fine = plan.fine, go = plan.n, more = plan.fit ? { fit: true } : {};
     if (!go || curation.busy || sendState.busy || $("curMissGo").getAttribute("aria-disabled") === "true") {
       ev.preventDefault();
       if (!go && !curation.busy && !sendState.busy) openSendSheet((m.lack || []).map(sid));
@@ -7638,11 +7656,11 @@
     }
     sendState.busy = true;
     renderCurMiss();
-    (fine.length ? api("api/precise/ask-send", { method: "POST", body: { item_nos: fine } }) : Promise.resolve({ ok: true })).then(function (done) {
-      return !(done && done.ok) || !ids.length ? done : postIdChunks("api/curation/send-queue", ids, "queued");
+    (fine.length ? api("api/precise/ask-send", { method: "POST", body: Object.assign({ item_nos: fine }, more) }) : Promise.resolve({ ok: true })).then(function (done) {
+      return !(done && done.ok) || !ids.length ? done : postIdChunks("api/curation/send-queue", ids, "queued", more);
     }).then(function (data) {
       sendState.busy = false;
-      toast(data && data.ok ? fmt(go) + "개를 빠진 마켓에만 다시 보내요"
+      toast(data && data.ok ? fmt(go) + "개를 안 올라간 마켓에만 다시 보내요"
         : (clean(data && (data.hint || data.error)) || "전송 요청을 쌓지 못했습니다.") + " 다시 눌러 주세요.");
       loadSendStatus();
       loadCuration(0, false);
@@ -9303,7 +9321,7 @@
       }
       bizTake(data);
       loadLoop();
-      toast("대표 사업자를 바꿨어요" + (biz.cur && biz.cur.ask ? " · 피클의 로그인도 맞춰 주세요" : "") + (data.clean_off ? " · 공간 확보는 꺼졌어요. 쓰려면 다시 켜 주세요" : ""));
+      toast("대표 사업자를 바꿨어요" + (biz.cur && biz.cur.ask ? " · 피클의 로그인도 맞춰 주세요" : ""));
       loadMe(true);
     });
   }
@@ -9314,7 +9332,7 @@
     $("booksTitle").textContent = "예약의 사업자도 바꿀까요?";
     $("booksList").innerHTML = "";
     data.books.forEach(function (b) { $("booksList").appendChild(el("li", null, (b.kind === "precise" ? "정밀" : "기본") + " 매일 " + b.at + " · " + clean(b.name, 40) + " → " + to)); });
-    $("booksSay").textContent = "그대로 두면 예약한 상품은 지금 사업자의 가게로 가고, 예약이 끝나면 새 대표로 돌아와요. 피클에서 다시 할 일은 없어요." + (data.clean ? " 공간 확보는 사업자가 바뀔 때마다 꺼져요." : "");
+    $("booksSay").textContent = "그대로 두면 예약한 상품은 지금 사업자의 가게로 가고, 예약이 끝나면 새 대표로 돌아와요. 피클에서 다시 할 일은 없어요.";
     $("booksSheet").classList.add("open");
     $("booksMove").focus();
   }

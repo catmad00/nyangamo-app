@@ -11,7 +11,7 @@
   - 판매중지·전송실패: _speedgoCleanupOne (28행) — pageLimit 500 으로 받고 지우기를 반복(마켓당 30회)
   - 오래된 상품: _speedgoDeleteOldOne (509행) — SUCCESS+주문이력없음(orderSearch=2)을 pageLimit 50 으로
     마지막 페이지부터 거꾸로 N개 모아 500개씩 POST
-  - 순서·수 세는 시점: speedgo_cleanup (2054행) — stopsell → error → old(켠 마켓만, 지우기 직전에 센다)
+  - 순서·수 세는 시점: speedgo_cleanup (2054행) — stopsell → error → old(지우기 직전에 센다). 원본은 앞의 둘을 6마켓 모두에서 했지만 냥아모는 켠 마켓만
 
 «안 팔린 것만» 판정 = 스피드고 목록의 `orderSearch=2`(주문이력없음) 필터(서버가 거른다).
   판매중지(STOPSELL)·오래된 상품(SUCCESS)은 이 필터로 고르고, 전송실패(ERROR)는 원본대로 필터 없이 전부.
@@ -35,7 +35,7 @@
   plan = {mode:'ratio'|'count', pct, max, count, markets:{smartstore:{on,limit}, …}}
 
 지키는 선
-- 기본은 미리보기. `--apply` 일 때만 POST 한다. 켠 마켓이 없으면 old 단계는 건너뛴다.
+- 기본은 미리보기. `--apply` 일 때만 POST 한다. 켠 마켓에서만 지운다(판매중지·전송실패도) — 켠 마켓이 없으면 아무것도 지우지 않는다.
 - 삭제 뒤 목록을 다시 세어 실제로 줄었는지 확인한다(응답 문구는 근거로 쓰지 않는다). 덜 줄었으면 failed.
 - **삭제 응답만 오고 목록 총 건수가 줄지 않으면**(무반응·0건 감소) 같은 마켓을 다시 돌리지 않는다 —
   그 자리에서 failed 로 적고 다음 마켓으로 넘어간다(느린 마켓 하나가 판 전체를 잡아먹지 않게).
@@ -596,8 +596,9 @@ def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
         return {"stage": stage, "elapsed": round(deadline.elapsed()),
                 "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — 이 단계부터 하지 못함"}
 
+    on = [m for m in MARKETS if plan["markets"][m]["on"] and only in ("", m)]      # 끈 마켓은 판매중지·전송실패도 건드리지 않는다
     for step, (stage, status, order_search) in enumerate(() if only else (("stopsell", "STOPSELL", "2"), ("error", "ERROR", ""))):
-        todo = jobs(stage, MARKETS, lambda c, m: sweep(c, status, order_search, m, apply, deadline))
+        todo = jobs(stage, on, lambda c, m: sweep(c, status, order_search, m, apply, deadline))
         if not todo:
             continue
         say(("판매중지 상품 정리", "전송실패 상품 정리")[step], step + 1, 4)
@@ -609,14 +610,14 @@ def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
             stopped = {"stage": stage, "elapsed": round(deadline.elapsed()),
                        "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — {stage} 에서 멈춤"}
             break
-    on = jobs("old", [m for m in MARKETS if plan["markets"][m]["on"] and only in ("", m)],
-              lambda c, m: _old_job(c, plan, m, apply, deadline, prog.sent["old"].get(m, 0)))
-    if on and stopped is None:
+    old = jobs("old", on,
+               lambda c, m: _old_job(c, plan, m, apply, deadline, prog.sent["old"].get(m, 0)))
+    if old and stopped is None:
         say("오래된 상품 정리", 3, 4)
         if deadline.exhausted(deadline.reserve()):
             stopped = stop_now("old")
         else:
-            got = _fan_out(sg, on, workers)
+            got = _fan_out(sg, old, workers)
             if collect("old", got):
                 stopped = {"stage": "old", "elapsed": round(deadline.elapsed()),
                            "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — old 에서 멈춤"}

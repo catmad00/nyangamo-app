@@ -83,7 +83,7 @@ def _pair_open(write):
 
 @app.get("/api/pairs/mains")
 def pairs_mains():
-    """?kind=&queue_id=&page=&biz_id= — 메인 상품감 한 쪽과 매겨 둔 결과(mark). 정밀은 이미 만들거나 뺀 상품을 뺀다. queue_id 가 없으면 모든 공급사."""
+    """?kind=&queue_id=&page=&biz_id= — 메인 상품감 한 쪽과 매겨 둔 결과(mark). 정밀은 이미 만들거나 뺀 상품과 이름에 남의 상표가 든 상품을 뺀다(기본은 세트를 시작할 때 gift-skip 이 뺀다). queue_id 가 없으면 모든 공급사."""
     def read(conn, x_user, kind, data):
         limits = _pair_limits(conn, x_user, kind, _biz_id_from(data) or send_biz(conn, x_user)[0])
         if not callable(limits):
@@ -94,7 +94,7 @@ def pairs_mains():
             return second_fail(got)
         used = {d["item_no"] for d in _precise_docs(conn, x_user)} if kind == "adv" else set()
         seen = collections.Counter(m.get("queue_id") for m in _pair_marks(conn, x_user, kind).values())      # 공급사마다 매겨 본 메인 상품 수 — 덜 본 공급사부터 보게
-        rows = [dict({k: c[k] for k in ("item_no", "title", "price", "thumb", "queue_id", "rank")}, **limits(c["price"], c["item_no"])) for c in got["rows"]("mains") if c["item_no"] not in used]
+        rows = [dict({k: c[k] for k in ("item_no", "title", "price", "thumb", "queue_id", "rank")}, **limits(c["price"], c["item_no"])) for c in got["rows"]("mains") if c["item_no"] not in used and not (kind == "adv" and brand_in(c["title"]))]
         marks = _pair_marks(conn, x_user, kind, {r["item_no"] for r in rows})
         look = _precise_look(conn, x_user)
         for r in rows:
@@ -112,7 +112,7 @@ def pairs_subs():
         got = _pair_pool(conn, x_user, {"queue_id": _int_or_none(data.get("queue_id")) or 0, "kind": "subs", "price_max": max(1, _int_or_none(data.get("max")) or 1), "page": _int_or_none(data.get("page")) or 1})
         if not got.get("ok"):
             return second_fail(got)
-        return jsonify(ok=True, has_more=bool(got["res"].get("subs_has_more")), subs=[{k: c[k] for k in ("item_no", "title", "price", "thumb")} for c in got["rows"]("subs")])
+        return jsonify(ok=True, has_more=bool(got["res"].get("subs_has_more")), subs=[{k: c[k] for k in ("item_no", "title", "price", "thumb")} for c in got["rows"]("subs") if not brand_in(c["title"])])
     return _pair_open(read)
 
 

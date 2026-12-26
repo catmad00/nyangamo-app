@@ -70,6 +70,9 @@ body:has(#paneAdv:not([hidden]) .pc-next){padding-bottom:calc(76px + env(safe-ar
 .pc-tall{display:block; width:100%; border-radius:12px; border:1px solid var(--line-2)}
 .pc-video{display:block; width:min(62%, 230px); aspect-ratio:9/16; margin:0 auto; border-radius:14px; background:var(--card-2)}
 .pc-video ~ .btn{display:flex; margin-top:10px}
+.pc-drive{display:flex; align-items:center; gap:4px; margin:10px 0 0; padding:6px 6px 6px 12px; border-radius:12px; background:var(--accent-soft); color:var(--accent-text); font-size:13px; line-height:1.45; word-break:keep-all}
+.pc-drive > span{flex:1; min-width:0}
+.pc-drive > a, .pc-drive > button{flex:none; width:auto; min-height:44px; margin:0; padding:0 8px; white-space:nowrap; font-size:13px}
 .pc-chat{display:block; width:fit-content; margin:10px auto 0}
 .pc-foot{z-index:3}
 #pcBody > .pc-foot{bottom:-14px; margin-bottom:-14px}      /* 창 아래 여백으로 내용이 비치지 않게 */

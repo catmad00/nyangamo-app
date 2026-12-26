@@ -490,7 +490,7 @@ def _precise_view(conn, x_user):
             pairs.remove(d)
         else:
             room -= size
-    return {"ok": True, "groups": _send_groups(conn, x_user), "shops": send_shops(conn, x_user), "files": "api/precise/file/%s/" % _precise_box(x_user), "plan": PRECISE_PLAN, "cost": cost, "draws": PRECISE_DRAWS, "left": _precise_left(jobs, prefs, _precise_times(conn, x_user)), "lock": PRECISE_LOCK, "prefs": prefs, "jobs": jobs, "pairs": pairs, "pairs_total": more, "backs": [{k: d[k] for k in ("item_no", "title", "thumb", "back")} for d in docs if d.get("back")], "scan": _precise_scan(conn, x_user), "want": _precise_want_view(conn, x_user), "pairing": pairing_view(conn, x_user), "run": precise_bar(conn, x_user, docs, prefs), "auto": auto_view(conn, x_user),
+    return {"ok": True, "groups": _send_groups(conn, x_user), "shops": send_shops(conn, x_user), "files": "api/precise/file/%s/" % _precise_box(x_user), "plan": PRECISE_PLAN, "cost": cost, "draws": PRECISE_DRAWS, "left": _precise_left(jobs, prefs, _precise_times(conn, x_user)), "lock": PRECISE_LOCK, "prefs": prefs, "jobs": jobs, "pairs": pairs, "pairs_total": more, "clip_ask": bool(_precise_note(conn, x_user, "clip_off") and not _precise_note(conn, x_user, "clip_hide")), "backs": [{k: d[k] for k in ("item_no", "title", "thumb", "back")} for d in docs if d.get("back")], "scan": _precise_scan(conn, x_user), "want": _precise_want_view(conn, x_user), "pairing": pairing_view(conn, x_user), "run": precise_bar(conn, x_user, docs, prefs), "auto": auto_view(conn, x_user),
             "colors": [{"id": a, "name": b, "hex": c} for a, b, c in PRECISE_COLORS], "fonts": [{"id": a, "name": b} for a, b in PRECISE_FONTS]}
 
 
@@ -685,7 +685,7 @@ def precise_pool():
 
     def item(r, look):
         c = _precise_cand(dict(r, item_no=r.get("no")))
-        return c and {"queue_id": _int_or_none(r.get("queue_id")), **{k: c[k] for k in ("item_no", "title", "price", "thumb")}, "money": _precise_doc_money(look, c)}
+        return c and not brand_in(c["title"]) and {"queue_id": _int_or_none(r.get("queue_id")), **{k: c[k] for k in ("item_no", "title", "price", "thumb")}, "money": _precise_doc_money(look, c)}
     gone = {}
 
     def left(conn, x_user):                                 # 이미 만들었거나 뺀 메인 상품은 «남은 상품»에서 뺀다
@@ -749,7 +749,7 @@ def precise_gifts():
             return second_fail(message)
         rows = _precise_list(message["res"], "subs", lambda r: _precise_cand(dict(r, item_no=r.get("no"))))
         return jsonify(ok=True, has_more=bool(message["res"].get("subs_has_more")), items=[
-            dict(c, money=_precise_doc_money(look, doc, c)) for c in rows if c["item_no"] not in used and _precise_fits(look, doc, c) and word in c["title"]])
+            dict(c, money=_precise_doc_money(look, doc, c)) for c in rows if c["item_no"] not in used and not brand_in(c["title"]) and _precise_fits(look, doc, c) and word in c["title"]])
     return _precise_open(read)
 
 
@@ -1026,6 +1026,20 @@ def _precise_result(conn, x_user, doc, data):
         box.update(cover=cover, small=small, title=_label(data.get("title"), 40), color=_label(data.get("color"), 20),
                    font_missed=dict(PRECISE_FONTS).get(data.get("font_missed"), ""))      # 고른 글꼴을 못 받아 기본체로 만들었다 — 화면이 알린다
     return ""
+
+
+@app.post("/api/precise/clip")
+def precise_clip():
+    """{off: bool} 피클 — 쇼츠를 회원의 드라이브에 정리하려 했는데 연결이 안 돼 있었나 · {hide:true} 회원이 안내를 닫았다(다시 안 뜬다)."""
+    def write(conn, x_user, via_token, data):
+        if data.get("hide") is True:
+            _precise_note(conn, x_user, "clip_hide", "1")
+        elif via_token and isinstance(data.get("off"), bool):
+            _precise_note(conn, x_user, "clip_off", "1" if data["off"] else "")
+        else:
+            return _precise_bad("off 나 hide 를 보내 주세요.")
+        return jsonify(ok=True)
+    return _precise_open(write)
 
 
 @app.post("/api/precise/result")
