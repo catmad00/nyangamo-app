@@ -7,6 +7,7 @@
     🔴 명령 끝에 --next 를 붙이면 끝낸 뒤 눈으로 볼 것이 없는 다음 일(이름·속성 올리기, 저장, 템플릿 준비, 보내기 예약 …)을 이어서 하고, 볼 것이 나오면 멈춘다. 찍히는 명령을 그대로 쓴다
     kit --item-no N         상품 하나를 만들 자료와 만드는 법을 한 번에 — 상세 글·번호 시트·적을 파일 이름까지. 상세를 다시 열지 않는다
     hold --item-no N --why "까닭"   아직 안 보낸 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔거나 하나만 먼저 보낼 때)
+                            auto --sets 1 = 이번에는 1세트만(하루 세트 수를 넘기지는 못한다)
                             --without gmkt,iac 를 auto·todo 에 붙이면 하루 동안 모든 보내기에서 그 마켓을 뺀다
     todo                    다음 할 일 하나. 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
     start --item-no N --part P        P(cands·naming·photo·attrs·extra·shorts·intro)를 시작한다고 알리고 결과를 둘 폴더를 찍는다
@@ -259,13 +260,20 @@ def todo(run) -> str:
                    "넣던 중입니다. 판매자센터에서 그 상품을 열어 들어간 것을 보고 %s filled --item-no %s%s … --next" % (ME, i["item_no"], opt)), *(("fill", "--item-no", i["item_no"], "--market", market) if i[box] == "want" else ()))
     later = min((i["fill_next"] for i in items if i.get("fill_cp") == "want" and i.get("fill_next")), default=0)      # 쿠팡이 심사 중이라 미룬 것 — 다른 일이 있으면 그것부터
     if (view.get("auto") or {}).get("state") == "run":
-        got = run.call("POST", "api/precise/auto", {})
-        if got["act"] == "make":
+        for left in range(9, -1, -1):
+            got = run.call("POST", "api/precise/auto", {})
+            if got["act"] != "make":
+                break
             made = run.app("POST", "api/precise/make", {"auto": True})
+            if made.get("code") == "PICK_AGAIN":               # 냥허브가 받지 않은 상품만 빠졌다 — 남은 짝에서 다시 고른다
+                if left:
+                    continue
+                raise Halt(EXIT_NETWORK, "냥허브가 받지 않은 상품이 많아 빼는 중입니다 — todo 를 다시 실행하세요.")
             if not made.get("ok"):
                 if made.get("feature_pending") or made.get("code") in SOON:      # 잠깐 못 닿은 것으로 오늘 예약을 접지 않는다
                     raise Halt(EXIT_NETWORK, "냥허브에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
                 got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))})
+            break
         if got["act"] == "done":
             raise Halt(EXIT_WAIT, auto_text(got["auto"]) + (later_text(run, later) if later else ""))
         if got["act"] == "rest":
@@ -303,7 +311,7 @@ def todo(run) -> str:
     if look:
         raise Halt(EXIT_WAIT, "%d개가 다 됐습니다 — 회원이 앱에서 확인할 차례입니다. 대신 확인하지 않습니다." % len(look))
     if state["next"] and not state["state"]:
-        return "할 일: 정밀이 끝났고 회원이 기본을 이어서 해 달라고 했습니다\n  python3 scripts/nyangamo_set.py start"
+        return say("할 일: 정밀이 끝났고 회원이 기본을 이어서 해 달라고 했습니다\n  python3 scripts/nyangamo_set.py start")
     if later:
         raise Halt(EXIT_WAIT, "지금 할 일이 없습니다." + later_text(run, later))
     rest = sum(not i["ask"] and i["state"] in ("wait", "failed", "partial") for g in view["groups"] for i in g["items"])
@@ -316,7 +324,7 @@ def later_text(run, at) -> str:
 
 def find_text(view) -> str:
     n = (view.get("want") or {}).get("find")
-    return "할 일: 어울리는 짝 찾기%s\n  python3 scripts/pair_find.py next --kind adv 부터(playbooks/precise.md §1) → %s pairs --file <파일> --done --next" % (" — 예비까지 %d짝" % n if n else "", ME)
+    return say("할 일: 어울리는 짝 찾기%s\n  python3 scripts/pair_find.py next --kind adv 부터(playbooks/precise.md §1) → %s pairs --file <파일> --done --next" % (" — 예비까지 %d짝" % n if n else "", ME))
 
 
 def auto_text(a) -> str:
@@ -327,13 +335,17 @@ def auto_text(a) -> str:
         " 보류한 상품은 앱의 «가공내역 › 확인 필요»에서 까닭을 보고 정할 수 있어요." if a["held"] else "", " " + a["why"] + "." if a["why"] else "")
 
 
-def auto(run) -> str:
+def auto(run, sets=0) -> str:
     """예약 시각 — 오늘 것을 열고 첫 할 일을 말한다."""
     run.account("precise")                # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
     ready(run)
-    got = run.call("POST", "api/precise/auto", {"begin": True})
+    got = run.call("POST", "api/precise/auto", {"begin": True, **({"lots": sets} if sets else {})})
     if got["act"] == "done":
         raise Halt(EXIT_WAIT, auto_text(got["auto"]))
+    now, most = got["auto"]["sets"]
+    if sets and most > max(sets, now):              # 세트 수를 모르는 앞 판 앱 — 더 많이 열린 채로 두지 않는다
+        run.call("POST", "api/precise/auto", {"stop": "앱을 새 판으로 올린 뒤 다시 시작해 주세요"})
+        raise Halt(EXIT_USAGE, "앱이 앞 판이라 «%d세트만»을 지킬 수 없어 시작하지 않았습니다 — 앱을 업데이트한 뒤 다시." % sets)
     return todo(run)                                # 고르기는 되풀이해도 같다 — todo 가 이어서 만든다
 
 
@@ -376,8 +388,8 @@ def batch_text(run, b, view=None) -> str:
 
 def lost_text(items) -> str:
     nos = " ".join(i["item_no"] for i in items)
-    return ("할 일: 보낸 결과 확인 — %s\n  앱에는 «보내는 중»인데 이 기기에 기록이 없습니다(다른 채팅이 보내는 중일 수 있습니다). 🔴 전송 단추를 누르지 않습니다.\n"
-            "  스피드고 전송 목록에서 이 상품번호를 찾아 %s sent --nos %s --file <결과>, 목록에 하나도 없으면 --not-sent. 모르겠으면 멈추고 회원에게 알립니다") % (nos, ME, nos.replace(" ", ","))
+    return say(("할 일: 보낸 결과 확인 — %s\n  앱에는 «보내는 중»인데 이 기기에 기록이 없습니다(다른 채팅이 보내는 중일 수 있습니다). 🔴 전송 단추를 누르지 않습니다.\n"
+            "  스피드고 전송 목록에서 이 상품번호를 찾아 %s sent --nos %s --file <결과>, 목록에 하나도 없으면 --not-sent. 모르겠으면 멈추고 회원에게 알립니다") % (nos, ME, nos.replace(" ", ",")), wait=True)
 
 
 # ---- 만든 것 올리기 --------------------------------------------------------
@@ -1206,7 +1218,9 @@ def _parser():
     ap = argparse.ArgumentParser(description="정밀모드 진행")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("todo", "auto"):
-        sub.add_parser(name).add_argument("--without", action="append")
+        p = sub.add_parser(name)
+        p.add_argument("--without", action="append")
+    p.add_argument("--sets", type=int, default=0)          # auto — 이번에는 이만큼만(끝나면 오늘 예약도 끝)
     p = sub.add_parser("hold")
     p.add_argument("--item-no", required=True)
     p.add_argument("--why", required=True)
@@ -1281,7 +1295,7 @@ def command(run, a) -> str:
     if a.cmd == "todo":
         return todo(run)
     if a.cmd == "auto":
-        return auto(run)
+        return auto(run, a.sets)
     if a.cmd == "hold":
         run.call("POST", "api/precise/auto", {"hold": a.item_no, "why": a.why})
         return "보류했습니다. 다음은 todo."

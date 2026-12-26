@@ -81,6 +81,16 @@ def _pair_open(write):
         conn.close()
 
 
+def _pair_busy(conn, x_user):
+    """도는 중이거나 멈춘 세트의 자리 {대기열 항목: [(처음, 끝)]} — 그 안의 상품은 냥허브가 정밀로 내주지 않는다. 못 읽으면 빈 것(만들기 직전에 냥허브가 다시 본다)."""
+    message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {}, deadline=time.time() + 3, read_timeout=3)      # 이 창구는 상품 목록도 받는다 — 합쳐 10초 안에
+    res = message["res"] if message.get("ok") else {}
+    rows = res.get("queue") if isinstance(res.get("queue"), list) else res.get("items")
+    return {_int_or_none(q.get("id")): [(c["start"], c["start"] + c["n"]) for c in q.get("cells") if isinstance(c, dict) and type(c.get("start")) is int and type(c.get("n")) is int
+                                        and c.get("status") not in ("waiting", "completed", None)]
+            for q in rows if isinstance(q, dict) and isinstance(q.get("cells"), list)} if isinstance(rows, list) else {}
+
+
 @app.get("/api/pairs/mains")
 def pairs_mains():
     """?kind=&queue_id=&page=&biz_id= — 메인 상품감 한 쪽과 매겨 둔 결과(mark). 정밀은 이미 만들거나 뺀 상품과 이름에 남의 상표가 든 상품을 뺀다(기본은 세트를 시작할 때 gift-skip 이 뺀다). queue_id 가 없으면 모든 공급사."""
@@ -95,6 +105,9 @@ def pairs_mains():
         used = {d["item_no"] for d in _precise_docs(conn, x_user)} if kind == "adv" else set()
         seen = collections.Counter(m.get("queue_id") for m in _pair_marks(conn, x_user, kind).values())      # 공급사마다 매겨 본 메인 상품 수 — 덜 본 공급사부터 보게
         rows = [dict({k: c[k] for k in ("item_no", "title", "price", "thumb", "queue_id", "rank")}, **limits(c["price"], c["item_no"])) for c in got["rows"]("mains") if c["item_no"] not in used and not (kind == "adv" and brand_in(c["title"]))]
+        if kind == "adv" and any(r["rank"] for r in rows):
+            busy = _pair_busy(conn, x_user)
+            rows = [r for r in rows if not r["rank"] or not any(a < r["rank"] <= z for a, z in busy.get(r["queue_id"], ()))]      # rank = 목록에서 몇 번째(1부터)
         marks = _pair_marks(conn, x_user, kind, {r["item_no"] for r in rows})
         look = _precise_look(conn, x_user)
         for r in rows:

@@ -136,7 +136,7 @@ def auto_view(conn, x_user):
 
 def _auto_choose(conn, x_user, look):
     """이번 묶음에 만들 짝 — 추천 차례로. 값이 안 맞거나 어울리는 까닭이 없는 짝, 회원이 고르고 있는 결합은 고르지 않는다."""
-    docs = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off")]
+    docs = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off") and now() - d.get("cant", 0) > 86400]      # cant = 냥허브가 받지 않은 때
     mine = [d for d in docs if d.get("on")]
     rest = sorted((d for d in docs if not d.get("on") and _precise_set(d) and d["gift"] and d["gift"].get("why") and _precise_worth(look, d, d["gift"])), key=lambda d: _precise_rank(look, d))
     out, used = [], {n for d in mine for n in (d["item_no"], (d["gift"] or {}).get("item_no")) if n}
@@ -148,8 +148,19 @@ def _auto_choose(conn, x_user, look):
     return out
 
 
+def _auto_let_go(conn, x_user):
+    """고르기만 하고 못 만든 짝은 예비로, 냥허브에 남겨 둔 표시는 지운다 — 기본 세트가 그 상품을 만들 수 있게."""
+    for d in _precise_docs(conn, x_user):
+        if d.get("booked"):
+            _precise_put(conn, x_user, dict(d, booked=False))
+    kept = _pay_kept(conn, x_user, {})
+    if kept:
+        _pay_unmark(conn, x_user, [(q, [no], "requeue") for no, q in kept.items()])
+
+
 def _auto_stop(conn, x_user, a, why):
     """그만둔다 — 세트권을 쓰지 않은 상품은 예비로 되돌리고, 이미 쓴 상품은 회원이 이어서 보게 둔다."""
+    _auto_let_go(conn, x_user)
     for d in _auto_docs(conn, x_user, a):
         if d["go"] and not any(d[p]["state"] or d[p].get("at") for p in PRECISE_MAKES) and pay_drop(conn, x_user, d, "keep"):
             _precise_put(conn, x_user, {**d, "go": False, "auto": 0})
@@ -160,7 +171,7 @@ def _auto_stop(conn, x_user, a, why):
 
 @app.post("/api/precise/auto")
 def precise_auto_step():
-    """피클만. {begin:true} 예약 시각 — 오늘 것을 연다 · {} 다음 할 일 · {hold, why} 이 상품은 보내지 않고 보류 · {stop: 까닭} 그만둔다.
+    """피클만. {begin:true, lots?} 예약 시각 — 오늘 것을 연다(lots = 이번에는 이만큼만) · {} 다음 할 일 · {hold, why} 이 상품은 보내지 않고 보류 · {stop: 까닭} 그만둔다.
     → {act: todo(만들던 것 이어서) · scan(짝 찾기) · rest(세트 사이 쉬는 중 — next_at 까지) · make(고른 짝 만들기) · done · ''(도는 예약 없음), auto}"""
     def write(conn, x_user, via_token, data):
         if not via_token:
@@ -170,7 +181,7 @@ def precise_auto_step():
         answer = lambda act: jsonify(ok=True, act=act, auto=auto_view(conn, x_user))
         go = _json(_precise_note(conn, x_user, "auto_now")) or 0          # 회원이 방금 [정밀 지금 시작하기]를 눌렀다 — 예약이 꺼져 있어도, 오늘 것을 다 했어도 한 번 한다
         go = go if now() - go < PRECISE_NOW_KEEP and not plan["lock"] else 0
-        left = []
+        left, most = [], max(1, _set_count(data.get("lots")) or SCHEDULE_LOTS_MAX)      # lots = 이번에는 이만큼만
         if data.get("begin") is True and a.get("state") == "run" and a["day"] != workday_kst():      # 어제 것이 끊긴 채 남았다 — 접고 오늘 것을 새로 연다
             _auto_stop(conn, x_user, a, "")
             left, a = [d for d in _auto_docs(conn, x_user, a) if d["go"] and not d.get("hold")], dict(a, state="stop")
@@ -179,12 +190,19 @@ def precise_auto_step():
                 return _precise_bad(plan["lock"] and "정밀 자동 예약은 아직 준비 중이에요." or "정밀 자동 예약이 꺼져 있어요.", "OFF", 409)
             if not go and a and a["day"] == workday_kst() and a["state"] == "done":
                 return answer("done")
-            lots = max(1, plan["lots"] - auto_today(conn, x_user)["today_items"] // PRECISE_PLAN["items"]) if go else plan["lots"]       # [지금 시작]은 오늘 남은 세트만
-            a = precise_auto(conn, x_user, {"day": workday_kst(), "lots": lots, "made": [], "units": 0, "scanned": 0, "state": "run", "why": "", "at": now(), "now": bool(go)})
+            used = sum(1 for d in _precise_docs(conn, x_user) if d["go"] and d.get("auto") and workday_kst(d["auto"]) == workday_kst())
+            lots = min(plan["lots"], most) - -(-used // PRECISE_PLAN["items"])      # 그만둔 뒤 다시 열어도 회원이 정한 하루 세트 수(와 lots)를 넘기지 않는다
+            if lots < 1 and not go:
+                return answer("done")
+            lots = max(1, lots)
+            carry = [[d["item_no"] for d in left]] if left and most < SCHEDULE_LOTS_MAX else []      # «이번에는 이만큼만»이면 어제 쓰다 남은 세트도 한 세트로 센다
+            a = precise_auto(conn, x_user, {"day": workday_kst(), "lots": lots, "made": carry, "units": 0, "scanned": 0, "state": "run", "why": "", "at": now(), "now": bool(go)})
             _precise_note(conn, x_user, "auto_now", "")
             for d in left:                                  # 세트권을 이미 쓴 것은 마저 만든다
                 _precise_put(conn, x_user, dict(d, auto=a["at"]))
         elif data.get("begin") is True:
+            if most < a["lots"]:
+                a = precise_auto(conn, x_user, dict(a, lots=max(len(a["made"]), most)))
             _precise_note(conn, x_user, "auto_now", "")         # 이미 도는 중이면 누른 표시를 남겨 두지 않는다 — 끝난 뒤 한 번 더 돌지 않게
         if data.get("hold"):                                # 예약이 돌지 않아도 된다 — 회원이 [확인]에서 보내기로 하기 전에는 전송 묶음에 들지 않는다
             biz, prefs = send_biz(conn, x_user)[0], _precise_prefs(conn, x_user)
@@ -232,6 +250,7 @@ def precise_auto_step():
                         _precise_put(conn, x_user, dict(d, booked=d["item_no"] in nos))
                 return answer("make")
             a["why"] = "" if a["made"] else "어울리는 추가 상품을 찾지 못해 만들지 않았어요"
+        _auto_let_go(conn, x_user)
         precise_auto(conn, x_user, dict(a, state="done"))
         return answer("done")
     return pay_after(_precise_open(lambda *z: pay_sync(*z) and None, lock=False) or _precise_open(write))

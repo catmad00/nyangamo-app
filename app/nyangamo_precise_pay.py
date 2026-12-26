@@ -56,6 +56,31 @@ def _pay_ready(d, by="on"):
     return bool(d.get(by) and not d["go"] and _precise_set(d))
 
 
+def _pay_doc(conn, x_user, no, **new):
+    doc = next((d for d in _precise_docs(conn, x_user) if d["item_no"] == no), None)
+    if doc:
+        _precise_put(conn, x_user, {**doc, **new})
+        conn.commit()
+
+
+def _pay_refuse(conn, x_user, by, no, title, r):
+    """냥허브가 받지 않은 상품. 예약이 고른 것이면 오늘은 다시 고르지 않게 적고 PICK_AGAIN — 하나 때문에 예약을 접지 않는다."""
+    said = _label(r.get("message"), 80) or "지금은 만들 수 없는 상품이에요"
+    if by == "booked" and no:
+        _pay_doc(conn, x_user, no, booked=False, cant=now())
+        return _pay_fail({"code": "PICK_AGAIN", "error": said}, title)
+    return _pay_fail({"code": _text(r.get("code"), 40), "error": said + " 빼고 다시 눌러 주세요."}, title)
+
+
+def _pay_kept(conn, x_user, new=None):
+    """다시 고르는 동안 남겨 둔 표시 {상품번호: 대기열 항목} — 되돌렸다가 다시 붙이면 그때마다 대기열 맨 뒤로 옮겨진다. new 를 주면 바꾸고 앞의 것을 돌려준다."""
+    old = _json(_precise_note(conn, x_user, "kept")) or {}
+    if new is not None and new != old:
+        _precise_note(conn, x_user, "kept", json.dumps(new) if new else "")
+        conn.commit()
+    return old
+
+
 def pay_mark(conn, x_user, via_token, data):
     """[만들기] 앞 — 고른 상품을 냥허브 대기열에 «정밀»으로 표시한다(기본 세트가 같은 상품을 또 만들지 않게). 하나라도 안 되면 아무것도 시작하지 않는다."""
     by = _pay_by(via_token, data)
@@ -74,25 +99,45 @@ def pay_mark(conn, x_user, via_token, data):
         if not message.get("ok"):
             return _pay_fail(message)
         where.update({str(i.get("no")): i["queue_id"] for i in message["res"].get("items") or [] if isinstance(i, dict) and isinstance(i.get("queue_id"), int)})
-    title, fresh, bad = {d["item_no"]: _label(d["title"], 30) for d in docs}, {}, None
+    again, kept = False, _pay_kept(conn, x_user)
+    title, fresh, bad, looked = {d["item_no"]: _label(d["title"], 30) for d in docs}, {}, None, set(lost)
     miss = next((no for no in title if no not in where), "")
     if miss:
-        return _pay_fail({"code": "NOT_IN_QUEUE", "error": "대기열에 없는 상품이에요. 빼고 다시 눌러 주세요."}, title[miss])
-    for q in sorted(set(where.values())):
-        message = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_mark", {"queue_id": q, "nos": [no for no in title if where[no] == q]}, not_found_is_pending=False)
+        return _pay_refuse(conn, x_user, by, miss, title[miss], {"code": "NOT_IN_QUEUE", "message": "대기열에 없는 상품이에요."})
+    work = [(q, [no for no in title if where[no] == q]) for q in sorted(set(where.values()))]
+    while work and not bad:
+        q, nos = work.pop(0)
+        message = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_mark", {"queue_id": q, "nos": nos}, not_found_is_pending=False)
         if not message.get("ok"):
             bad = _pay_fail(message)
             break
-        fresh[q] = [str(n) for n in message["res"].get("marked") or []]
-        no = next((r for r in message["res"].get("refused") or [] if isinstance(r, dict)), None)
-        if no:
-            bad = _pay_fail({"code": _text(no.get("code"), 40), "error": (_label(no.get("message"), 80) or "지금은 만들 수 없는 상품이에요") + " 빼고 다시 눌러 주세요."}, title.get(str(no.get("no")), ""))
-            break
+        fresh.setdefault(q, []).extend(str(n) for n in message["res"].get("marked") or [])
+        for r in [r for r in message["res"].get("refused") or [] if isinstance(r, dict)]:
+            no = str(r.get("no"))
+            if r.get("code") == "NOT_IN_QUEUE" and no in title and no not in looked:      # 표시를 되돌리면 냥허브가 대기열 맨 뒤 새 항목으로 옮긴다 — 옮긴 곳을 찾아 이어서 표시한다
+                looked.add(no)
+                found = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_state", {"nos": [no]})
+                if not found.get("ok"):
+                    bad, again = _pay_fail(found), False
+                    break
+                to = next((i.get("queue_id") for i in found["res"].get("items") or [] if isinstance(i, dict) and str(i.get("no")) == no), None)
+                if isinstance(to, int) and to != q:
+                    where[no] = to
+                    _pay_doc(conn, x_user, no, queue_id=to)
+                    work.append((to, [no]))
+                    continue
+            bad, again = _pay_refuse(conn, x_user, by, no, title.get(no, ""), r), by == "booked"
+            if not again:
+                break
+    if again:                                             # 곧 남은 것으로 다시 고른다 — 붙인 표시는 두고, 끝내 안 고른 것만 나중에 지운다
+        _pay_kept(conn, x_user, {**kept, **{no: q for q, nos in fresh.items() for no in nos}})
+        return bad
     if bad:                                               # 이번에 새로 붙인 표시만 되돌린다
         _pay_unmark(conn, x_user, [(q, nos, "requeue") for q, nos in fresh.items() if nos])
         _pay_off(conn, x_user)
         return bad
-    _precise_note(conn, x_user, "marks", json.dumps(where))
+    _precise_note(conn, x_user, "marks", json.dumps({**kept, **where}))      # 남겨 뒀지만 고르지 않은 표시는 pay_open 이 지운다
+    _pay_kept(conn, x_user, {})
     return None
 
 

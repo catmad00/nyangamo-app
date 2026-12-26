@@ -304,9 +304,12 @@ class Finder:
     # ---- 3. 고른 후보 → 확인 → 사진 ----
     def rank(self, data):
         state = self.load()
-        for m in state.get("mains") or []:               # 후보가 하나도 없던 상품은 적지 않아도 된다
-            if isinstance(data, dict) and not m["done"] and not m["short"]:
-                data.setdefault(m["id"], [])
+        none, open_ = [], [m for m in state.get("mains") or [] if not m["done"]]
+        some = isinstance(data, dict) and any(isinstance(data.get(m["id"]), list) for m in open_)
+        for m in open_ if isinstance(data, dict) else []:      # 적지 않은 상품은 «맞는 것 없음» — 하나도 안 맞는 파일이면 left 가 멈춘다
+            if m["id"] not in data and (some or not m["short"]):
+                data[m["id"]] = []
+                none += [m["id"]] if m["short"] else []
         bad = []
         for m in self.left(state, data):
             picks = []
@@ -322,6 +325,7 @@ class Finder:
             state["mains"] = [dict(m, id="M%d" % (k + 1), picks=[p]) for k, p in enumerate(m["picks"])]
         self.save(state)
         said = "버린 줄(후보에 없는 번호·점수가 3~5 가 아님): %s\n" % " · ".join(bad) if bad else ""
+        said += "적지 않아 «맞는 것 없음»으로 본 메인 상품: %s\n" % " ".join(none) if none else ""
         return said + self.step(state)
 
     def check(self, state):
