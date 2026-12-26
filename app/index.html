@@ -2728,7 +2728,7 @@
   </div>
 </div>
 <!-- 정밀모드가 피클을 부르는 링크 — 피클은 여기 적힌 고정 링크만 받는다. precise.js 가 이 단추를 화면으로 옮겨 쓴다(한 화면에 8개까지) -->
-<div id="pcFillAsk" hidden><a class="curbtn curresend" data-demo="pc-fill" href="prompt:냥아모: 스마트스토어 속성·쇼츠를 다시 넣어 줘 — precise.md «전송 뒤»대로 (냥아모 미니앱)">다시 넣기</a></div>
+<div id="pcFillAsk" hidden><a class="curbtn curresend" data-demo="pc-fill" href="prompt:냥아모: 속성·쇼츠를 다시 넣어 줘 — precise.md «전송 뒤»대로 (냥아모 미니앱)">다시 넣기</a></div>
 <div id="pcClipAsk" hidden><a class="lnkbtn pc-chat" data-demo="pc-chat" href="prompt:냥아모: 정밀모드에서 만든 쇼츠 영상을 이 채팅에 첨부해 줘 — precise.md «쇼츠 보내기»대로 (냥아모 미니앱)">채팅으로 받기</a></div>
 <div id="pcAsks" hidden>
   <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
@@ -3202,7 +3202,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "69400bd2bab0";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "51cc68f33de2";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -7957,7 +7957,7 @@
       var kws = item.keywords || [];
       if (curFine(item)) {
         var filled = { want: "속성·쇼츠 넣을 차례", doing: "속성·쇼츠 넣는 중", done: "속성·쇼츠 넣음", check: "확인 필요" }[item.fill];
-        if (item.fill === "check") body.appendChild(el("span", "curline sendnote fillwhy", "스마트스토어 " + (clean(item.fill_why, 80) || "속성·쇼츠가 들어갔는지 확인해 주세요")));
+        if (item.fill === "check") body.appendChild(el("span", "curline sendnote fillwhy", clean(item.fill_why, 160) || "속성·쇼츠가 들어갔는지 확인해 주세요"));
         if (filled || item.shorts) foot.appendChild(el("span", "kwtxt", filled || "쇼츠는 앱에 저장했어요"));
       }
       else foot.appendChild(el("span", "kwtxt", kws.length ? "키워드 " + kws.length + "개" : "키워드 없음"));

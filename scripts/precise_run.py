@@ -17,8 +17,9 @@
     press --batch B --window F        전송 창에서 읽은 값을 맞춰 보고, 맞을 때만 «눌러도 된다»를 한 번 준다. 두 번째부터는 거절한다
     sent --batch B --file F | --not-sent        마켓별 결과(F = {"markets":{…}} 또는 [{"item_nos":[…],"markets":{…}}]) · 보내지 않았음
 
-    fill --item-no N        스마트스토어에 간 상품의 속성·쇼츠를 판매자센터에서 넣는 순서와 값
-    filled --item-no N --product-no P [--attrs 재질,색상] [--skip "크기=목록에 없음"] [--shorts] | --failed "까닭"      저장한 뒤 다시 열어 본 대로
+    fill --item-no N [--market coupang]       올라간 상품의 속성·쇼츠를 판매자센터(쿠팡은 윙)에서 넣는 순서와 값
+    filled --item-no N [--market coupang] --product-no P [--attrs 재질,색상] [--skip "크기=목록에 없음"] [--shorts] | --later | --failed "까닭"      저장한 뒤 다시 열어 본 대로
+    fix --item-no N --market gmkt,iac --why "까닭"      «올라감»으로 잘못 적힌 마켓을 실패로 고친다 — 스피드고 목록에 정말 없을 때만. 부탁해 둔 다시 보내기도 거둔다
 
 🔴 전송 단추는 press 가 종료코드 0 으로 끝난 바로 다음에 한 번만 누른다. 그 밖에는 누르지 않는다.
 종료코드: 0 정상 · 2 사용법·거절 · 3 연결 실패(같은 명령 다시) · 4 로그인 실패 · 5 저장·대조 실패 · 10 지금 할 일 없음(기다림) · 14 다른 명령이 도는 중
@@ -40,7 +41,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
+import coupang_options as cop  # noqa: E402
 import precise_how  # noqa: E402
+import speedgo_cleanup as sc  # noqa: E402
 import speedgo_batch_apply as sba  # noqa: E402
 import speedgo_mybox_edit as sme  # noqa: E402
 import speedgo_templates as tpl  # noqa: E402
@@ -59,6 +62,8 @@ SHORTS_KEEP = 14 * 86400
 EXTRA_MIN, EXTRA_SIDE = 600, 1000                  # 추가 이미지 — 옥션·G마켓이 600px 부터 받는다
 EXTRA_TRIM = 0.12                                  # 긴 변이 이만큼까지 길면 조금 덜어 정사각으로 채운다
 EDGE_SEE, EDGE_FLAT, EDGE_TELL, EDGE_LIGHT, EDGE_BLUR = 200, 6, 14, 225, 6      # 옆 사진·띠 찾기 — 한 줄에서 보는 점 수 · 띠 안의 색 차이 · 다른 색으로 치는 차이 · 띠의 밝기 · 경계가 흐린 줄 수
+FILL_BOX = {"smartstore": "fill", "coupang": "fill_cp"}
+FILL_SAY = {"smartstore": "스마트스토어 속성·쇼츠", "coupang": "쿠팡 윙 속성"}
 MATERIALS = ("폴라플리스", "폴리에스테르", "폴리에스터", "폴리우레탄", "폴리프로필렌", "폴리에틸렌", "폴리카보네이트", "네오프렌", "스테인리스", "스테인레스", "알루미늄", "실리콘", "극세사", "스판덱스", "아크릴", "나일론", "래시가드", "라텍스", "멜라민", "트라이탄")
 PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
 PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
@@ -70,11 +75,12 @@ INTRO_RE = re.compile(r'<p[^>]*>\s*<img[^>]*alt="%s"[^>]*>\s*</p>\s*' % INTRO_AL
 class Run:
     """앱 호출과 작업 폴더. 상태의 정본은 앱이고, 폴더에는 만든 파일과 «전송 단추를 눌렀나»만 있다."""
 
-    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None):
+    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None, listed=None):
         self.app, self.root, self.editor, self.client, self.clock = app, root or os.path.join(ROOT, "precise"), editor, client, clock
         self.account = account or (lambda booked="": _set_biz(app, "", booked))      # 금고의 도매매 아이디 = 지금 사업자 — 다르면 저장·전송 전에 멈춘다
         self.mine = mine or (lambda: who.mine(tpl.sap.ApplyClient()))      # 금고 계정의 스피드고 — 전송 직전에 피클 브라우저와 맞대 본다
         self.login = login or (lambda: speedgo_login())
+        self.listed = listed or sent_list               # 스피드고 전송 목록에서 그 상품들이 올라갔나·실패로 남았나
         os.makedirs(self.root, exist_ok=True)
 
     def signed(self, ok=None):
@@ -152,6 +158,15 @@ def speedgo_login() -> None:
     sg.require_own()
 
 
+def sent_list(market, nos) -> dict:
+    """스피드고 전송 목록(읽기만) → {live: 올라가 있는 번호, failed: 실패 줄만 있는 번호}."""
+    sg = sc.Cleaner(delay=(0, 0))
+    sg.ensure_login()
+    sg.require_own()
+    got = sc.unblock(sg, market, nos, False)
+    return {"live": got["live"], "failed": got["cleared"]}
+
+
 def ready(run) -> None:
     """정밀을 처음 시작할 때 사업자마다 한 번 — 세트권을 쓰고 그림을 만들기 전에 로그인과 마켓 연결을 확인한다. 되면 적어 두고 다시 묻지 않는다.
     확인할 수 없으면(연결 문제) 안 된다고 하지 않고 그대로 간다 — 적어 두지 않아 다음에 다시 본다."""
@@ -197,10 +212,15 @@ def todo(run) -> str:
         return lost_text(lost)
     if state["busy"] and not state["lost"]:
         raise Halt(EXIT_WAIT, "기본이 도는 중입니다 — 끝나면 이 명령을 다시 실행하세요. 정밀을 먼저 시작하지 않습니다.")
-    fill = next((i for g in view["groups"] for i in g["items"] if i.get("fill") in ("want", "doing")), None)
-    if fill:
-        return "할 일: 스마트스토어 속성·쇼츠 넣기 — %s %s\n  %s" % (fill["item_no"], fill["title"], "%s fill --item-no %s" % (ME, fill["item_no"]) if fill["fill"] == "want" else
-               "넣던 중입니다. 판매자센터에서 그 상품을 열어 들어간 것을 보고 %s filled --item-no %s …" % (ME, fill["item_no"]))
+    items = [i for g in view["groups"] for i in g["items"]]
+    for market, box in FILL_BOX.items():
+        for i in items:
+            if i.get(box) not in ("want", "doing") or market == "coupang" and i.get("fill_next", 0) > run.clock():
+                continue
+            opt = "" if market == "smartstore" else " --market " + market
+            return "할 일: %s 넣기 — %s %s\n  %s" % (FILL_SAY[market], i["item_no"], i["title"], "%s fill --item-no %s%s" % (ME, i["item_no"], opt) if i[box] == "want" else
+                   "넣던 중입니다. 판매자센터에서 그 상품을 열어 들어간 것을 보고 %s filled --item-no %s%s …" % (ME, i["item_no"], opt))
+    later = min((i["fill_next"] for i in items if i.get("fill_cp") == "want" and i.get("fill_next")), default=0)      # 쿠팡이 심사 중이라 미룬 것 — 다른 일이 있으면 그것부터
     if (view.get("auto") or {}).get("state") == "run":
         got = run.call("POST", "api/precise/auto", {})
         if got["act"] == "make":
@@ -210,7 +230,7 @@ def todo(run) -> str:
                     raise Halt(EXIT_NETWORK, "냥허브에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
                 got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))})
         if got["act"] == "done":
-            raise Halt(EXIT_WAIT, auto_text(got["auto"]))
+            raise Halt(EXIT_WAIT, auto_text(got["auto"]) + (later_text(run, later) if later else ""))
         if got["act"] == "rest":
             left = max(1, -(-(got["next_at"] - got["now"]) // 60))
             raise Halt(EXIT_WAIT, "세트 사이 쉬는 중입니다 — %d분 뒤 다시 todo 를 실행하세요. 예약은 아직 끝나지 않았습니다(회원에게 끝났다고 전하지 않는다)." % left)
@@ -247,8 +267,14 @@ def todo(run) -> str:
         raise Halt(EXIT_WAIT, "%d개가 다 됐습니다 — 회원이 앱에서 확인할 차례입니다. 대신 확인하지 않습니다." % len(look))
     if state["next"] and not state["state"]:
         return "할 일: 정밀이 끝났고 회원이 기본을 이어서 해 달라고 했습니다\n  python3 scripts/nyangamo_set.py start"
+    if later:
+        raise Halt(EXIT_WAIT, "지금 할 일이 없습니다." + later_text(run, later))
     rest = sum(not i["ask"] and i["state"] in ("wait", "failed", "partial") for g in view["groups"] for i in g["items"])
     raise Halt(EXIT_WAIT, "지금 할 일이 없습니다." + ("\n  보내기 전 상품 %d개 — 회원이 앱의 가공내역에서 [보내기]를 눌러야 보냅니다. 대신 누르지 않습니다." % rest if rest else ""))
+
+
+def later_text(run, at) -> str:
+    return "\n  아직 남은 일: 쿠팡이 심사 중이라 미룬 속성 — %d분 뒤 다시 todo 를 실행하세요." % max(1, -(-(at - int(run.clock())) // 60))
 
 
 def find_text(view) -> str:
@@ -586,28 +612,78 @@ def save(run, no, item, apply) -> str:
     return "저장했습니다(추가 이미지 %d장%s). 다음은 todo." % (len(pics), (" · " + note if note else "") + ("" if plan["category"] else " · 이름·태그는 네이버 검색 확인 못 함"))
 
 
-# ---- 스마트스토어 속성·쇼츠(전송 뒤) ----------------------------------------
-def fill(run, no) -> str:
-    got = run.call("POST", "api/precise/fill", {"item_no": no, "start": True})
+# ---- 속성·쇼츠(전송 뒤) ------------------------------------------------------
+def fill(run, no, market="smartstore") -> str:
+    got = run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "start": True})
     film = os.path.abspath(fetch(run, {"item_no": no}, "shorts", got["shorts"])) if got["shorts"] else ""
     rows = "\n".join("     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in got["attrs"])
-    steps = ["스피드고 전송관리(스마트스토어)에서 상품번호 %s 한 줄의 «마켓상품번호»를 적는다. 없으면 --failed." % no,
-             "스마트스토어센터 [상품 조회/수정]에서 그 번호로 찾는다. 로그인이 풀려 있거나 인증번호·보안문자가 나오면 넘어가지 말고 --failed \"스마트스토어 로그인이 필요해요\".",
+    cp = market == "coupang"
+    done = "%s filled --item-no %s%s" % (ME, no, " --market coupang" if cp else "")
+    steps = ["스피드고 전송관리(%s)에서 상품번호 %s 한 줄의 «마켓상품번호»를 적는다. 없으면 --failed." % ("쿠팡" if cp else "스마트스토어", no),
+             "%s [상품 조회/수정]에서 그 번호로 찾는다. 로그인이 풀려 있거나 인증번호·보안문자가 나오면 넘어가지 말고 --failed \"%s 로그인이 필요해요\"." % (("쿠팡 윙", "쿠팡 윙") if cp else ("스마트스토어센터", "스마트스토어")),
              "한 줄만 나오고 상품명이 «%s» 인지 본 뒤 [수정]. 다르면 닫고 --failed." % got["name"]]
-    if rows:
-        steps.append("속성 — 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip 에 적는다. 이미 고른 값은 두고, 짐작해 고르지 않는다.\n" + rows)
-    if film:
-        steps.append("동영상 [+ 등록] → %s → 뽑힌 컷 하나 → 제목 «%s». 이미 동영상이 있으면 또 올리지 않는다." % (film, got["name"][:20]))
-    steps += ["다른 칸(상품명·가격·옵션·상세·이미지)은 건드리지 않고 [저장하기] 한 번.", "같은 상품을 다시 열어 들어간 것만 적는다: %s filled --item-no %s --product-no <번호>%s%s" % (ME, no, " --attrs 이름,이름 [--skip \"이름=까닭\"]" if rows else "", " --shorts" if film else "")]
-    return "\n".join("%d. %s" % (i, s) for i, s in enumerate(steps, 1)) + "\n못 넣으면: %s filled --item-no %s --failed \"회원에게 보일 까닭 한 줄\" — 되풀이하지 않는다" % (ME, no)
+    if cp:
+        steps += ["심사 중이라 고칠 수 없으면 닫고 %s --later (30분 뒤 다시). «다운로드 할 수 없는 이미지»로 승인반려됐으면 상품이미지에서 «이미지 URL주소로 일괄등록»으로 같은 그림 주소를 대표·추가이미지에 다시 넣는다(첫 옵션이 빠지면 그 줄은 «이미지 URL 입력»으로)." % done,
+                  "검색옵션 — 비어 있는 칸만, 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip 에 적는다. 직접입력 칸과 옵션을 가르는 값(색상·사이즈)은 고치지 않는다.\n" + rows,
+                  "다른 칸(상품명·가격·옵션·상세)은 건드리지 않고 «수정 및 검수 요청» 한 번. 넣을 것도 다시 넣을 그림도 없으면 저장하지 않는다."]
+    else:
+        if rows:
+            steps.append("속성 — 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip 에 적는다. 이미 고른 값은 두고, 짐작해 고르지 않는다.\n" + rows)
+        if film:
+            steps.append("동영상 [+ 등록] → %s → 뽑힌 컷 하나 → 제목 «%s». 이미 동영상이 있으면 또 올리지 않는다." % (film, got["name"][:20]))
+        steps.append("다른 칸(상품명·가격·옵션·상세·이미지)은 건드리지 않고 [저장하기] 한 번.")
+    steps.append("같은 상품을 다시 열어 들어간 것만 적는다: %s --product-no <번호>%s%s" % (done, " --attrs 이름,이름 [--skip \"이름=까닭\"]" if rows else "", " --shorts" if film else ""))
+    return "\n".join("%d. %s" % (i, s) for i, s in enumerate(steps, 1)) + "\n못 넣으면: %s --failed \"회원에게 보일 까닭 한 줄\" — 되풀이하지 않는다" % done
 
 
 def filled(run, a) -> str:
-    body = {"item_no": a.item_no, "why": a.failed} if a.failed else {
-        "item_no": a.item_no, "product_no": a.product_no or "", "attrs": [n.strip() for n in (a.attrs or "").split(",") if n.strip()],
-        "skip": dict((s.split("=", 1) + [""])[:2] for s in a.skip), "shorts": a.shorts}
+    body = {"item_no": a.item_no, "market": a.market, **({"why": a.failed} if a.failed else {"later": True} if a.later else {
+        "product_no": a.product_no or "", "attrs": [n.strip() for n in (a.attrs or "").split(",") if n.strip()],
+        "skip": dict((s.split("=", 1) + [""])[:2] for s in a.skip), "shorts": a.shorts})}
     got = run.call("POST", "api/precise/fill", body)
-    return "적었습니다%s. 다음은 todo." % ("" if got["state"] == "done" else " — 앱에 «확인 필요»로 남습니다")
+    return "적었습니다%s. 다음은 todo." % {"done": "", "want": " — 심사가 끝난 뒤 다시 합니다"}.get(got["state"], " — 앱에 «확인 필요»로 남습니다")
+
+
+# ---- 적힌 결과를 스피드고 목록과 맞춰 보기 ------------------------------------
+def fix(run, no, markets, why) -> str:
+    """잘못 «올라감»으로 적힌 마켓을 실패로. 목록을 못 읽거나 정말 올라가 있으면 고치지 않는다 — 고친 뒤 다시 보내면 두 번 올라간다."""
+    if not markets or set(markets) - set(sc.MARKETS):
+        raise Halt(EXIT_USAGE, "--market 은 %s 중에서 적습니다." % "·".join(sc.MARKETS))
+    run.account()
+    for m in markets:
+        try:
+            live = run.listed(m, [no])["live"]
+        except (sme.SpeedgoError, ValueError) as exc:
+            raise Halt(getattr(exc, "code", EXIT_BAD), "%s 전송 목록을 읽지 못해 고치지 않았습니다: %s" % (m, exc)) from None
+        if no in live:
+            raise Halt(EXIT_BAD, "%s 에는 실제로 올라가 있습니다 — 고치지 않았습니다." % m)
+    got = run.call("POST", "api/precise/sent", {"item_nos": [no], "fix": True, "markets": {m: {"ok": False, "note": why} for m in markets}})
+    now = next(i for g in got["groups"] for i in g["items"] if i["item_no"] == no)
+    return "고쳤습니다: %s — %s · 다시 보내기 부탁 %s" % (no, " · ".join("%s %s" % (m["label"], "올라감" if m["ok"] else "안 올라감") for m in now["markets"]), "있음" if now["ask"] else "없음")
+
+
+def proven(run, rows) -> str:
+    """«올라감»이라고 적으려는데 실패 줄만 있으면 멈춘다(«이미 등록된 상품입니다»는 올라갔다는 뜻이 아니다). 쿠팡 옵션 거절은 한 번 채워 다시 보낸 뒤에 적는다. 목록을 못 읽었으면 그 말을 돌려준다."""
+    said, unread = {}, []
+    for r in rows:
+        for m, v in r["markets"].items():
+            if m in sc.MARKETS and isinstance(v, dict) and v.get("ok") is True:
+                said.setdefault(m, []).extend(r["item_nos"])
+    for m, nos in said.items():
+        try:
+            wrong = run.listed(m, nos)["failed"]
+        except (sme.SpeedgoError, ValueError):
+            unread.append(m)
+            continue
+        if wrong:
+            raise Halt(EXIT_BAD, "적지 않았습니다 — %s 에는 %s 의 실패 줄만 있고 올라간 줄이 없습니다. ok:false 와 그 줄의 까닭으로 고쳐 다시 적으세요." % (m, " ".join(wrong)))
+    for r in rows:
+        cp = r["markets"].get("coupang")
+        if isinstance(cp, dict) and cp.get("ok") is not True and cop.SAID in str(cp.get("note") or ""):
+            for no in r["item_nos"]:
+                if not cop.tried(no) and not cp.get("fixed"):
+                    raise Halt(EXIT_BAD, "아직 적지 않았습니다 — 쿠팡 옵션 거절은 채워서 한 번 다시 보냅니다.\n  python3 scripts/coupang_options.py --item-no %s --count %d --apply → 찍는 순서대로 한 번 재전송 → 쿠팡 결과만 고쳐 같은 sent 를 다시\n  채울 수 없다고 하면(종료코드 5) 결과의 coupang 에 \"fixed\":true 를 넣고 다시 적습니다." % (no, run.job(no)["count"]["n"]))
+    return " %s 는 전송 목록을 읽지 못해 맞춰 보지 못했습니다." % "·".join(unread) if unread else ""
 
 
 # ---- 보내기 ----------------------------------------------------------------
@@ -722,8 +798,9 @@ def sent(run, bid, nos, data, not_sent) -> str:
     told = [n for r in rows for n in r["item_nos"]]
     if sorted(told) != sorted(b["item_nos"]):
         raise Halt(EXIT_USAGE, "결과가 이 묶음의 상품과 맞지 않습니다 — 상품마다 한 번씩 있어야 합니다: %s" % " ".join(b["item_nos"]))
+    note = proven(run, rows)
     settle(run, b, *rows)
-    return "결과를 적었습니다. 다음은 todo."
+    return "결과를 적었습니다.%s 다음은 todo." % note
 
 
 # ---- 명령 ------------------------------------------------------------------
@@ -749,9 +826,15 @@ def _parser():
     p.add_argument("--item-no", required=True)
     p.add_argument("--file")
     p.add_argument("--apply", action="store_true")
-    sub.add_parser("fill").add_argument("--item-no", required=True)
-    p = sub.add_parser("filled")
+    p = sub.add_parser("fix")
     p.add_argument("--item-no", required=True)
+    p.add_argument("--market", required=True)
+    p.add_argument("--why", required=True)
+    for name in ("fill", "filled"):
+        p = sub.add_parser(name)
+        p.add_argument("--item-no", required=True)
+        p.add_argument("--market", choices=list(FILL_BOX), default="smartstore")
+    p.add_argument("--later", action="store_true")
     p.add_argument("--product-no")
     p.add_argument("--attrs")
     p.add_argument("--skip", action="append", default=[])
@@ -797,7 +880,7 @@ def command(run, a) -> str:
     if a.cmd == "put":
         return put(run, a.item_no, a.part, {k: getattr(a, k) for k in ("count", "shape", "size") if getattr(a, k)}, a.failed, a.gift)
     if a.cmd == "fill":
-        return fill(run, a.item_no)
+        return fill(run, a.item_no, a.market)
     if a.cmd == "filled":
         return filled(run, a)
     if a.cmd == "pairs":
@@ -809,6 +892,8 @@ def command(run, a) -> str:
             run.keep(b)
         return tpl.window_js(tpl.read_group(b["group"]), a.pick, b["who"] if a.pick else None)
     with only_one(run):
+        if a.cmd == "fix":
+            return fix(run, a.item_no, [m.strip() for m in a.market.split(",") if m.strip()], a.why)
         if a.cmd == "save":
             return save(run, a.item_no, _load(a.file) if a.file else None, a.apply)
         if a.cmd == "send":

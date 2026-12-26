@@ -504,7 +504,9 @@ def _run_results(conn, x_user, since):
 
 
 def curation_state(item, auto):
-    """가공내역의 칸. 실패했거나 까닭이 있어 남긴 것은 «확인 필요» — 자동 전송을 켰으면 필수값이 빠졌거나 결합을 봐야 해서 못 나간 것도."""
+    """가공내역의 칸. 실패했거나 까닭이 있어 남긴 것, 전송 뒤 속성·쇼츠를 못 넣은 것은 «확인 필요» — 자동 전송을 켰으면 필수값이 빠졌거나 결합을 봐야 해서 못 나간 것도."""
+    if item["send_state"] == "sent" and item.get("fill") == "check":      # 정밀은 올라간 뒤 속성·쇼츠까지 확인돼야 끝이다
+        return "check"
     if item["send_state"] in ("sent", "partial"):
         return "done" if item["send_state"] == "sent" else "partial"
     if item["send_state"] == "failed" or item.get("held") or auto and (item["missing"] or item.get("look")):
