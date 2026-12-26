@@ -230,3 +230,10 @@ html:has(#paneAdv:not([hidden])) .toast{bottom:calc(92px + env(safe-area-inset-b
 .pc-sub .btn{margin-top:8px}
 .pc-drop{display:block; min-height:44px; margin:6px auto 0; color:var(--muted)}
 /* 정밀 진행 — 상품마다 한 줄 */
+
+/* 소개 글 — 상세에 들어갈 글 그대로 */
+.pc-text{margin-top:12px; padding:14px; border:1px solid var(--line-2); border-radius:12px; text-align:center; font-size:var(--fs-sub); line-height:1.6; word-break:keep-all}
+.pc-text b{display:block; margin-bottom:4px; color:var(--ink)}
+.pc-text p{margin:0; color:var(--ink-2)}
+.pc-text .pc-say{margin:12px 0 6px; color:var(--muted)}
+.pc-text .q{margin-top:8px; font-weight:700; color:var(--ink)}

@@ -254,9 +254,9 @@ def _precise_set(doc):
 
 
 def _precise_key(doc):
-    """마이박스에 저장되는 것의 표 — 저장한 뒤에 그림·상품명·추가 이미지·쿠팡 옵션정보가 바뀌면 달라져 다시 저장한다."""
+    """마이박스에 저장되는 것의 표 — 저장한 뒤에 그림·상품명·소개 글·추가 이미지·쿠팡 옵션정보가 바뀌면 달라져 다시 저장한다."""
     name = doc["naming"].get("name")
-    more = [doc["extra"].get("files") or [], [[r.get("name"), r.get("value")] for r in doc["attrs"].get("rows") or [] if r.get("market") == "coupang"]]
+    more = [doc["extra"].get("files") or [], [[r.get("name"), r.get("value")] for r in doc["attrs"].get("rows") or [] if r.get("market") == "coupang"]] + ([doc["intro"]["text"]] if doc["intro"].get("text") else [])
     return "|".join([doc["photo"].get("file") or "", doc["intro"].get("file") or "", (doc["gift"] or {}).get("item_no", ""), str(doc["count"]["n"])] + ([name] if name else [])
                     + ([hashlib.sha256(json.dumps(more, ensure_ascii=False).encode()).hexdigest()[:16]] if any(more) else []))
 
@@ -958,6 +958,15 @@ def precise_do():
     return pay_after(_precise_open(write))
 
 
+def _precise_text(raw):
+    """소개 글 {hook, who[], sum, faq[[질문, 답]], spec[]} — 아는 칸만, 모자라면 {}. 상세의 위·끝에 들어간다."""
+    raw = raw if isinstance(raw, dict) else {}
+    rows = lambda k, n, size: [v for v in (_label(r, size) for r in (raw[k] if isinstance(raw.get(k), list) else [])[:n]) if v]
+    faq = [[_label(r[0], 90), _label(r[1], 90)] for r in (raw["faq"] if isinstance(raw.get("faq"), list) else [])[:3] if isinstance(r, list) and len(r) == 2]
+    out = {"hook": _label(raw.get("hook"), 40), "sum": _label(raw.get("sum"), 90), "who": rows("who", 3, 40), "spec": rows("spec", 6, 60), "faq": [r for r in faq if all(r)]}
+    return out if all(out.values()) else {}
+
+
 def _precise_checked(box, check):
     """그림을 회원에게 보이기 전에 — 개수·모양이 틀리거나 크기가 ±10% 밖이면 한 번은 저절로 다시 그린다(그래도 상품마다 3장까지)."""
     drew = box["style"] == "together"
@@ -1019,6 +1028,8 @@ def _precise_result(conn, x_user, doc, data):
     box.update(state="ready", file=files[0], files=files, note="")
     if part == "photo":
         _precise_checked(box, data.get("check") if isinstance(data.get("check"), dict) else {})
+    if part == "intro":
+        box["text"] = _precise_text(data.get("text"))          # 앞 판 스크립트는 그림만 올린다
     if part == "shorts":
         cover = _precise_save(x_user, no, "cover", data.get("cover"))
         small = _precise_save(x_user, no, "small", data.get("small"))      # 앱에서 트는 가벼운 것 — 없으면 원본을 튼다

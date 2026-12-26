@@ -5,9 +5,10 @@
     python3 scripts/make_shorts.py cuts --dir <폴더> <상세 그림 파일이나 주소…>     상세를 장면감으로 나눠 pics/<번호>.jpg 와 번호 시트를 낸다(AI 없이)
     python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/1~7 로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json
 
-plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"pic":3,"line":"자막 겸 대본","at":[0.5,0.4],"move":"in"} × 7]}
+plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"line":"자막 겸 대본","shots":[{"pic":3,"at":[0.5,0.4],"move":"in"}, …]} × 7]}
+  shots = 그 줄 동안 넘길 컷 하나나 둘(컷이 하나면 pic·crop·at·move 를 줄에 바로 적어도 된다). 1번 줄 = 공감 연출 컷(pics/hook1.jpg → "pic":"hook1"), 2번 줄 = 해결.
   crop = [왼쪽,위,크기](0~1) 그림 속 글자나 다른 물건을 빼고 쓸 정사각 자리(없으면 전체) · at = 확대가 향하는 곳(0~1) · move = in · out · left · right. 색과 글꼴은 look.json(precise_run.py start 가 적는다).
-장면마다 scenes/<번호>.mp4 를 따로 둔다 — 고친 장면만 다시 만들어 이어 붙인다. 그림을 새로 그리지 않는다.
+장면마다 scenes/<번호>.mp4 를 따로 둔다 — 고친 장면만 다시 만들어 이어 붙인다. 새로 그리는 것은 연출 컷(hook…)뿐이고 상품은 상세의 실제 사진만 쓴다.
 """
 from __future__ import annotations
 
@@ -28,6 +29,8 @@ SCENES = 7
 LINE, TOTAL = (8, 30), 170                       # 대본 한 줄 글자 수 · 전체
 SPEED, GAP, PAUSE, LOUD = 1.30, 0.06, 0.18, -15.1
 SHORTEST, LONGEST = 1.4, 3.6                     # 장면 하나(초)
+FIRST = 2.6                                      # 공감 줄은 여기까지 — 3초 안에 해결이 보이게
+SHOTS, PICS = 10, 6                              # 서로 다른 컷(그림+자른 자리)·서로 다른 그림이 적어도 이만큼
 MOVES = {"in": (1.02, 1.15, 0), "out": (1.15, 1.02, 0), "left": (1.12, 1.12, 1), "right": (1.12, 1.12, -1)}
 FILE_MAX = 11 * 1024 * 1024
 FONT_AT = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
@@ -198,6 +201,11 @@ def read(folder, name):
         raise Stop("%s 를 읽지 못했습니다(JSON)." % name) from None
 
 
+def shots_of(row):
+    """이 줄에서 넘길 컷들 — shots 가 없으면 줄에 바로 적은 컷 하나."""
+    return row["shots"] if isinstance(row.get("shots"), list) else [row]
+
+
 def checked(folder):
     plan = read(folder, "plan.json")
     bad = ["%s 가 없습니다" % k for k in ("title", "sub", "name") if not str(plan.get(k) or "").strip()]
@@ -208,19 +216,29 @@ def checked(folder):
         bad.append("scenes 는 %d개(지금 %d)" % (SCENES, len(rows)))
     for n, r in enumerate(rows, 1):
         r = r if isinstance(r, dict) else {}
-        if not os.path.isfile(os.path.join(folder, "pics", "%s.jpg" % r.get("pic"))):
-            bad.append("%d번 장면의 그림 %s 이 없습니다" % (n, r.get("pic")))
         if not LINE[0] <= len(str(r.get("line") or "")) <= LINE[1]:
             bad.append("%d번 줄은 %d~%d자(지금 %d)" % (n, *LINE, len(str(r.get("line") or ""))))
-        c = r.get("crop")
-        if c and not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in c) and c[2] >= 0.35 and max(c[0], c[1]) + c[2] <= 1.001):
-            bad.append("%d번 crop 은 [왼쪽,위,크기] — 크기 0.35 이상, 그림 안" % n)
-        if r.get("move", "in") not in MOVES:
-            bad.append("%d번 move 는 %s" % (n, "·".join(MOVES)))
+        if not 1 <= len(shots_of(r)) <= 2:
+            bad.append("%d번 shots 는 하나나 둘" % n)
+        for s in shots_of(r):
+            s = s if isinstance(s, dict) else {}
+            if not re.fullmatch(r"\w+", str(s.get("pic"))) or not os.path.isfile(os.path.join(folder, "pics", "%s.jpg" % s.get("pic"))):
+                bad.append("%d번 장면의 그림 %s 이 없습니다" % (n, s.get("pic")))
+            c = s.get("crop")
+            if c and not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in c) and c[2] >= 0.35 and max(c[0], c[1]) + c[2] <= 1.001):
+                bad.append("%d번 crop 은 [왼쪽,위,크기] — 크기 0.35 이상, 그림 안" % n)
+            if s.get("move", "in") not in MOVES:
+                bad.append("%d번 move 는 %s" % (n, "·".join(MOVES)))
     if not bad and sum(len(r["line"]) for r in rows) > TOTAL:
         bad.append("대본이 모두 %d자를 넘습니다" % TOTAL)
-    if not bad and len({r["pic"] for r in rows}) < 4:
-        bad.append("같은 그림이 너무 많습니다 — 4가지 넘게")
+    if not bad:
+        used = [s for r in rows for s in shots_of(r)]
+        cuts_, pics = {(str(s["pic"]), str(s.get("crop"))) for s in used}, {str(s["pic"]) for s in used}
+        have = sum(f.endswith(".jpg") for f in os.listdir(os.path.join(folder, "pics")))
+        if len(cuts_) < SHOTS or len(pics) < min(PICS, have):
+            bad.append("컷이 적습니다 — 서로 다른 컷 %d개(지금 %d), 그림 %d가지(지금 %d) 넘게. 줄마다 shots 를 둘까지 넣을 수 있습니다" % (SHOTS, len(cuts_), min(PICS, have), len(pics)))
+        if not str(shots_of(rows[0])[0]["pic"]).startswith("hook") and not str(plan.get("hook_missed") or "").strip():
+            bad.append("1번 줄은 불편한 순간을 보여 주는 연출 컷(pics/hook1.jpg)으로 시작합니다 — 그릴 도구가 없으면 \"hook_missed\" 에 까닭")
     if bad:
         raise Stop("plan.json 을 고치세요: " + " · ".join(bad))
     return plan
@@ -290,28 +308,33 @@ def frame(plan, look, n):
 
 
 def scene(folder, plan, look, n, frames):
-    """장면 하나를 파일로 — 그림·글·길이가 그대로면 만들어 둔 것을 쓴다."""
+    """장면 하나를 파일로 — 그림·글·길이가 그대로면 만들어 둔 것을 쓴다. 컷이 둘이면 가운데서 넘긴다."""
     from PIL import Image, ImageDraw
     row = plan["scenes"][n]
-    pic = os.path.join(folder, "pics", "%s.jpg" % row["pic"])
-    with open(pic, "rb") as fh:
-        key = hashlib.sha256(fh.read() + json.dumps([plan["title"], plan["sub"], row, look, frames, n, 1], sort_keys=True).encode()).hexdigest()[:16]
+    shots, seen = shots_of(row), hashlib.sha256()
+    for s in shots:
+        with open(os.path.join(folder, "pics", "%s.jpg" % s["pic"]), "rb") as fh:
+            seen.update(fh.read())
+    seen.update(json.dumps([plan["title"], plan["sub"], row, look, frames, n, 2], sort_keys=True).encode())
+    key = seen.hexdigest()[:16]
     out, note = os.path.join(folder, "scenes", "%d.mp4" % (n + 1)), os.path.join(folder, "scenes", "%d.key" % (n + 1))
     if os.path.isfile(out) and os.path.isfile(note) and open_text(note) == key:
         return False
     base, mark = frame(plan, look, n)
-    big = Image.open(pic).convert("RGB")
-    if row.get("crop"):
-        big = big.crop(tuple(round(v * big.width) for v in (row["crop"][0], row["crop"][1], row["crop"][0] + row["crop"][2], row["crop"][1] + row["crop"][2])))
-    big = big.resize((2160, 2160), Image.LANCZOS)
-    size, (z0, z1, way) = BOTTOM - TOP, MOVES[row.get("move", "in")]
-    ax, ay = [min(1.0, max(0.0, float(v))) for v in (row.get("at") or (0.5, 0.5))[:2]]
+    size, plates = BOTTOM - TOP, []
+    for s in shots:
+        big = square(Image.open(os.path.join(folder, "pics", "%s.jpg" % s["pic"])).convert("RGB"))
+        if s.get("crop"):
+            big = big.crop(tuple(round(v * big.width) for v in (s["crop"][0], s["crop"][1], s["crop"][0] + s["crop"][2], s["crop"][1] + s["crop"][2])))
+        plates.append((big.resize((2160, 2160), Image.LANCZOS), MOVES[s.get("move", "in")], [min(1.0, max(0.0, float(v))) for v in (s.get("at") or (0.5, 0.5))[:2]]))
     enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(FPS), "-i", "-", "-an",
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", "6M", "-bufsize", "9M", "-pix_fmt", "yuv420p", "-threads", "2", "-video_track_timescale", "15360", out + ".part.mp4"], stdin=subprocess.PIPE)
     for f in range(frames):
         t = f / max(1, frames - 1)
-        side = 2160 / (z0 + (z1 - z0) * t)               # 보이는 만큼의 한 변
-        x, y = (2160 - side) * (ax if not way else 0.5 + way * (t - 0.5) * 0.9), (2160 - side) * ay
+        big, (z0, z1, way), (ax, ay) = plates[min(len(plates) - 1, f * len(plates) // frames)]
+        part = f * len(plates) / frames % 1 if len(plates) > 1 else t      # 컷마다 처음부터 움직인다
+        side = 2160 / (z0 + (z1 - z0) * part)            # 보이는 만큼의 한 변
+        x, y = (2160 - side) * (ax if not way else 0.5 + way * (part - 0.5) * 0.9), (2160 - side) * ay
         k = side / size
         base.paste(big.transform((size, size), Image.AFFINE, (k, 0, x, 0, k, y), Image.BICUBIC), (0, TOP))
         d = ImageDraw.Draw(base)
@@ -345,6 +368,8 @@ def make(folder, silent=False):
     slow = [str(n) for n, (_, s) in enumerate(said, 1) if s + GAP > LONGEST]
     if slow:
         raise Stop("너무 긴 줄: %s번 — 한 장면은 %.1f초까지입니다. 줄이거나 목소리를 다시 만드세요." % (",".join(slow), LONGEST))
+    if secs[0] > FIRST:
+        raise Stop("1번 줄이 %.1f초입니다 — %.1f초까지로 줄여 3초 안에 해결이 보이게 하세요." % (secs[0], FIRST))
     frames = [round(s * FPS) for s in secs]
     font = look.get("font")
     missed = font in FONTS and font_file(font) == font_file("")            # 나란히 만들기 전에 한 번만 받는다. 못 받았으면 기본체로 만들고 알린다

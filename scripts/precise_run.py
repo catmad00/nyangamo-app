@@ -7,7 +7,7 @@
     hold --item-no N --why "까닭"   아직 안 보낸 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔거나 하나만 먼저 보낼 때)
     todo                    다음 할 일 하나. 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
     start --item-no N --part P        P(cands·naming·photo·attrs·extra·shorts·intro)를 시작한다고 알리고 결과를 둘 폴더를 찍는다
-    put --item-no N --part P [--count ok --shape ok --size ok] [--failed "까닭"]
+    put --item-no N --part P [--count ok --shape ok --size ok --gift ok] [--failed "까닭"]
                             그 폴더의 파일을 올린다. 끊긴 큰 파일은 빠진 조각만 다시 올린다
     pairs --file F [--done] 지은 짝 올리기(F = {"items":[…]} 또는 배열)
     save --item-no N [--apply]
@@ -40,6 +40,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
+import make_set_intro  # noqa: E402
+import precise_how  # noqa: E402
 import speedgo_batch_apply as sba  # noqa: E402
 import speedgo_mybox_edit as sme  # noqa: E402
 import speedgo_templates as tpl  # noqa: E402
@@ -51,7 +53,7 @@ ME = "python3 scripts/precise_run.py"
 EXIT_OK, EXIT_USAGE, EXIT_NETWORK, EXIT_AUTH, EXIT_BAD, EXIT_WAIT, EXIT_AGAIN = 0, 2, 3, 4, 5, 10, 14
 PARTS = {"cands": "추가 상품 후보 고르기", "naming": "상품명", "photo": "대표이미지", "attrs": "속성", "extra": "추가 이미지", "shorts": "쇼츠", "intro": "세트 소개"}
 FILES = {"cands": ("cands.json",), "naming": ("names.json",), "photo": ("photo.jpg",), "attrs": ("attrs.json",), "extra": ("extra1.jpg", "extra2.jpg", "extra3.jpg", "extra4.jpg"),
-         "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg",)}
+         "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg", "intro.json")}
 NEED = {"extra": ("extra1.jpg",)}                  # 이것만 있으면 올릴 수 있다 — 나머지는 있는 만큼
 SENT = ".sent.json"                                # 이 폴더의 결과는 이미 앱에 올렸다
 SHORTS_KEEP = 14 * 86400
@@ -284,9 +286,9 @@ def make_text(run, job, parts, total) -> str:
     if part == "photo":
         lines.append("  방식: %s · 지금까지 그린 것 %d장" % ({"together": "함께 찍기", "circle": "사은품으로 붙이기"}.get(job["photo"].get("style"), ""), job["photo"].get("tries", 0)))
     if have:                                        # 만들고 올리기 전에 끊겼다 — 다시 만들지 않는다
-        lines.append("  이미 만든 파일이 있습니다: %s\n  %s put --item-no %s --part %s" % (path, ME, job["item_no"], part) + (" --count ok|no --shape ok|no --size ok|no" if part == "photo" else ""))
+        lines.append("  이미 만든 파일이 있습니다: %s\n  %s put --item-no %s --part %s" % (path, ME, job["item_no"], part) + (checks(job) if part == "photo" else ""))
     else:
-        lines.append("  %s start --item-no %s --part %s  → 만드는 법 playbooks/precise.md §2" % (ME, job["item_no"], part))
+        lines.append("  %s start --item-no %s --part %s  → 만드는 법은 start 가 찍거나 playbooks/precise.md §2" % (ME, job["item_no"], part))
     if len(parts) > 1:
         lines.append("  이 상품에 남은 것: " + " · ".join(PARTS[p] for p in parts[1:]))
     return "\n".join(lines)
@@ -328,6 +330,11 @@ def old_shorts(run) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
+def checks(job) -> str:
+    """그림을 올릴 때 같이 적는 눈으로 본 결과."""
+    return " --count ok|no --shape ok|no --size ok|no" + (" --gift ok|no" if job["photo"].get("style") == "circle" else "")
+
+
 def start(run, no, part) -> str:
     view = run.view()
     job = run.job(no, view)
@@ -344,7 +351,7 @@ def start(run, no, part) -> str:
     path = run.folder(job, part)
     again = os.path.exists(os.path.join(path, SENT))
     if again:                                       # 앞서 올린 것을 회원이 다시 만들어 달라고 했다 — 옛 결과를 또 올리지 않게 치운다
-        for f in FILES[part] + (SENT, "look.json"):
+        for f in FILES[part] + (SENT, "look.json", "photo-look.jpg", "photo-gift.jpg", "base.jpg"):
             if os.path.exists(os.path.join(path, f)):
                 os.remove(os.path.join(path, f))
     if part == "shorts":
@@ -352,8 +359,9 @@ def start(run, no, part) -> str:
         os.makedirs(path, exist_ok=True)
         os.utime(path)
         look(run, path, view)
-    return "시작했습니다. 결과를 이 폴더에 두세요: %s\n  파일 이름: %s\n%s  다 되면 %s put --item-no %s --part %s" % (
-        path, " · ".join(FILES[part]), "  회원이 다시 만들어 달라고 했습니다 — 앞의 것과 다르게 만듭니다.\n" if again else "", ME, no, part)
+    told = precise_how.how(part, path, job, precise_how.prepare(part, path, job, run.folder))
+    return "시작했습니다. 결과를 이 폴더에 두세요: %s\n  파일 이름: %s\n%s%s  다 되면 %s put --item-no %s --part %s%s" % (
+        path, " · ".join(FILES[part]), "  회원이 다시 만들어 달라고 했습니다 — 앞의 것과 다르게 만듭니다.\n" if again else "", told and told + "\n", ME, no, part, checks(job) if part == "photo" else "")
 
 
 def upload(run, path) -> str:
@@ -425,7 +433,7 @@ def spelled(rows) -> None:
                 raise Halt(EXIT_USAGE, "%s «%s» 는 «%s» 를 잘못 옮긴 것 같습니다 — 상세 그림의 글자를 크게 다시 보고 고친 뒤 올리세요." % (r.get("name"), word, near))
 
 
-def put(run, no, part, check=None, failed="") -> str:
+def put(run, no, part, check=None, failed="", gift="") -> str:
     job = run.job(no)
     if part not in job["todo"]:
         raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — 회원이 그새 바꿨거나 이미 올렸습니다. todo 를 다시 보세요.")
@@ -437,6 +445,11 @@ def put(run, no, part, check=None, failed="") -> str:
         lack = [f for f in NEED.get(part, FILES[part]) if not os.path.isfile(os.path.join(path, f))]
         if lack:
             raise Halt(EXIT_USAGE, "파일이 없습니다: %s (%s)" % (" · ".join(lack), path))
+        if part == "photo":
+            if not check or set(check) != {"count", "shape", "size"} or job["photo"].get("style") == "circle" and not gift:
+                raise Halt(EXIT_USAGE, "그림을 크게 열어 원본과 대조한 결과가 필요합니다:%s\n  gift = 원 안에 보내는 것 하나만 통째로 보이고, 그림 어디에도 글자·옆 물건·얼룩이 없다" % checks(job))
+            if gift == "no":                            # 회원에게 보이기 전에 여기서 막는다 — 다시 붙이는 데는 돈이 들지 않는다
+                raise Halt(EXIT_USAGE, "올리지 않았습니다 — 추가 상품 컷이나 --gift-box·--main-box 를 바꿔 다시 붙인 뒤 올리세요. 쓸 컷이 끝내 없으면 --failed \"추가 상품만 나온 깨끗한 사진이 없어요\"")
         if part in ("cands", "attrs"):
             data = read_json(files[0])
             if isinstance(data, list):
@@ -453,10 +466,13 @@ def put(run, no, part, check=None, failed="") -> str:
             told = read_json(files[2]) or {}
             body.update(files=[upload(run, files[0])], cover=upload(run, files[1]), small=upload(run, files[3]), title=told.get("title", ""), color=told.get("color", ""), font_missed=told.get("font_missed", ""))
         else:
-            body["files"] = [upload(run, f) for f in files if os.path.isfile(f)]
+            if part == "intro":
+                try:
+                    body["text"] = make_set_intro.checked(read_json(files[1]))
+                except make_set_intro.Stop as exc:
+                    raise Halt(EXIT_USAGE, str(exc)) from None
+            body["files"] = [upload(run, files[0])]
         if part == "photo":
-            if not check or set(check) != {"count", "shape", "size"}:
-                raise Halt(EXIT_USAGE, "그림을 원본과 대조한 결과가 필요합니다: --count ok|no --shape ok|no --size ok|no")
             body["check"] = {k: v == "ok" for k, v in check.items()}
     got = run.call("POST", "api/precise/result", body)
     if not failed:
@@ -549,11 +565,12 @@ def save(run, no, item, apply) -> str:
         opts, note = sme.coupang_fill(html, rows)
         pics = (job["extra"].get("files") or [])[:4] if job["extra"]["state"] == "ready" else []
         extra = [ed.upload_extra(no, fetch(run, job, "extra", f)) for f in pics] if apply else []
-        body, image = INTRO_RE.sub("", old), None   # 앞서 저장하다 끊겼으면 세트 소개가 이미 있다 — 두 장이 되지 않게
+        body, image = INTRO_RE.sub("", make_set_intro.BLOCK_RE.sub("", old)), None   # 앞서 저장한 소개가 이미 있다 — 둘이 되지 않게
         if apply and not job["bare"]:
             image = ed.upload_thumb(no, fetch(run, job, "photo"))
             if job["intro"].get("file"):
-                body = '<p style="text-align:center"><img src="%s" alt="%s"></p>\n' % (ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT) + body
+                top, end = make_set_intro.blocks(job["intro"].get("text"), ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT)
+                body = top + body + end
         res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=plan["category"], content=body if body != old else None, image_url=image, extra=extra or None, overrides=opts),
                       confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no, *sme.EXTRA_FIELDS, *opts})
         if not apply:
@@ -699,7 +716,7 @@ def _parser():
         p = sub.add_parser(name)
         p.add_argument("--item-no", required=True)
         p.add_argument("--part", required=True, choices=list(PARTS))
-    for name in ("count", "shape", "size"):
+    for name in ("count", "shape", "size", "gift"):
         p.add_argument("--" + name, choices=("ok", "no"))
     p.add_argument("--failed", default="")
     p = sub.add_parser("pairs")
@@ -755,7 +772,7 @@ def command(run, a) -> str:
     if a.cmd == "start":
         return start(run, a.item_no, a.part)
     if a.cmd == "put":
-        return put(run, a.item_no, a.part, {k: getattr(a, k) for k in ("count", "shape", "size") if getattr(a, k)}, a.failed)
+        return put(run, a.item_no, a.part, {k: getattr(a, k) for k in ("count", "shape", "size") if getattr(a, k)}, a.failed, a.gift)
     if a.cmd == "fill":
         return fill(run, a.item_no)
     if a.cmd == "filled":

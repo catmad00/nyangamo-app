@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""정밀에서 하나를 만드는 법 — precise_run.py start 가 그때 찍는다. 스크립트가 바뀌면 만드는 법도 여기서 같이 바꾼다."""
+from __future__ import annotations
+
+import os
+import re
+
+import make_shorts as ms
+
+INTRO_FROM = (("photo", "base.jpg", "main.jpg"), ("photo", "photo-gift.jpg", "gift.jpg"), *(("extra", "extra%d.jpg" % n, "%d.jpg" % n) for n in range(1, 5)))      # 앞서 만든 컷 → 소개에 쓸 이름
+
+CIRCLE = """만드는 법(사은품으로 붙이기) — 메인 상품은 기본 모드처럼 문구 없는 새 대표이미지, 그 위에 추가 상품 하나.
+1. {path}/base.jpg — 메인 상품만. 대표이미지 규칙(지침 §4.3) 그대로: Flow 도구에 {input} 한 장 → 막혔을 때만 자체 AI 이미지 편집에 {input} 과 `nyangamo_set.py image-prompt --item-no {no} --type "<영어 일반 명칭>"` 이 만든 파일을 고치지 않고. 글자·로고·배지가 없고, 원본과 개수·모양·색이 같아야 한다. 둘 다 안 되면 상세에서 글자 없는 컷을 정사각으로 자른다.
+2. 추가 상품 사진 — 보내는 옵션({option}) **하나만** 나온 컷: 대표 사진 → 상세의 글자 없는 컷 → 배경의 글자만 `magic_brush.py --box` 로 지우기 차례로 고른다. 물건 위까지 글자가 덮었거나 여러 개가 겹친 컷은 쓰지 않는다. 긴 변 {least}px 넘게.
+3. python3 scripts/make_thumb_gift.py --base {path}/base.jpg --main-box x0,y0,x1,y1 --gift <그 컷> --gift-box x0,y0,x1,y1 --out {path}/photo.jpg
+   네모(px)는 물건 끝에 딱 맞게 — 원 안에 통째로 들어가게 명령이 앉힌다.
+4. photo.jpg 와 확대본 photo-look.jpg 를 열어 본다: 메인 상품도 추가 상품도 한 개로 보이나 · 글자가 없나 · 물건이 원이나 화면 끝에 잘리지 않았나 · 가장자리에 옆 물건이나 얼룩이 없나. 하나라도 아니면 올리지 말고 컷이나 네모를 바꿔 다시."""
+
+TOGETHER = """만드는 법(함께 찍기) — 메인 상품·추가 상품 사진 둘 다 넣고 그릴 수 있는 그림 도구로. 없으면 --failed "그림 도구가 아직 없어요".
+- 메인 상품을 앞에 더 크게, 추가 상품은 옆이나 뒤에 끝까지 보이게. 실제로 보내는 개수만(원본에 색·크기가 여럿이어도), 글자·로고·배지 없이.
+- 크기 비율은 상세의 실제 치수로. 치수를 모르면 --failed "크기를 몰라 못 그렸어요".
+- 메인 상품만 나온 그림이나 원본 사진을 {path}/base.jpg 로, 추가 상품 컷을 {path}/photo-gift.jpg 로 같이 둔다(소개 그림에 쓴다)."""
+
+SHORTS = """만드는 법 — 색·글꼴은 look.json 에 있다(고치지 않는다).
+1. python3 scripts/make_shorts.py cuts --dir {path} <메인 상품 상세 그림 주소…> → 번호 시트를 한 번 본다.
+2. 연출 컷 {path}/pics/hook1.jpg(정사각): 이 상품이 없어 불편한 순간의 사람·장소. 이미 쓰는 그림 도구(Flow → 막히면 자체 AI)로, 따로 돈이 드는 것은 쓰지 않는다. 상품·글자·상표는 그리지 않는다 — 상품은 늘 상세의 실제 사진. 어색하거나 상품처럼 보이는 것이 나오면 버리고 한 번만 다시. 못 그리면 plan 의 "hook_missed" 에 까닭.
+3. {path}/plan.json — 모양은 make_shorts.py 맨 위 설명. 줄마다 shots 1~2개, 서로 다른 컷 {shots}개·그림 {pics}가지 넘게. 글자·연락처·다른 상품은 crop 으로 빼고, 못 빼면 쓰지 않는다. 인증서·안내 글 그림도 쓰지 않는다.
+4. 대본 7줄, 줄마다 15~23자: ① 불편한 순간에 공감(연출 컷, {first}초까지) → ② 그걸 해결하는 이 상품(쓰는 모습 컷) → ③ 쓰는 사람 → ④⑤ 장점 → ⑥ 쓰임 → ⑦ «아래 상품 태그에서 확인하세요!». 상세에 적힌 것만. 과장·사은품 이야기는 넣지 않는다.
+5. 목소리 ko-kr-podcaster-4 로 줄마다 한 파일씩 {path}/voice/1.mp3 … 7.mp3(빠르기는 손대지 않는다). 못 만들면 --failed "목소리를 만들지 못했어요".
+6. python3 scripts/make_shorts.py make --dir {path} → cover.jpg 와 앞 3초를 본 뒤 put. 고치면 다시 make — 그 장면만 새로 만든다."""
+
+INTRO = """만드는 법 — 상세 맨 위 그림과, 위·끝에 들어갈 글. 폴더에 앞서 만든 컷: {have}. 없는 것은 상세에서 글자 없는 사진 하나를 정사각에 가깝게 잘라 둔다.
+1. {path}/intro.json(모양은 make_set_intro.py 맨 위 설명). 상세와 상품명에 **적힌 것만** — 후기·판매량·순위·없는 수치는 쓰지 않는다.
+   title 이 상품을 사야 할 까닭(«본품 1개 + 사은품 1개»를 제목으로 쓰지 않는다 — 그건 카드가 말한다) · points 는 **그 사진만 보고도 그 말이 맞다고 할 수 있는 것** 셋(무엇인지 모를 확대 사진·겉모습에 안감 이야기는 안 된다) · hook 은 불편을 찌르거나 해결을 말하는 한 줄 · who 는 쓰는 사람과 상황 · sum 은 상품명·쓰임·재질을 담은 한 줄 · faq 는 사기 전에 정말 묻는 것(크기·재질·쓰는 법·무엇이 오나) · spec 은 숫자와 재질 그대로.
+2. python3 scripts/make_set_intro.py --dir {path} → intro.jpg 를 크게 열어 글자 잘림과 사진이 맞는지 본 뒤 put. 글은 put 이 같이 올린다."""
+
+
+def big(url):
+    """도매매 사진 주소를 큰 원본(760px)으로 — 목록용 330px 을 키우면 흐리다."""
+    return re.sub(r"_img_\d+", "_img_760", url or "")
+
+
+def prepare(part, path, job, folder) -> dict:
+    """만들기 전에 스크립트가 할 수 있는 것 — 그리기에 넣을 메인 사진, 소개에 쓸 앞서 만든 컷. 못 하면 비워 두고 글이 알린다."""
+    out = {"input": "메인 상품 큰 원본 사진", "have": "없음"}
+    if part == "photo" and job["photo"].get("style") == "circle" and job.get("thumb"):
+        from detail_top import fetch
+        from make_thumb_gift import ThumbError, roomy
+        raw, to = os.path.join(path, "source.jpg"), os.path.join(path, "%s.jpg" % job["item_no"])
+        for url in dict.fromkeys((big(job["thumb"]), job["thumb"])):
+            try:
+                with open(raw, "wb") as fh:
+                    fh.write(fetch(url))
+                out["input"] = roomy(raw, to)
+                break
+            except (OSError, ThumbError, ImportError, ValueError):
+                continue
+    if part == "intro":
+        import shutil
+        got = []
+        for src, name, to in INTRO_FROM:
+            at = os.path.join(folder(job, src), name)
+            if os.path.isfile(at):
+                shutil.copyfile(at, os.path.join(path, to))
+                got.append(to)
+        out["have"] = " · ".join(got) or "없음"
+    return out
+
+
+def how(part, path, job, made) -> str:
+    """만드는 법 글 — 지침에 그대로 있는 것(cands·naming·attrs·extra)은 ''."""
+    text = {"photo": TOGETHER if job["photo"].get("style") == "together" else CIRCLE, "shorts": SHORTS, "intro": INTRO}.get(part)
+    if not text:
+        return ""
+    from make_thumb_gift import GIFT_LEAST
+    gift = job.get("gift") or {}
+    return text.format(path=path, no=job["item_no"], option=gift.get("opt_name") or "이 상품", least=GIFT_LEAST, shots=ms.SHOTS, pics=ms.PICS, first=ms.FIRST, **made)

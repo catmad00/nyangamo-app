@@ -141,12 +141,15 @@ def gift_cost(look, item_no, gift_no, price):
     return price + max(0, ships.get(gift_no, base) - base)
 
 
-def own_templates(state, prefs):
-    """켜 둔 마켓에서 회원이 쓰는 대표 템플릿. 못 읽은 값은 앱 설정으로, 배송비 칸은 «포함»으로 치고(덜 남는 쪽) guess=True."""
+def own_templates(state, prefs, report=None):
+    """켜 둔 마켓에서 회원이 쓰는 대표 템플릿. 못 읽은 값은 앱 설정으로, 배송비 칸은 «포함»으로 치고(덜 남는 쪽) guess=True.
+    report = 보내기 전에 읽은 템플릿 묶음들 — 세팅 점검을 한 적이 없으면 어느 마켓으로 나갈지를 여기서 안다(스마트스토어만 세면 다른 마켓에서 마진이 모자라도 모른다)."""
+    report = report or {}
+    sent = {m for g in report.values() for m, r in g.items() if r.get("status") != "off"}
     seen = {m["market"]: m for m in state.get("markets") or []}
     rows = []
     for e in setup_effective(prefs):
-        read = (seen.get(e["market"], {}).get("templates") or {}).get("default") or {}
+        read = (seen.get(e["market"], {}).get("templates") or {}).get("default") or (report.get("basic") or {}).get(e["market"]) or {}
         known = read.get("rate") is not None and read.get("add_price") is not None
         rows.append((seen.get(e["market"], {}).get("switch"), {
             "market": e["market"], "label": e["label"], "rate": read["rate"] if known else e["rate"],
@@ -154,7 +157,7 @@ def own_templates(state, prefs):
             "discount": PRICE_DISCOUNT[e["market"]] if read.get("discount") is None else read["discount"],
             "free": read.get("free") is not False,
             "guess": not known or read.get("discount") is None or read.get("free") is None}))
-    return [t for switch, t in rows if switch is True] or [t for _s, t in rows if t["market"] == "smartstore"]
+    return [t for switch, t in rows if switch is True] or [t for switch, t in rows if switch is None and t["market"] in sent] or [t for _s, t in rows if t["market"] == "smartstore"]
 
 
 def margin_look(conn, x_user):
@@ -162,7 +165,7 @@ def margin_look(conn, x_user):
     row = _setup_row(conn, x_user)
     return {**settings_view(_settings_row(conn, x_user)),
             "ships": {r["item_no"]: r["ship"] for r in conn.execute("SELECT item_no, ship FROM item_ship WHERE x_user=? AND at>?", (x_user, now() - SHIP_KEEP))},
-            "own": own_templates((_json(row["state_json"]) if row else None) or {}, _setup_prefs_from(_json(row["prefs_json"]) if row else None))}
+            "own": own_templates((_json(row["state_json"]) if row else None) or {}, _setup_prefs_from(_json(row["prefs_json"]) if row else None), _send_report(conn, x_user)["groups"])}
 
 
 def price_of(look, supply, gift=None, item_no="", gift_no="", best=False):

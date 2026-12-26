@@ -999,6 +999,16 @@ window.Precise = function (ui) {
     intro: function (d, box, j) {
       box.appendChild(own(d.file, "pc-tall", "소개 글"));
       box.appendChild(el("p", "pc-say", "상세 맨 위에 들어가요 · 메인 상품 " + j.count.n + "개 + 추가 상품 " + j.gift.count + "개"));
+      var t = d.text;
+      if (!t || !t.hook) return;
+      var s = el("div", "pc-text");
+      s.appendChild(el("b", null, t.hook));
+      t.who.forEach(function (w) { s.appendChild(el("p", null, w)); });
+      s.appendChild(el("p", "pc-say", "여기부터는 상세 맨 끝에 들어가요"));
+      s.appendChild(el("b", null, t.sum));
+      t.faq.forEach(function (q) { s.appendChild(el("p", "q", "Q. " + q[0])); s.appendChild(el("p", null, "A. " + q[1])); });
+      t.spec.forEach(function (v) { s.appendChild(el("p", "pc-say", v)); });
+      box.appendChild(s);
     },
     extra: function (d, box, j) {
       var s = el("div", "pc-strip");
