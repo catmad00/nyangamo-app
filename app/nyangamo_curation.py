@@ -73,7 +73,7 @@ SEND_CODES = (
     ("price", "가격", r"가격|판매가|할인|마진"),
     ("timeout", "결과를 못 받음", r"시간\s*초과|결과를?\s*(?:받지|못)|응답\s*(?:없|이\s*없)|time\s*-?out"),
 )
-SEND_STUCK = ("account", "limit", "policy", "login", "name")      # 마켓·이름에서 먼저 풀어야 하는 까닭 — 그대로 다시 보내면 또 막힌다
+SEND_STUCK = ("account", "limit", "policy", "login", "name", "category")      # 마켓·이름에서 먼저 풀어야 하는 까닭 — 그대로 다시 보내면 또 막힌다
 SEND_PRIVATE_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|https?://\S+|0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|[A-Za-z0-9_-]{20,}|\d{9,}")
 
 
@@ -1074,8 +1074,13 @@ def curation_fields():
         if not via_token and not rate_ok(conn, x_user, "curation_fields", 120, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 시도해 주세요."), 429
         sets = ", ".join("%s=?" % key for key in fields)
+        old = conn.execute("SELECT ss_cate_code, market_notes FROM curation_logs WHERE x_user=? AND id=?", (x_user, item_id)).fetchone()
         cur = conn.execute("UPDATE curation_logs SET %s, updated_at=? WHERE x_user=? AND id=?" % sets,
                            list(fields.values()) + [now(), x_user, item_id])
+        if old and fields.get("ss_cate_code", old["ss_cate_code"]) != old["ss_cate_code"]:      # 카테고리를 고쳤다 — 그 때문에 막혔던 마켓은 이제 바로 다시 보낼 수 있다
+            notes = _market_notes(_json(old["market_notes"]))
+            conn.execute("UPDATE curation_logs SET market_notes=? WHERE x_user=? AND id=?",
+                         (json.dumps({m: "" if send_code(n) == "category" else n for m, n in notes.items()}, ensure_ascii=False), x_user, item_id))
         if not cur.rowcount:
             return jsonify(ok=False, code="NOT_FOUND", error="그 항목을 찾지 못했습니다."), 404
         conn.commit()

@@ -168,8 +168,8 @@ def square(im):
     return side
 
 
-def trimmed(im):
-    """자른 컷 가장자리에 남은 얇은 띠(이웃 그림이나 흰 여백)를 뺀다 — 배경이 이어지는 것은 그대로 둔다."""
+def trim_box(im):
+    """가장자리에 남은 얇은 띠(이웃 그림이나 흰 여백)를 뺀 네모 — 배경이 이어지는 것은 그대로 둔다. 쇼츠 컷·배너·원에 얹는 추가 상품 사진이 같이 쓴다."""
     from PIL import Image
     most, box = round(im.width * 0.16), [0, 0, im.width, im.height]
     for side, turn in enumerate((90, 0, -90, 180)):                 # 왼쪽 · 위 · 오른쪽 · 아래를 차례로 위로 돌려 본다
@@ -183,7 +183,24 @@ def trimmed(im):
             if edge and all(max(r) - min(r) <= 12 and abs(sorted(r)[32] - level) <= 12 for r in near):
                 box[side] += (y + edge + 2) * (1 if side < 2 else -1)
                 break
-    return im.crop(tuple(box))
+    return tuple(box)
+
+
+def trimmed(im):
+    return im.crop(trim_box(im))
+
+
+def pieces(sources, most=60):
+    """상세 그림들 → (장면감 조각들, 못 읽은 그림 수). 한 장이 깨졌다고 나머지를 버리지 않는다."""
+    def one(src):
+        try:
+            im = load(src)
+        except Exception:
+            return None
+        return [p for p in (split(im) if im.height > im.width * 1.25 else [im]) if min(p.size) >= 280]
+    with ThreadPoolExecutor(4) as pool:
+        got = list(pool.map(one, sources))
+    return [p for g in got for p in g or []][:most], sum(g is None for g in got)
 
 
 def cuts(folder, sources):
@@ -191,19 +208,12 @@ def cuts(folder, sources):
     pics = os.path.join(folder, "pics")
     shutil.rmtree(pics, ignore_errors=True)
     os.makedirs(pics)
-    tiles, lost = [], 0
-    for src in sources:
-        try:
-            im = load(src)
-        except Exception:                            # 한 장이 깨졌다고 나머지를 버리지 않는다
-            lost += 1
-            continue
-        for part in split(im) if im.height > im.width * 1.25 else [im]:
-            if min(part.size) < 280 or len(tiles) >= 60:
-                continue
-            one = square(part)
-            one.save(os.path.join(pics, "%d.jpg" % (len(tiles) + 1)), quality=92)
-            tiles.append((len(tiles) + 1, one.resize((200, 200))))
+    parts, lost = pieces(sources)
+    tiles = []
+    for n, part in enumerate(parts, 1):
+        one = square(part)
+        one.save(os.path.join(pics, "%d.jpg" % n), quality=92)
+        tiles.append((n, one.resize((200, 200))))
     if not tiles:
         raise Stop("장면으로 쓸 그림이 없습니다 — 상세 그림을 확인하세요.")
     sheets = []

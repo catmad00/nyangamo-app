@@ -139,10 +139,13 @@ def whole(src, box, size, what):
         soft.paste(255, (3, 3, cut.width - 3, cut.height - 3))
         out.paste(cut, ((side - cut.width) // 2, (side - cut.height) // 2), soft.filter(ImageFilter.GaussianBlur(2)))
     else:
-        side = min(side, *im.size)
+        from make_shorts import trim_box
+        a0, b0, a1, b1 = trim_box(im.convert("RGB"))             # 옆 그림이나 여백에서 딸려 온 띠는 원에 넣지 않는다 — 물건 네모가 걸치면 물건이 먼저
+        a0, b0, a1, b1 = min(a0, x0), min(b0, y0), max(a1, x1), max(b1, y1)
+        side = min(side, a1 - a0, b1 - b0)
         if side < max(cut.size):
             raise ThumbError(f"{what} 물건이 사진 끝까지 차서 원에 잘립니다 — 배경이 한 가지 색이거나 둘레가 남는 컷으로 바꾸세요")
-        left, top = (min(max(0, (a + b - side) // 2), full - side) for a, b, full in ((x0, x1, im.width), (y0, y1, im.height)))
+        left, top = (min(max(low, (a + b - side) // 2), high - side) for a, b, low, high in ((x0, x1, a0, a1), (y0, y1, b0, b1)))
         out = im.crop((left, top, left + side, top + side))
     return out.resize((size, size), Image.Resampling.LANCZOS)
 

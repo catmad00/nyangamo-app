@@ -72,13 +72,14 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from html import unescape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nyangamo_set import read_json, take_turn, write_json  # noqa: E402
 from speedgo_mybox_delete import (  # noqa: E402
     DEFAULT_JS_LOGIN, DEFAULT_LOGIN, DEFAULT_SESSION_CACHE, DEFAULT_SPEEDGO,
     EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE,
-    SafeSession, Speedgo, SpeedgoError, looks_logged_out, parse_item_nos,
+    SafeSession, Speedgo, SpeedgoError, looks_logged_out, parse_item_nos, table_rows,
 )
 from speedgo_mybox_edit import _FormParser  # noqa: E402
 from live_signal import Live  # noqa: E402
@@ -332,14 +333,36 @@ class Cleaner(Speedgo):
             raise SpeedgoError(EXIT_NETWORK, f"HTTP {r.status_code}")
 
 
+def _only(sg: Cleaner, status: str, market: str, nos: list) -> tuple:
+    """이 상품번호만 거른 전송 목록 → (html, 번호들). 거르기가 풀린 목록은 믿지 않는다."""
+    html = sg.send_list(status, market, "", SWEEP_PAGE_LIMIT, item_nos=nos)
+    ids = parse_item_nos(html)
+    if parse_total(html) is None or set(ids) - set(nos):
+        raise SpeedgoError(EXIT_PARTIAL, "이 상품만 거른 목록을 읽지 못함")
+    return html, ids
+
+
+OPTION_RE = re.compile(r"editCoupangItem\(\s*'?(\d+)'?\s*,\s*'([^']*)'")      # 쿠팡 «옵션정보수정» 링크 — 옵션 때문에 거절된 줄에만 붙는다
+
+
+def results(sg: Cleaner, market: str, nos: list) -> dict:
+    """이 상품들이 그 마켓에 올라갔나(읽기만) → {live 올라간 번호, failed 실패 줄만 있는 번호, notes {번호: 거절 글}, options {번호: 쿠팡 옵션 링크 값}, ids {번호: 마켓상품번호}}."""
+    html, live = _only(sg, "SUCCESS", market, nos)
+    ids = {no: m[0] for no, cells in table_rows(html, "마켓상품번호") if (m := re.search(r"\d{5,}", cells["마켓상품번호"]))}
+    out = {"live": [n for n in nos if n in live], "failed": [], "notes": {}, "options": {}, "ids": ids}
+    if len(out["live"]) == len(nos):
+        return out
+    html, bad = _only(sg, "ERROR", market, nos)
+    said = {no: cells["전송상태"] for no, cells in table_rows(html, "전송상태")}
+    out["failed"] = [n for n in nos if n in bad and n not in live]
+    out["notes"] = {n: note for n in out["failed"] if (note := re.sub(r"쿠팡옵션정보수정\s*>?", "", said.get(n, "")).strip())}
+    out["options"] = {n: unescape(link) for n, link in OPTION_RE.findall(html) if n in out["failed"]}
+    return out
+
+
 def unblock(sg: Cleaner, market: str, nos: list, apply: bool) -> dict:
     """이 상품들의 전송실패 줄만 치운다 → {cleared 치운(미리보기면 치울) 번호, live 이미 올라가 있는 번호}."""
-    def rows(status):
-        html = sg.send_list(status, market, "", SWEEP_PAGE_LIMIT, item_nos=nos)
-        ids = parse_item_nos(html)
-        if parse_total(html) is None or set(ids) - set(nos):          # 거르기가 풀린 목록을 믿고 지우지 않는다
-            raise SpeedgoError(EXIT_PARTIAL, "이 상품만 거른 목록을 읽지 못함")
-        return html, ids
+    rows = lambda status: _only(sg, status, market, nos)
     live = [n for n in nos if n in rows("SUCCESS")[1]]
     html, ids = rows("ERROR")
     ids = [n for n in nos if n in ids and n not in live]

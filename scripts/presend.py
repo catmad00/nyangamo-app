@@ -16,7 +16,6 @@ import sys
 import speedgo_mybox_edit as sme
 from nyangamo_api_client import NyangamoClient, NyangamoError
 from nyangamo_set import EXIT_NETWORK, Halt, _set_biz, app_call
-from speedgo_mybox_delete import parse_supply
 
 EXIT_AUTH, EXIT_NONE = 4, 10
 
@@ -51,11 +50,11 @@ def banned(app, items, client, biz) -> tuple[set, list]:
 def supply(app, nos, editor) -> list:
     """지금 공급가를 앱에 맞춘다 → 알릴 줄. 화면을 못 읽은 상품은 알리기만 한다."""
     editor.ensure_login()
-    now = {n: p for n, p in parse_supply(editor.list_page(nos)[0]).items() if n in nos}
+    now, why = editor.supply(nos)
     changed = call(app, "POST", "api/curation/supply", {"items": [{"item_no": n, "price": p} for n, p in now.items()]})["changed"] if now else []
     lost = [n for n in nos if n not in now]
     return ["공급가가 바뀜: %s %s원 → %s원" % (c["item_no"], format(c["before"] or 0, ","), format(c["price"], ",")) for c in changed] \
-        + (["마이박스에서 공급가를 읽지 못한 상품: %s — 품절이거나 빠졌을 수 있으니 마이박스에 있는지 보고 보냅니다" % " ".join(lost)] if lost else [])
+        + (["마이박스에서 공급가를 읽지 못한 상품: %s (%s) — 품절이거나 빠졌을 수 있으니 마이박스에 있는지 보고 보냅니다" % (" ".join(lost), why)] if lost else [])
 
 
 def check(app=app_call, editor=None, client=None, account=None) -> str:

@@ -3203,7 +3203,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "642c1866f580";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "2683d6e2fde2";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -7620,7 +7620,8 @@
 
   // 까닭마다 먼저 할 일 — 그대로 다시 보내면 또 막히는 것만
   var MISS_TODO = { account: "마켓에서 제한을 푼 뒤에 보내 주세요", limit: "[공간 확보]로 자리를 비운 뒤에 보내 주세요", login: "스피드고에서 마켓 연결을 확인한 뒤에 보내 주세요",
-                    policy: "이 마켓에서는 팔 수 없는 상품이에요", name: "막힌 말이 상품명에 있으면 바꾼 뒤에 보내 주세요" };
+                    policy: "이 마켓에서는 팔 수 없는 상품이에요", name: "막힌 말이 상품명에 있으면 바꾼 뒤에 보내 주세요",
+                    category: "스피드고에서 카테고리를 바꾼 뒤에 보내 주세요" };
   /** 단추 하나가 할 일 — 바로 될 것이 있으면 그것만(fit), 없으면 먼저 풀어야 했던 것, 그것도 없으면 필수값 채우기 */
   function missPlan() {
     var m = curation.missed || {}, stuck = m.stuck || {}, fit = (m.ids || []).length + (m.fine || []).length, from = fit ? m : stuck;

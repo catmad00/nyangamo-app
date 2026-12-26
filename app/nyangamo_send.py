@@ -289,7 +289,12 @@ def _send_window(report, group_id, markets):
     return {"kind": group_id.split("-")[0], "id": group_id, "markets": {k: {n: got[k].get(n) for n in ("title", "rate", "add_price", "discount")} for k in markets}}
 
 
-def _send_split(report, rows, shops):
+def _send_age(report, gid):
+    """이 묶음을 확인한 지 몇 초 — 다른 묶음만 새로 확인했다고 이 묶음까지 새것으로 치지 않는다."""
+    return now() - (report.get("when") or {}).get(gid, report["at"])
+
+
+def _send_split(report, rows, shops, gid="basic"):
     """이 묶음의 마켓을 (보낼 마켓, 빼고 보낼 마켓 [{…, why}], 아예 못 보내는 까닭 | '') 으로. shops = send_shops.
     준비가 안 된 마켓 하나 때문에 나머지를 멈추지 않는다 — 그 마켓은 까닭과 함께 남아 나중에 거기만 다시 보낼 수 있다."""
     if not rows:
@@ -297,7 +302,7 @@ def _send_split(report, rows, shops):
     by = {s["market"]: s for s in shops}
     said = [dict(m, why=(m["why"] or "템플릿이 아직 없어요") if m["state"] not in SEND_READY else _shop_why(by.get(m["market"]))) for m in rows]
     good, held = [m for m in said if not m["why"]], [m for m in said if m["why"]]
-    stale = now() - report["at"] >= SEND_TPL_FRESH
+    stale = _send_age(report, gid) >= SEND_TPL_FRESH
     return good, held, "%s — %s" % (held[0]["label"], held[0]["why"]) if not good else "템플릿을 다시 확인해야 해요" if stale else ""
 
 
@@ -416,7 +421,7 @@ def _send_groups(conn, x_user, docs=None):
                            "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
                            "fill": _fill_state(send), "fill_cp": _fill_state(send, "coupang"), "fill_next": (((send or {}).get("fill_cp") or {}).get("next") or 0) if _fill_state(send, "coupang") == "want" else 0, "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
-        g["markets"], g["held"], g["why"] = _send_split(report, _send_markets(report, g["id"]), shops)
+        g["markets"], g["held"], g["why"] = _send_split(report, _send_markets(report, g["id"]), shops, g["id"])
         if g["id"] == "none":
             g["why"] = "정한 마진이 안 남는 상품이에요"
         g["ready"] = not g["why"]
@@ -431,10 +436,11 @@ def _send_now(conn, x_user):
 
 @app.get("/api/precise/templates")
 def send_templates():
-    """전송 템플릿 준비에 쓸 값 {plan:{groups, contact}} — scripts/speedgo_templates.py prepare 의 입력 그대로. 기본과, 지금 보낼 상품(기본·정밀)이 있는 단계만."""
+    """전송 템플릿 준비에 쓸 값 {plan:{groups, contact}} — scripts/speedgo_templates.py prepare 의 입력 그대로. 기본과, 지금 보내 달라고 한 상품(기본·정밀)이 있는 단계만 — 이미 보냈거나 회원이 아직 [보내기]를 누르지 않은 묶음은 뺀다.
+    all=1 이면 정밀 상품이 있는 단계 모두."""
     def read(conn, x_user, via_token, data):
         row = _setup_row(conn, x_user)
-        plan = {g["id"]: g for g in _nyang_plan(conn, x_user) + _step_plan(g["id"] for g in _send_groups(conn, x_user) if g["kind"] == "nyang")}
+        plan = {g["id"]: g for g in _nyang_plan(conn, x_user) + _step_plan(g["id"] for g in _send_groups(conn, x_user) if g["kind"] == "nyang" and (request.args.get("all") == "1" or any(i["ask"] and i["state"] in ("wait", "failed", "partial") for i in g["items"])))}
         contact = setup_contact(conn, x_user)
         return jsonify(ok=True, plan={"groups": [{"id": "basic", "kind": "basic", "markets": _send_basic_want(conn, x_user)}, *plan.values()],
                                       "contact": {k: contact[k] for k in SETUP_CONTACT_KEYS}})
@@ -484,14 +490,14 @@ def send_template_report():
             return jsonify(ok=False, code="BAD_REQUEST", error="speedgo_templates.py prepare 의 출력을 그대로 보내 주세요."), 400
         kept = _send_report(conn, x_user)
         if now() - kept["at"] >= SEND_TPL_FRESH:
-            kept["groups"] = {}                             # 낡은 확인을 새 시각으로 되살리지 않는다
+            kept.update(groups={}, when={})                 # 낡은 확인을 새 시각으로 되살리지 않는다
         for gid, rows in groups.items():
             kept["groups"][gid] = {k: v for k, v in ((k, _send_tpl_row(rows.get(k))) for k in SEND_LABELS) if v}
             for k, v in kept["groups"][gid].items():        # 우리 묶음은 배수·무료배송까지 이 묶음 것이어야 있는 것으로 친다
                 want = step_want(gid, k) if gid != "basic" else None
                 if want and v["status"] in SEND_READY and (any(v[n] != want[n] for n in ("rate", "add_price", "discount")) or v["free"] is not True or not v["title"].startswith(SEND_OURS)):
                     v.update(status="needs_ai", reason="save_unverified")
-        kept.update(at=now() if groups else kept["at"], shops=_shop_rows(conn, x_user, data.get("shops")))
+        kept.update(at=now() if groups else kept["at"], when={**{g: (kept.get("when") or {}).get(g, kept["at"]) for g in kept["groups"]}, **dict.fromkeys(groups, now())}, shops=_shop_rows(conn, x_user, data.get("shops")))
         if data.get("ahead") is True:                       # 못 만든 마켓이 있어도 다시 권하지 않는다 — 까닭은 보낼 때 다시 보인다
             who, done = (_biz_account(conn, x_user).get("id") or "").lower(), _ahead_done(conn, x_user)
             done[who] = list(dict.fromkeys((done.get(who) or []) + [g for g in groups if g != "basic"]))[-60:]
@@ -512,7 +518,7 @@ def _basic_markets(conn, x_user, report, gid="basic"):
 def _send_held(conn, x_user, report, gid="basic"):
     """기본 묶음에서 못 보내는 첫 마켓과 까닭 | ''."""
     rows = _basic_markets(conn, x_user, report, gid)
-    _, held, why = _send_split(report, rows, [{"market": m["market"], "state": "same"} for m in rows])
+    _, held, why = _send_split(report, rows, [{"market": m["market"], "state": "same"} for m in rows], gid)
     return "%s — %s" % (held[0]["label"], held[0]["why"]) if held else why
 
 
@@ -523,7 +529,7 @@ def send_basic_view(conn, x_user, gid="basic"):
     report = _send_report(conn, x_user)
     rows = [dict(m, state="cut", why=low[m["market"]]) if m["market"] in low else m for m in _basic_markets(conn, x_user, report, gid)]
     good = [m["market"] for m in rows if m["state"] in SEND_READY]
-    fresh = now() - report["at"] < SEND_TPL_FRESH
+    fresh = _send_age(report, gid) < SEND_TPL_FRESH
     return {"ready": bool(good) and fresh, "group": _send_window(report, gid, good) if fresh else None,
             "held": [{k: m[k] for k in ("market", "label", "why")} for m in rows if m["state"] not in SEND_READY]}
 

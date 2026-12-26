@@ -4,6 +4,7 @@
 
 판매가 배수는 스피드고 템플릿이 정한다. 그래서 배수가 다른 묶음은 템플릿을 따로 두고 나눠 보낸다.
 
+    go      [--apply]                        보내기 직전 — 앱에서 보낼 묶음의 값을 받아 준비하고 앱에 올리는 것까지 한 번에(정밀은 이것 하나로 끝)
     ahead   [--apply]                        보내기 전에 미리 — 앱에 물어 이 회원이 쓸 단계만 준비하고 앱에 알린다. 만들 것이 없으면 아무것도 하지 않는다
     report  --input out.json                 prepare 의 출력을 앱에 올린다(앱은 이것을 보고 보낼 템플릿을 정한다)
     coupang [--step 단계] [--apply]          쿠팡 템플릿 하나만 — 눈으로 확인하며 만들 때. 단계를 안 주면 앱이 지금 쓸 첫 단계
@@ -155,7 +156,7 @@ def prepare_basic(client, key: str, want: dict | None, contact: dict) -> dict:
 
 
 def prepare_ours(client, key: str, want: dict) -> dict:
-    rows = all_templates(client, key)
+    rows = sorted(all_templates(client, key), key=lambda r: want["title"] not in r[1])      # 제목이 같은 것부터 열어 본다
     stem, titles = want["title"].rsplit(" ", 1)[0], set()
     for no, text in rows:
         if not any(tag in text for tag in sap.OURS):
@@ -288,7 +289,35 @@ def _shop(name) -> str:
     return re.sub(r"\s+", "", str(name or "")).lower()
 
 
+class Once:
+    """한 번 준비하는 동안 같은 화면을 다시 읽지 않는다 — 묶음마다 같은 목록·템플릿을 또 열던 것. 저장하면 모두 잊고 새로 읽는다."""
+    READS = ("template_list", "template_page", "template_edit")
+
+    def __init__(self, client):
+        self.client, self.have = client, {}
+
+    def __getattr__(self, name):
+        real = getattr(self.client, name)
+        if name not in self.READS:
+            return real
+
+        def read(*args, **more):
+            key = (name, args, tuple(sorted(more.items())))
+            if key not in self.have:
+                self.have[key] = real(*args, **more)
+            return self.have[key]
+        return read
+
+    def write(self, *args, **more):
+        self.have.clear()
+        try:
+            return self.client.write(*args, **more)
+        finally:
+            self.have.clear()
+
+
 def prepare(client, data, hub=None) -> dict:
+    client = Once(client)
     groups, contact = read_plan(data)
     cfg = sst.parse_config(client.config_with_login())
     out: dict = {g.get("id") or g["kind"]: {} for g in groups}
@@ -423,6 +452,32 @@ def _todo(res: dict) -> None:
         print("사용자에게 이렇게 말하기(그대로): «보내기 전에 이것만 해 두면 멈추지 않아요. 지금 하실 일: %s.»" % " · ".join(res["todo"]))
 
 
+def states(groups: dict) -> list:
+    return [r["status"] for g in groups.values() for r in g.values()]
+
+
+def told(groups: dict) -> str:
+    """준비한 것 한 줄 + 못 만든 마켓마다 한 줄."""
+    have = states(groups)
+    lines = [" · ".join("%s %d" % (say, have.count(k)) for k, say in AHEAD_SAY.items() if k in have)]
+    lost = dict.fromkeys((sap.BY_KEY[key]["label"], r["reason"]) for g in groups.values() for key, r in g.items() if r["status"] == "needs_ai")
+    return "\n".join(lines + ["- %s: 못 만듦(%s) — guides/playbooks/speedgo-send.md 1 의 그 이유대로 한 줄만 알린다. 같은 명령을 되풀이하지 않는다." % x for x in lost])
+
+
+def go(app, client, hub=None) -> tuple:
+    """보내기 직전 준비를 한 번에 — 앱의 plan 받기 → 준비 → 앱에 올리기 → (모두 됐나, 글). 연락처와 긴 JSON 은 찍지 않는다."""
+    res = app("GET", "api/precise/templates")
+    if not res.get("ok"):
+        raise SpeedgoError(EXIT_USAGE, "앱에서 준비할 값을 받지 못했습니다: %s" % (res.get("error") or res.get("code")))
+    got = prepare(client, res["plan"], hub)
+    text = "전송 템플릿 %d묶음: %s" % (len(got["groups"]), told(got["groups"]))
+    if client.apply:
+        back = app("POST", "api/curation/template", {"groups": got["groups"], "shops": got["shops"]})
+        if not back.get("ok"):
+            raise SpeedgoError(EXIT_USAGE, "앱에 올리지 못했습니다: %s — 만든 템플릿은 그대로 있습니다." % (back.get("error") or back.get("code")))
+    return "needs_ai" not in states(got["groups"]), text
+
+
 def ahead(args) -> int:
     """미리 준비. 전송 직전의 확인(prepare)은 그대로 따로 한다 — 여기서 만든 것은 그때 «이미 있음»이 된다."""
     from nyangamo_set import app_call
@@ -446,21 +501,14 @@ def ahead(args) -> int:
     except SpeedgoError as exc:
         print(exc.message)
         return exc.code
-    rows, count = [r for g in got["groups"].values() for r in g.values()], {}
-    for r in rows:
-        count[r["status"]] = count.get(r["status"], 0) + 1
-    print("전송 템플릿 미리 준비: " + " · ".join("%s %d" % (say, count[k]) for k, say in AHEAD_SAY.items() if count.get(k)))
-    for gid, g in got["groups"].items():
-        for key, r in g.items():
-            if r["status"] == "needs_ai":
-                print("- %s: 못 만듦(%s) — guides/playbooks/speedgo-send.md 1 의 그 이유대로 한 줄만 알린다. 같은 명령을 되풀이하지 않는다." % (sap.BY_KEY[key]["label"], r["reason"]))
+    print("전송 템플릿 미리 준비: " + told(got["groups"]))
     if args.apply:
         back = app_call("POST", "api/curation/template", {"groups": got["groups"], "shops": got["shops"], "ahead": True})
         if not back.get("ok"):
             print("앱에 알리지 못했습니다(%s). 만든 템플릿은 그대로 쓸 수 있습니다." % (back.get("error") or back.get("code")))
             return EXIT_USAGE
         _todo(back)
-    return sap.EXIT_NEEDS_AI if count.get("needs_ai") else EXIT_OK
+    return sap.EXIT_NEEDS_AI if "needs_ai" in states(got["groups"]) else EXIT_OK
 
 
 def first_coupang(args) -> int:
@@ -477,12 +525,12 @@ def first_coupang(args) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="스피드고 전송 템플릿 준비 · 전송 창 대조(기본 dry-run)")
-    ap.add_argument("command", choices=["ahead", "coupang", "prepare", "report", "window", "check"])
+    ap.add_argument("command", choices=["go", "ahead", "coupang", "prepare", "report", "window", "check"])
     ap.add_argument("--input", help="입력 JSON 경로 · - = stdin")
     ap.add_argument("--window", help="check: window 가 읽어 온 JSON 파일")
     ap.add_argument("--step", default="", help="coupang: 만들 단계(안 주면 앱에 묻는다)")
     ap.add_argument("--pick", action="store_true", help="window: 그 묶음 템플릿을 고른다")
-    ap.add_argument("--apply", action="store_true", help="prepare·ahead: 실제로 만든다(없으면 dry-run)")
+    ap.add_argument("--apply", action="store_true", help="go·prepare·ahead: 실제로 만든다(없으면 dry-run)")
     ap.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
     ap.add_argument("--speedgo-base", default=DEFAULT_SPEEDGO)
     ap.add_argument("--login-base", default=DEFAULT_LOGIN)
@@ -494,6 +542,15 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8")
     if args.command == "ahead":
         return ahead(args)
+    if args.command == "go":
+        from nyangamo_set import app_call
+        try:
+            good, text = go(app_call, reader(args), NyangamoClient(base_url=API_BASE_DEFAULT, timeout=25))
+        except SpeedgoError as exc:
+            print(exc.message)
+            return exc.code
+        print(text)
+        return EXIT_OK if good else sap.EXIT_NEEDS_AI
     if args.command == "coupang":
         return first_coupang(args)
     if not args.input:

@@ -47,6 +47,7 @@ def checked(data) -> None:
 
 def make(folder) -> str:
     from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+    from make_shorts import trimmed
     from make_top_banner import accent_colors, font_dir
     try:
         with open(os.path.join(folder, "intro.json"), encoding="utf-8") as fh:
@@ -85,6 +86,8 @@ def make(folder) -> str:
         seen = ImageChops.difference(im, Image.new("RGB", im.size, "white")).convert("L").point(lambda v: 255 * (v > 10)).getbbox()
         if seen and min(seen[2] - seen[0], seen[3] - seen[1]) >= 300:
             im = im.crop(seen)                                   # 정사각을 맞추려고 둔 흰 띠는 뺀다
+        slim = trimmed(im)                                       # 옆 그림이나 여백에서 딸려 온 얇은 띠
+        im = slim if min(slim.size) >= 300 else im
         im = ImageOps.fit(im, (side, side), Image.Resampling.LANCZOS)
         mask = Image.new("L", (side, side), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, side - 1, side - 1), 22, fill=255)

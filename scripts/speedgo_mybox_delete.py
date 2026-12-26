@@ -24,8 +24,8 @@
           → `{"refresh":"…","arr":{"ngm_sId":"…","dmm_id":"…",…}}`
           arr 를 JSON 문자열 하나로 보내면 서버가 `{` 한 글자만 읽어 `dmm_id:"{"` 가 된다 — `arr[필드]` 로 나눠 보낸다.
 2. 마이박스 목록 (= 세션 판정 + 상품 존재 판정)
-   GET  {speedgo}/mybox/mb_saveList.php?pagenum=1            (전체)
-   GET  {speedgo}/mybox/mb_saveList.php?pagenum=1&itemNos=<상품번호 콤마목록>
+   GET  {speedgo}/mybox/mb_saveList.php?pagenum=0            (전체 — 쪽 번호는 0부터)
+   GET  {speedgo}/mybox/mb_saveList.php?pagenum=0&itemNos=<상품번호 콤마목록>
         → 그 번호들만 걸러 `(총 N건 …)` 로 응답한다. 상품번호별 존재 판정은 `itemNos=<번호>` 로 1건씩.
         총계 표기: `(총 <span …>123</span>건 / 선택상품수 0건)` — 숫자가 span 안에 있다.
         행 체크박스: <input type="checkbox" name="item[]" value="<상품번호>">
@@ -131,6 +131,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 _ITEM_RE_A = re.compile(r'<input[^>]*name=["\']item\[\]["\'][^>]*value=["\'](\d+)["\']', re.I)
 _ITEM_RE_B = re.compile(r'<input[^>]*value=["\'](\d+)["\'][^>]*name=["\']item\[\]["\']', re.I)
 # 총계: `(총 <span …>123</span>건 …)` — 숫자가 태그 안에 들어 있다.
+SUPPLY_ROWS = 20                       # 마이박스 목록 한 쪽의 줄 수
 _TOTAL_RE = re.compile(r'총\s*(?:<[^>]*>\s*)*([\d,]+)\s*(?:</[^>]*>\s*)*건')
 _ALERT_RE = re.compile(r"alert\(\s*(['\"])(.*?)\1", re.S)
 _JSONP_RE = re.compile(r"gettingMemberInfo\((\{.*\})\)", re.S)
@@ -200,22 +201,44 @@ class _Cells(HTMLParser):
                 cells[i] += data
 
 
-def parse_supply(html: str) -> dict[str, int]:
-    """목록의 공급가 {상품번호: 원} — 칸은 이름으로 찾는다(마이박스는 «공급가», 다른 목록은 «도매매공급가» · 순서도 다르다). 못 찾은 줄은 뺀다."""
-    p, out = _Cells(), {}
+def table_rows(html: str, name: str) -> list[tuple[str, dict[str, str]]]:
+    """name 칸이 있는 상품 표의 줄 [(상품번호, {칸 이름: 글})] — 목록마다 칸 수와 순서가 달라 이름으로 찾는다. 머리와 칸 수가 다른 줄은 어림하지 않고 뺀다."""
+    p, out = _Cells(), []
     p.feed(html)
     for t in p.tables:
-        at = None
+        heads = None
         for row in t["rows"]:
-            heads = [re.sub(r"\s+", "", h) for h in row["th"] or row["td"]]
-            name = next((n for n in ("도매매공급가", "공급가") if n in heads), "")
-            if name:
-                at = heads.index(name), len(heads)
-            elif at and row["no"] and len(row["td"]) == at[1]:
-                got = re.search(r"([\d,]+)\s*원?", row["td"][at[0]])       # 공급가가 바뀐 줄은 지금 값 뒤에 «변경전가격»이 붙는다
-                if got and int(got[1].replace(",", "") or 0):
-                    out[row["no"]] = int(got[1].replace(",", ""))
+            names = [re.sub(r"\s+", "", h) for h in row["th"] or row["td"]]
+            if name in names:
+                heads = names
+            elif heads and row["no"] and len(row["td"]) == len(heads):
+                out.append((row["no"], {h: " ".join(c.split()) for h, c in zip(heads, row["td"])}))
     return out
+
+
+def parse_supply(html: str) -> dict[str, int]:
+    """목록의 공급가 {상품번호: 원} — 마이박스는 «공급가», 다른 목록은 «도매매공급가». 못 찾은 줄은 뺀다."""
+    out = {}
+    for name in ("공급가", "도매매공급가"):
+        for no, cells in table_rows(html, name):
+            got = re.search(r"([\d,]+)\s*원?", cells[name])       # 공급가가 바뀐 줄은 지금 값 뒤에 «변경전가격»이 붙는다
+            if got and int(got[1].replace(",", "") or 0):
+                out[no] = int(got[1].replace(",", ""))
+    return out
+
+
+def supply_shape(html: str) -> str:
+    """상품 줄은 있는데 공급가를 못 읽었을 때 — 화면이 어떻게 달라졌는지 한 줄(다음에 고칠 단서)."""
+    p, heads = _Cells(), 0
+    p.feed(html)
+    for t in p.tables:
+        for row in t["rows"]:
+            cells = [re.sub(r"\s+", "", h) for h in row["th"] or row["td"]]
+            if "공급가" in cells or "도매매공급가" in cells:
+                heads = len(cells)
+            elif row["no"]:
+                return "공급가 칸을 못 읽음(머리 %d칸 · 줄 %d칸)" % (heads, len(row["td"]))
+    return "상품 표를 못 읽음"
 
 
 def looks_logged_out(html: str) -> bool:
@@ -464,7 +487,7 @@ class Speedgo:
     def list_page(self, item_nos: Iterable[str] | None = None, sw: str | None = None,
                   sf: str = "subject") -> tuple[str, int | None, list[str]]:
         """마이박스 목록 한 페이지. (html, 총계, 행 상품번호들)"""
-        params: dict[str, str] = {"pagenum": "1"}
+        params: dict[str, str] = {"pagenum": "0"}      # 쪽 번호는 0부터 — 1 이면 번호로 거른 목록은 총계만 맞고 줄이 비어 온다
         if item_nos:
             params["itemNos"] = ",".join(item_nos)
         if sw:
@@ -499,6 +522,19 @@ class Speedgo:
 
     def total(self) -> int:
         return self.list_page()[1] or 0
+
+    def supply(self, item_nos: Sequence[str]) -> tuple[dict[str, int], str]:
+        """지금 공급가 → ({상품번호: 원}, 못 읽은 까닭). 한 쪽이 20줄이라 그만큼씩 묻는다."""
+        out: dict[str, int] = {}
+        why = ""
+        for k in range(0, len(item_nos), SUPPLY_ROWS):
+            nos = list(item_nos[k:k + SUPPLY_ROWS])
+            html, _, rows = self.list_page(nos)
+            out.update({n: p for n, p in parse_supply(html).items() if n in nos})
+            lost = [n for n in nos if n not in out]
+            if lost and not why:
+                why = supply_shape(html) if set(lost) & set(rows) else "마이박스 목록에 없음"
+        return out, why
 
     def present(self, item_nos: Sequence[str]) -> Found:
         """이 상품번호들이 지금 마이박스에 있는지. `itemNos` 필터의 총계로 판정한다."""
