@@ -3,7 +3,7 @@
 """쇼츠 — 상세의 실제 사진과 대본 7줄로 세로 영상(1080×1920)을 만든다. 틀과 값은 docs/shorts-template.md.
 
     python3 scripts/make_shorts.py cuts --dir <폴더> <상세 그림 파일이나 주소…>     상세를 장면감으로 나눠 pics/<번호>.jpg 와 번호 시트를 낸다(AI 없이)
-    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/1~7 로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json
+    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/1~7 로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json · shots.jpg(눈으로 볼 컷 모음)
 
 plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"line":"자막 겸 대본","shots":[{"pic":3,"at":[0.5,0.4],"move":"in"}, …]} × 7]}
   shots = 그 줄 동안 넘길 컷 하나나 둘(컷이 하나면 pic·crop·at·move 를 줄에 바로 적어도 된다). 1번 줄 = 공감 연출 컷(pics/hook1.jpg → "pic":"hook1"), 2번 줄 = 해결.
@@ -165,6 +165,22 @@ def square(im):
     return side
 
 
+def trimmed(im):
+    """자른 컷 가장자리에 남은 얇은 띠(이웃 그림이나 흰 여백)를 뺀다 — 배경이 이어지는 것은 그대로 둔다."""
+    from PIL import Image
+    most, box = round(im.width * 0.08), [0, 0, im.width, im.height]
+    for side, turn in enumerate((90, 0, -90, 180)):                 # 왼쪽 · 위 · 오른쪽 · 아래를 차례로 위로 돌려 본다
+        up = im.convert("L").rotate(-turn, expand=True)
+        up = up.resize((64, up.height), Image.BOX)
+        rows = [up.crop((0, y, 64, y + 1)).tobytes() for y in range(most + 4)]
+        for y in range(most, 0, -1):
+            level = sorted(rows[0])[32]
+            if all(max(r) - min(r) <= 12 and abs(sorted(r)[32] - level) <= 12 for r in rows[:y]) and sum(abs(v - level) > 25 for v in rows[y + 3]) >= 45:
+                box[side] += (y + 3) * (1 if side < 2 else -1)
+                break
+    return im.crop(tuple(box))
+
+
 def cuts(folder, sources):
     from detail_top import draw_sheet
     pics = os.path.join(folder, "pics")
@@ -315,7 +331,7 @@ def scene(folder, plan, look, n, frames):
     for s in shots:
         with open(os.path.join(folder, "pics", "%s.jpg" % s["pic"]), "rb") as fh:
             seen.update(fh.read())
-    seen.update(json.dumps([plan["title"], plan["sub"], row, look, frames, n, 2], sort_keys=True).encode())
+    seen.update(json.dumps([plan["title"], plan["sub"], row, look, frames, n, 3], sort_keys=True).encode())
     key = seen.hexdigest()[:16]
     out, note = os.path.join(folder, "scenes", "%d.mp4" % (n + 1)), os.path.join(folder, "scenes", "%d.key" % (n + 1))
     if os.path.isfile(out) and os.path.isfile(note) and open_text(note) == key:
@@ -326,6 +342,9 @@ def scene(folder, plan, look, n, frames):
         big = square(Image.open(os.path.join(folder, "pics", "%s.jpg" % s["pic"])).convert("RGB"))
         if s.get("crop"):
             big = big.crop(tuple(round(v * big.width) for v in (s["crop"][0], s["crop"][1], s["crop"][0] + s["crop"][2], s["crop"][1] + s["crop"][2])))
+        big = trimmed(big)
+        side = min(big.size)
+        big = big.crop(((big.width - side) // 2, (big.height - side) // 2, (big.width + side) // 2, (big.height + side) // 2))
         plates.append((big.resize((2160, 2160), Image.LANCZOS), MOVES[s.get("move", "in")], [min(1.0, max(0.0, float(v))) for v in (s.get("at") or (0.5, 0.5))[:2]]))
     enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(FPS), "-i", "-", "-an",
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", "6M", "-bufsize", "9M", "-pix_fmt", "yuv420p", "-threads", "2", "-video_track_timescale", "15360", out + ".part.mp4"], stdin=subprocess.PIPE)
@@ -388,6 +407,12 @@ def make(folder, silent=False):
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", "%.3f" % (sum(frames) / FPS), out])
     run(["-i", out, "-vf", "scale=480:854", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", os.path.join(folder, "small.mp4")])
     run(["-ss", "0.7", "-i", out, "-frames:v", "1", "-vf", "scale=720:1280", "-q:v", "4", os.path.join(folder, "cover.jpg")])
+    middle, start = [], 0
+    for r, long in zip(plan["scenes"], frames):
+        count = len(shots_of(r))
+        middle += [start + long * (2 * k + 1) // (2 * count) for k in range(count)]
+        start += long
+    run(["-i", out, "-vf", "select='%s',scale=300:-2,tile=5x%d:padding=6:color=gray" % ("+".join("eq(n,%d)" % f for f in middle), -(-len(middle) // 5)), "-frames:v", "1", "-q:v", "3", os.path.join(folder, "shots.jpg")])
     if os.path.getsize(out) > FILE_MAX:
         raise Stop("영상이 너무 큽니다(%.1fMB)." % (os.path.getsize(out) / 1048576))
     with open(os.path.join(folder, "shorts.json"), "w", encoding="utf-8") as fh:

@@ -40,7 +40,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
-import make_set_intro  # noqa: E402
 import precise_how  # noqa: E402
 import speedgo_batch_apply as sba  # noqa: E402
 import speedgo_mybox_edit as sme  # noqa: E402
@@ -53,7 +52,7 @@ ME = "python3 scripts/precise_run.py"
 EXIT_OK, EXIT_USAGE, EXIT_NETWORK, EXIT_AUTH, EXIT_BAD, EXIT_WAIT, EXIT_AGAIN = 0, 2, 3, 4, 5, 10, 14
 PARTS = {"cands": "추가 상품 후보 고르기", "naming": "상품명", "photo": "대표이미지", "attrs": "속성", "extra": "추가 이미지", "shorts": "쇼츠", "intro": "세트 소개"}
 FILES = {"cands": ("cands.json",), "naming": ("names.json",), "photo": ("photo.jpg",), "attrs": ("attrs.json",), "extra": ("extra1.jpg", "extra2.jpg", "extra3.jpg", "extra4.jpg"),
-         "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg", "intro.json")}
+         "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg",)}
 NEED = {"extra": ("extra1.jpg",)}                  # 이것만 있으면 올릴 수 있다 — 나머지는 있는 만큼
 SENT = ".sent.json"                                # 이 폴더의 결과는 이미 앱에 올렸다
 SHORTS_KEEP = 14 * 86400
@@ -466,11 +465,6 @@ def put(run, no, part, check=None, failed="", gift="") -> str:
             told = read_json(files[2]) or {}
             body.update(files=[upload(run, files[0])], cover=upload(run, files[1]), small=upload(run, files[3]), title=told.get("title", ""), color=told.get("color", ""), font_missed=told.get("font_missed", ""))
         else:
-            if part == "intro":
-                try:
-                    body["text"] = make_set_intro.checked(read_json(files[1]))
-                except make_set_intro.Stop as exc:
-                    raise Halt(EXIT_USAGE, str(exc)) from None
             body["files"] = [upload(run, files[0])]
         if part == "photo":
             body["check"] = {k: v == "ok" for k, v in check.items()}
@@ -519,7 +513,8 @@ def rule(run, job, biz) -> None:
         return
     run.call("POST", "api/gift/pick", {
         **body, "supplier_id": job["supplier_id"], "precise": True, "supply_price": job["price"], "gift_item_no": gift["item_no"], "gift_title": gift["title"],
-        "gift_price": gift["price"], "gift_thumb": gift["thumb"], "why": gift["why"], "gift_opt_code": gift.get("opt_code", ""), "gift_opt_name": gift.get("opt_name", "")})
+        "gift_price": gift["price"], "gift_thumb": gift["thumb"], "why": gift["why"], "gift_opt_code": gift.get("opt_code", ""), "gift_opt_name": gift.get("opt_name", ""),
+        "gift_opt_count": gift.get("opt_count") or 0})
 
 
 def names(run, job, item) -> dict:
@@ -565,12 +560,11 @@ def save(run, no, item, apply) -> str:
         opts, note = sme.coupang_fill(html, rows)
         pics = (job["extra"].get("files") or [])[:4] if job["extra"]["state"] == "ready" else []
         extra = [ed.upload_extra(no, fetch(run, job, "extra", f)) for f in pics] if apply else []
-        body, image = INTRO_RE.sub("", make_set_intro.BLOCK_RE.sub("", old)), None   # 앞서 저장한 소개가 이미 있다 — 둘이 되지 않게
+        body, image = INTRO_RE.sub("", old), None   # 앞서 저장하다 끊겼으면 배너가 이미 있다 — 두 장이 되지 않게
         if apply and not job["bare"]:
             image = ed.upload_thumb(no, fetch(run, job, "photo"))
             if job["intro"].get("file"):
-                top, end = make_set_intro.blocks(job["intro"].get("text"), ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT)
-                body = top + body + end
+                body = '<p style="text-align:center"><img src="%s" alt="%s"></p>\n' % (ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT) + body
         res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=plan["category"], content=body if body != old else None, image_url=image, extra=extra or None, overrides=opts),
                       confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no, *sme.EXTRA_FIELDS, *opts})
         if not apply:
