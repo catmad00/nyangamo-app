@@ -493,7 +493,7 @@ def precise_send_ok():
 
 @app.post("/api/precise/send")
 def precise_send():
-    """{id, item_nos?} — 묶음 하나를 보내기 시작한다(피클만) → {batches:[{item_nos, group}], held:[{label, why}] 빼고 보내는 마켓, recheck:[..]}. item_nos 를 주면 그 상품만.
+    """{id, item_nos?, without?:[마켓]} — 묶음 하나를 보내기 시작한다(피클만) → {batches:[{item_nos, group}], held:[{label, why}] 빼고 보내는 마켓, recheck:[..]}. item_nos 를 주면 그 상품만, without 은 이번에 보내지 않을 마켓.
     이미 간 마켓은 뺀다. 그래서 상품마다 남은 마켓이 다르면 batches 가 나뉜다. recheck = 앞서 보냈는데 결과를 못 받은 상품 — 스피드고 전송 목록을 보고 결과부터 올린다."""
     def write(conn, x_user, via_token, data):
         if not via_token:
@@ -515,7 +515,11 @@ def precise_send():
         only = data.get("item_nos")
         if only is not None and not (isinstance(only, list) and only and set(map(str, only)) <= {i["item_no"] for i in g["items"]}):
             return _precise_bad("이 묶음에 없는 상품이에요.", "NOT_FOUND", 404)
-        report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"]], {}, [], []
+        without = data.get("without") or []
+        if not isinstance(without, list) or not all(isinstance(m, str) and m in SEND_LABELS for m in without):      # 못 알아들은 마켓을 그냥 보내지 않는다
+            return _precise_bad("빼고 보낼 마켓을 읽지 못했습니다: %s 중에서." % "·".join(SEND_LABELS))
+        g["held"] += [{**m, "why": "이번에는 빼고 보냈어요"} for m in g["markets"] if m["market"] in without]
+        report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"] if m["market"] not in without], {}, [], []
         for d in docs:
             item = next((i for i in g["items"] if i["item_no"] == d["item_no"]), None)
             if not item or not item["ask"] or only and d["item_no"] not in map(str, only):      # 회원이 아직 보내라고 하지 않았다

@@ -254,9 +254,11 @@ def _precise_set(doc):
 
 
 def _precise_key(doc):
-    """마이박스에 저장되는 것의 표 — 저장한 뒤에 그림이나 상품명이 바뀌면 달라진다."""
+    """마이박스에 저장되는 것의 표 — 저장한 뒤에 그림·상품명·추가 이미지·쿠팡 옵션정보가 바뀌면 달라져 다시 저장한다."""
     name = doc["naming"].get("name")
-    return "|".join([doc["photo"].get("file") or "", doc["intro"].get("file") or "", (doc["gift"] or {}).get("item_no", ""), str(doc["count"]["n"])] + ([name] if name else []))
+    more = [doc["extra"].get("files") or [], [[r.get("name"), r.get("value")] for r in doc["attrs"].get("rows") or [] if r.get("market") == "coupang"]]
+    return "|".join([doc["photo"].get("file") or "", doc["intro"].get("file") or "", (doc["gift"] or {}).get("item_no", ""), str(doc["count"]["n"])] + ([name] if name else [])
+                    + ([hashlib.sha256(json.dumps(more, ensure_ascii=False).encode()).hexdigest()[:16]] if any(more) else []))
 
 
 def _precise_todo(doc, prefs):

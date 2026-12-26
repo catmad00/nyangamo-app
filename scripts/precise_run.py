@@ -598,12 +598,12 @@ def filled(run, a) -> str:
 
 
 # ---- 보내기 ----------------------------------------------------------------
-def send(run, gid, only=None) -> str:
-    """only = 이 상품번호들만(없으면 묶음에서 보낼 것 모두)."""
+def send(run, gid, only=None, without=None) -> str:
+    """only = 이 상품번호들만(없으면 묶음에서 보낼 것 모두) · without = 이번에 보내지 않을 마켓."""
     for b in run.batches():
         return "앞 묶음이 아직 끝나지 않았습니다.\n" + batch_text(run, b)
     run.account()
-    got = run.call("POST", "api/precise/send", {"id": gid, **({"item_nos": only} if only else {})})
+    got = run.call("POST", "api/precise/send", {"id": gid, **({"item_nos": only} if only else {}), **({"without": without} if without else {})})
     stamp = "%d" % (run.clock() * 1000)
     for i, b in enumerate(got["batches"], 1):
         run.keep({"id": "%s-%d" % (stamp, i), "item_nos": b["item_nos"], "group": b["group"], "tries": 0})
@@ -720,6 +720,7 @@ def _parser():
     p = sub.add_parser("send")
     p.add_argument("--id", required=True)
     p.add_argument("--item-no", action="append")
+    p.add_argument("--without", action="append")
     p = sub.add_parser("window")
     p.add_argument("--batch", required=True)
     p.add_argument("--pick", action="store_true")
@@ -771,7 +772,7 @@ def command(run, a) -> str:
         if a.cmd == "save":
             return save(run, a.item_no, _load(a.file) if a.file else None, a.apply)
         if a.cmd == "send":
-            return send(run, a.id, a.item_no)
+            return send(run, a.id, a.item_no, a.without)
         if a.cmd == "press":
             return press(run, a.batch, _load(a.window))
         return sent(run, a.batch, [n for n in (a.nos or "").split(",") if n], _load(a.file) if a.file else None, a.not_sent)
