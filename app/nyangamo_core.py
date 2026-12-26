@@ -21,8 +21,8 @@ API_BASE = os.environ.get("NYANGAMO_API_BASE") or ""
 if not re.match(r"https://catmad\.kr/", API_BASE):      # 토큰을 보내는 곳
     API_BASE = "https://catmad.kr/pickle-api.php"
 API_V = 1
-VERSION = "0.1.12"        # 회원에게 보이는 버전 — 여기 한 곳. 재배포할 때마다 끝자리를 하나 올린다(0.1 → 0.1.1 → … 0.1.9 → 0.1.10 · 큰 기능을 열 때 0.2 · 정식 1.0)(안 올리면 repo_sync.py release 가 멈춘다)
-BUILD = "a7ae942e978c"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
+VERSION = "0.1.13"        # 회원에게 보이는 버전 — 여기 한 곳. 재배포할 때마다 끝자리를 하나 올린다(0.1 → 0.1.1 → … 0.1.9 → 0.1.10 · 큰 기능을 열 때 0.2 · 정식 1.0)(안 올리면 repo_sync.py release 가 멈춘다)
+BUILD = "69400bd2bab0"          # 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py) — 개발 사본은 dev
 UPDATE_URL = os.environ.get("NYANGAMO_UPDATE_URL", "https://catmad.kr/nyangamo/latest.json")
 VERIFY_URL = "https://catmad.kr/pickle-login.php"
 
@@ -356,6 +356,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     precise_add      INTEGER NOT NULL DEFAULT 1000,
     min_margin       INTEGER NOT NULL DEFAULT 25,
     margin_cap       INTEGER NOT NULL DEFAULT 200000,
+    gift_pct         INTEGER NOT NULL DEFAULT 30,
     nyang_price      INTEGER NOT NULL DEFAULT 1,
     -- margin_set 0 = 최소 마진이 생기기 전부터 쓰던 회원, 아직 직접 저장하지 않음(settings_view 의 old_way)
     margin_set       INTEGER NOT NULL DEFAULT 1,
@@ -778,6 +779,7 @@ def migrate(conn):
                       ("min_margin", "INTEGER NOT NULL DEFAULT 20"),
                       ("nyang_price", "INTEGER NOT NULL DEFAULT 0"),
                       ("margin_cap", "INTEGER NOT NULL DEFAULT 200000"),
+                      ("gift_pct", "INTEGER NOT NULL DEFAULT 30"),
                       ("margin_set", "INTEGER NOT NULL DEFAULT 0"),
                       ("nyang_asked", "INTEGER NOT NULL DEFAULT 0")):
         if set_cols and name not in set_cols:

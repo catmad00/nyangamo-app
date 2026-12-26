@@ -561,7 +561,8 @@ def schedule_run_report():
 #   예전에 자동 전송만 켜 둔 회원은 다시 켤 때까지 지금처럼 남겨 둔다(모르는 새 전송되지 않게)
 # gift_photo_size · gift_photo_pos · gift_photo_theme: 대표이미지에 얹는 추가 상품 사진의 크기·자리·테마 — scripts/make_thumb_gift.py 가 쓴다
 # strip_supplier_top_banner: 공급사 상세 맨 위의 홍보 그림 빼기(기본 켬) — scripts/detail_top.py 가 읽는다
-# min_margin: 최소 마진(%) — 수수료·배송비·상품값·추가 상품 값을 모두 뺀 실제 남는 돈. 추가 상품 값의 한도는 기본도 정밀도 이것 하나로 정한다(nyangamo_gift.py)
+# min_margin: 최소 마진(%) — 수수료·배송비·상품값·추가 상품 값을 모두 뺀 실제 남는 돈. 추가 상품은 이만큼이 남는 안에서만 붙는다(nyangamo_gift.py:pair_cap)
+# gift_pct: 추가 상품 한도(%) — 새로 고르는 추가 상품의 공급가는 본품 공급가의 이 비율 안(기본·정밀 공통, 금액 상한 GIFT_WON_MAX)
 # old_way(보내기만): 🔴 최소 마진을 직접 저장한 회원 = 새 방식 전부 · 이 설정이 생기기 전부터 쓰던 회원이 아직 저장하지 않았으면 = 기본모드는 예전 판 그대로
 #   (추가 상품의 한도 = 판매가 비율·최대 금액, 세트 안에서 고르기, 서버의 값을 바꾸지 않기, 전송도 예전 순서). 새 회원은 처음부터 새 방식
 # margin_cap: 비싼 상품 마진 한도(원) — 남길 돈은 최소 마진 %와 이 값 중 작은 쪽
@@ -587,10 +588,11 @@ SETTINGS_DEFAULTS = {"use_flow": True,
                      "banner_style": "ai_auto", "banner_font": "Pretendard",
                      "banner_color": "auto", "auto_send": False, "gift_auto_send": False, "strip_supplier_top_banner": True,
                      "gift_photo_size": "large", "gift_photo_pos": "tr", "gift_photo_theme": "basic", "name_prompt_id": "",
-                     "min_margin": 25, "margin_cap": 200000, "nyang_price": True}
+                     "min_margin": 25, "margin_cap": 200000, "gift_pct": 30, "nyang_price": True}
 PRECISE_SHOW = os.environ.get("NYANGAMO_PRECISE") != "0"      # 정밀모드 칸(0 = 숨김) · 마켓 전송은 서버 스위치로도 끌 수 있다
 MARGIN_RANGE = (5, 40)
 MARGIN_CAPS = (50000, 1000000, 10000)      # 가장 작은 값 · 가장 큰 값 · 단위
+GIFT_PCTS = (5, 50)
 NAME_PROMPT_RE = re.compile(r"^(?:[A-Za-z0-9_.-]{1,64})?$")      # 냥허브 프롬프트 id(nyangamo_sets PROMPT_ID_RE 와 같은 모양) · '' = 기본
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # 강조색 «auto» = AI 가 상품마다 아래 팔레트에서 이름 하나를 고른다(지침 §5 표 · index.html BANNER_PALETTE 와 같은 값).
@@ -649,6 +651,7 @@ SETTINGS_FIELDS = {
                        "상품명 프롬프트를 목록에서 골라 주세요."),
     "min_margin": (lambda v: _between(v, *MARGIN_RANGE), "최소 마진은 5~40% 입니다."),
     "margin_cap": (lambda v: _between(v, *MARGIN_CAPS), "비싼 상품 마진 한도는 5만~100만 원, 1만 원 단위입니다."),
+    "gift_pct": (lambda v: _between(v, *GIFT_PCTS), "추가 상품 한도는 5~50% 입니다."),
     "nyang_price": (_bool_or_none, "냥아모 권장가격은 켜기/끄기(true/false)입니다."),
 }
 
@@ -732,7 +735,7 @@ def settings_save():
             conn.execute("UPDATE app_settings SET nyang_asked=1 WHERE x_user=?", (x_user,))
         if "min_margin" in values or values.get("nyang_price"):     # 권장가격은 최소 마진으로 셈한다 — 켜는 것도 정한 것이다
             conn.execute("UPDATE app_settings SET margin_set=1 WHERE x_user=?", (x_user,))
-        if {"min_margin", "margin_cap", "nyang_price"} & set(values):       # 한도가 바뀌면 «줄 만한 것 없음»도 다시 본다(묶음배송 불가는 그대로)
+        if {"min_margin", "margin_cap", "gift_pct", "nyang_price"} & set(values):       # 한도가 바뀌면 «줄 만한 것 없음»도 다시 본다(묶음배송 불가는 그대로)
             conn.execute("DELETE FROM gift_fit WHERE x_user=? AND kind='none'", (x_user,))
             conn.execute("DELETE FROM gift_cache WHERE x_user=? AND cache_key='settings'", (x_user,))      # 다음에 설정을 읽을 때 서버에도 적는다
         conn.commit()

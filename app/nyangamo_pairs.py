@@ -1,4 +1,4 @@
-# nyangamo_pairs.py — app.py 조각: 짝 찾기 — 기본 세트와 정밀모드가 같은 목록·같은 판정을 쓴다(다른 것은 보내는 템플릿뿐 — 한도는 둘 다 최소 마진).
+# nyangamo_pairs.py — app.py 조각: 짝 찾기 — 기본 세트와 정밀모드가 같은 목록·같은 판정을 쓴다(다른 것은 보내는 템플릿뿐 — 한도는 둘 다 pair_cap).
 # 메인 상품마다 같은 공급사의 추가 상품 전체에서 어울리는 것을 고른다. 고르는 일은 피클(scripts/pair_find.py), 여기는 목록·상한·결과 저장만.
 # 한 번 매긴 결과는 pair_marks 에 남겨 다시 매기지 않는다 — 메인 상품의 이름이나 값이 바뀌었을 때만 다시.
 # ⛔ 추가 상품 목록에는 옵션·재고가 없다 — 고른 짝만 pairs/check 로 도매매 상세를 본다.
@@ -37,10 +37,11 @@ def _pair_limits(conn, x_user, kind, biz_id):
 
 
 def _pair_mark_ok(look, mark, main):
-    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 짝이 지금 한도 안이다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘었으면 다시 찾는다)."""
+    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 정해 둔 짝이 아직 최소 마진을 남긴다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘었으면 다시 찾는다)."""
     if not mark or (mark.get("title"), mark.get("price")) != (main["title"], main["price"]):
         return None
-    picks = [p for p in mark.get("picks") or [] if main["floor"] <= p["price"] and gift_cost(look, main["item_no"], p["item_no"], p["price"]) <= main["cap"]]
+    room = pair_room(look, main["price"], main["item_no"])
+    picks = [p for p in mark.get("picks") or [] if main["floor"] <= p["price"] and gift_cost(look, main["item_no"], p["item_no"], p["price"]) <= room]
     return dict(mark, picks=picks) if picks or not mark.get("picks") and main["cap"] <= mark.get("cap", main["cap"]) else None
 
 
@@ -95,7 +96,7 @@ def pairs_mains():
         seen = collections.Counter(m.get("queue_id") for m in _pair_marks(conn, x_user, kind).values())      # 공급사마다 매겨 본 메인 상품 수 — 덜 본 공급사부터 보게
         rows = [dict({k: c[k] for k in ("item_no", "title", "price", "thumb", "queue_id", "rank")}, **limits(c["price"], c["item_no"])) for c in got["rows"]("mains") if c["item_no"] not in used]
         marks = _pair_marks(conn, x_user, kind, {r["item_no"] for r in rows})
-        look = margin_look(conn, x_user)
+        look = _precise_look(conn, x_user)
         for r in rows:
             r["mark"] = _pair_mark_ok(look, marks.get(r["item_no"]), r)
         return jsonify(ok=True, has_more=bool(got["res"].get("has_more")), mains=rows, suppliers=_precise_list(got["res"], "suppliers", lambda s: {

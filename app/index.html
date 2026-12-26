@@ -2172,6 +2172,11 @@
           <input id="fCap" aria-labelledby="fCapLbl" type="number" inputmode="numeric" min="5" max="100" step="1">
           <span class="unit w">만 원</span>
         </div>
+        <div class="field">
+          <span class="lbl2" id="fGiftPctLbl">추가 상품 한도<b class="fsay" id="fGiftPctSay" role="status" hidden></b><span>본품 공급가의 이만큼까지만 붙여요 · 최대 1만 원</span></span>
+          <input id="fGiftPct" aria-labelledby="fGiftPctLbl" type="number" inputmode="numeric" min="5" max="50" step="1">
+          <span class="unit">%</span>
+        </div>
       </div>
       <!-- 냥허브에 저장된다 — 못 읽는 서버면 숨긴다 -->
       <div class="card" id="fltBox" hidden>
@@ -3197,7 +3202,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "a7ae942e978c";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "69400bd2bab0";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3730,7 +3735,7 @@
   var LOCK_IDS = ("tplAhead bizMore bizSync bizSyncNow bizFill loopOn loopGoal loopStart loopAsk booksMove booksKeep advRun runNext planYes advGo runLink topRun bizRun liveStop stopGo cleanOn cleanAgree cleanAskYes cleanNow"
     + " curSend curMissGo curDel curDelYes sendPrompt curpRgName curpRgThumb curpRgBanner curpRgAll curpBnrGo"
     + " queueStartClear qaYes gpClear buyBtn buyGo invInput invGo"
-    + " fFlow fBannerStyle fBannerFont fBannerOwn fBannerAuto fBannerColorReset fTopStrip fAutoSend fMargin fCap fNyang nyangYes nyangNo pExtra pShorts pIntro pAttrs"
+    + " fFlow fBannerStyle fBannerFont fBannerOwn fBannerAuto fBannerColorReset fTopStrip fAutoSend fMargin fCap fGiftPct fNyang nyangYes nyangNo pExtra pShorts pIntro pAttrs"
     + " spPhone spPhoneUse spAs setupRefresh setupStart guideAsk guideKey guideRun guideGo guideSkip flowAsk keyPull ordGo ordAuto ordPw ordUndo"
     + " cMode cPct cMax cCount cAuto cleanSave").split(" ");
   // 스스로 aria-disabled 를 정하는 링크 — 그리는 함수가 setOff 로 잠금까지 함께 본다
@@ -8481,7 +8486,7 @@
   var CSET_DEFAULT = { banner_style: "ai_auto",
     banner_font: "Pretendard", banner_color: "auto", auto_send: false, gift_auto_send: false, strip_supplier_top_banner: true,
     gift_photo_size: "large", gift_photo_pos: "tr", gift_photo_theme: "basic", name_prompt_id: "",
-    min_margin: 25, margin_cap: 200000, nyang_price: false, nyang_ask: false, old_way: false, precise_show: false, order_key_show: false };      // precise_show 는 서버가 정한다(미리보기에서만 true)
+    min_margin: 25, margin_cap: 200000, gift_pct: 30, nyang_price: false, nyang_ask: false, old_way: false, precise_show: false, order_key_show: false };      // precise_show 는 서버가 정한다(미리보기에서만 true)
   // 추가 상품 사진 모양 — 1000px 그림 기준, scripts/make_thumb_gift.py 와 같은 값(시험이 지킨다). themes = 모양 · 테두리 두께 · 테두리 색 · «+» 바탕
   var GIFT_PHOTO = {"unit": 310, "margin": 34, "plus": 46, "inset": 26, "corner": 0.16,
     "sizes": {"normal": 310, "large": 380, "xlarge": 450},
@@ -8513,7 +8518,7 @@
   // 칸 → 그 칸이 바꾸는 값
   var CSET_FIELDS = { fTopStrip: ["strip_supplier_top_banner"],
     fAutoSend: ["auto_send"], fBannerStyle: ["banner_style", "banner_font"], fBannerColor: ["banner_color"],
-    fGiftPhoto: ["gift_photo_size", "gift_photo_pos", "gift_photo_theme"], fMargin: ["min_margin"], fCap: ["margin_cap"], fNyang: ["nyang_price"] };
+    fGiftPhoto: ["gift_photo_size", "gift_photo_pos", "gift_photo_theme"], fMargin: ["min_margin"], fCap: ["margin_cap"], fGiftPct: ["gift_pct"], fNyang: ["nyang_price"] };
   // 초기 데이터는 오래됐거나 기본값일 수 있다 — 이번에 서버에서 확인(sure)하기 전에는 켜짐·꺼짐을 말하지 않는다
   var csetRead = { at: 0, sure: false, failed: false };
   function csetDoubt() { return csetRead.sure ? "" : csetRead.failed ? "저장된 값을 확인하지 못했어요" : "저장된 값 확인 중…"; }
@@ -8883,11 +8888,11 @@
     if ("use_flow" in body) { flow.saved = body.use_flow; synced.set(LS.useFlow, flow.saved ? "1" : "0"); }
     else if (!mine("cset", "fFlow")) flowAdopt(data);
     initSheetValues();
-    if ("min_margin" in body || "nyang_price" in body || "margin_cap" in body) loadGiftSettings();       // 한도 예는 서버가 셈한다
+    if ("min_margin" in body || "nyang_price" in body || "margin_cap" in body || "gift_pct" in body) loadGiftSettings();       // 한도 예는 서버가 셈한다
   }
 
   // 숫자 칸 — 칸 · 값 이름 · 최소 · 최대 · 곱(만 원) · 틀렸을 때 안내
-  var NUMS = [["fMargin", "min_margin", 5, 40, 1, "5~40%로 넣어 주세요"], ["fCap", "margin_cap", 5, 100, 10000, "5만~100만 원으로 넣어 주세요"]];
+  var NUMS = [["fMargin", "min_margin", 5, 40, 1, "5~40%로 넣어 주세요"], ["fCap", "margin_cap", 5, 100, 10000, "5만~100만 원으로 넣어 주세요"], ["fGiftPct", "gift_pct", 5, 50, 1, "5~50%로 넣어 주세요"]];
 
   // 상품명 프롬프트 — 서버 값이 있으면 그것을 따르고, 없는데 기기에만 고른 값이 있으면(이 칸이 생기기 전 고른 것) 서버로 한 번 올린다
   function adoptPromptId() {
@@ -10875,7 +10880,7 @@
     });
   }
 
-  // ---------- 상품결합 설정 — 켜기/끄기는 서버 gift_global, 추가 상품 값의 한도는 «최소 마진»(앱 설정) 하나로 서버가 셈한다 ----------
+  // ---------- 상품결합 설정 — 켜기/끄기는 서버 gift_global, 추가 상품 값의 한도(최소 마진 · 본품의 %)는 서버가 셈한다 ----------
   /** 정밀 전송에 쓸 템플릿 중 아직 없는 것이 있으면 한 줄로 권한다 — 안 눌러도 보내기 직전에 만들고 확인한다 */
   function loadAhead() {
     if (!cset.precise_show || !cset.nyang_price) { $("tplAhead").hidden = true; return; }
@@ -10920,7 +10925,7 @@
       box.appendChild(tr);
     });
     $("gsLow").textContent = "배송비 " + won(m.ship) + " · 수수료 " + m.fee_pct + "%로 셈한 예예요";
-    $("gsBase").textContent = "판매가에서 공급가, 추가 상품, 배송비, 수수료를 빼면 남는 돈이에요. " + (m.market ? m.market + " 판매가 예이고, " : "") + "추가 상품 최대는 보내는 마켓 모두에서 최소 마진이 남는 금액이에요. 실제로는 그 상품의 배송비로 셈해요. 광고비와 반품은 넣지 않았어요."
+    $("gsBase").textContent = "판매가에서 공급가, 추가 상품, 배송비, 수수료를 빼면 남는 돈이에요. " + (m.market ? m.market + " 판매가 예이고, " : "") + "추가 상품 최대는 보내는 마켓 모두에서 최소 마진이 남고, 공급가의 " + cset.gift_pct + "%와 1만 원을 넘지 않는 금액이에요. 실제로는 그 상품의 배송비로 셈해요. 광고비와 반품은 넣지 않았어요."
       + (m.guess ? " 템플릿 값을 다 읽지 못해 일부는 어림이에요." : "");
   }
   // 전부터 쓰던 회원에게 권장가격을 한 번만 묻는다 — 무엇이든 답하면 서버가 다시 묻지 않게 한다. 다른 창이 떠 있으면 다음에
@@ -12873,7 +12878,7 @@
   $("stopScrim").addEventListener("click", closeStop);
   $("setupClose").addEventListener("click", closeSetup);
   $("setupScrim").addEventListener("click", closeSetup);
-  [["contact", ["spPhone", "spAs"]], ["filter", ["fltMin", "fltMax"]], ["cset", ["fMargin", "fCap"]]].forEach(function (g) {
+  [["contact", ["spPhone", "spAs"]], ["filter", ["fltMin", "fltMax"]], ["cset", ["fMargin", "fCap", "fGiftPct"]]].forEach(function (g) {
     g[1].forEach(function (id) {
       $(id).addEventListener("input", function () { autosave(g[0], id, true); });
       $(id).addEventListener("change", function () { autosave(g[0], id); });

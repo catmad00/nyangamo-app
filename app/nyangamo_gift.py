@@ -55,7 +55,7 @@ def gift_prompt_lines(items):
 
 
 # ---------- 상품결합 설정(서버 features.gift_global) — 켜기/끄기만 서버에 둔다 ----------
-#   추가 상품 값의 한도는 «최소 마진» 하나로 정한다(아래). 서버도 자기 식(비율·최대 금액)으로 한 번 더 거르므로, 최대 금액은 한 번 끝까지 열어 두고
+#   추가 상품 값의 한도는 앱이 정한다(아래 pair_cap — 최소 마진과 회원의 «추가 상품 한도 %»). 서버도 자기 식(비율·최대 금액)으로 한 번 더 거르므로, 최대 금액은 한 번 끝까지 열어 두고
 #   한도는 add_price 칸에 실어 보낸다 — 서버의 상한 = min(최대 금액, max(add_price, 판매가 × 비율)).
 GIFT_GLOBAL_FEATURE = ("gift_global",)
 FEATURE_WAIT["gift_global"] = "상품결합 설정은 서버 배포 대기 중입니다."
@@ -122,6 +122,7 @@ def gift_old_top(conn, x_user):
 # ---------- 상품의 판매가 — 셈은 nyangamo_price.py 한 곳. 여기는 회원의 설정·마켓·배송비를 모아 넘기기만 한다 ----------
 SHIP_KEEP = 30 * 86400               # 초 — 알아낸 배송비를 쓰는 기간
 MARGIN_EXAMPLES = (5000, 10000, 20000, 30000, 50000)
+GIFT_WON_MAX = 10000                 # 원 — 본품이 비싸도 추가 상품은 여기까지(회원이 바꾸지 않는다)
 GIFT_ROOM_UNIT = 100                 # 화면에 보이는 사은품 한도는 이 아래를 버린다(올리면 정한 마진이 깨진다)
 GIFT_ASK_MAX = 60                    # 한 번에 물어보는 공급가 수
 STEP_RE = re.compile(r"^nyang-(t\d\d|cap\+?|floor\+?)-(\d{1,2})-(\d{5,7})$")      # 판매가 단계 번호 — 단계·최소 마진·한도. 이것만으로 마켓마다의 템플릿 값이 정해진다
@@ -186,10 +187,22 @@ def price_lean(got):
     return min(((m, r) for m, r in got["rows"].items() if m not in got["skip"]), key=lambda x: x[1]["left_pct"])
 
 
-def pair_cap(look, supply, item_no=""):
-    """추가 상품에 쓸 수 있는 가장 큰 금액(원) — 0 이면 붙이지 않는다."""
+def pair_room(look, supply, item_no=""):
+    """최소 마진이 남는 가장 큰 금액(원) — 이미 정한 짝은 여기까지 그대로 둔다."""
     room = price_of(look, supply, 0, item_no)["gift_room"]
     return min(room, look["gift_top"]) if "gift_top" in look else room
+
+
+def pair_cap(look, supply, item_no=""):
+    """새로 고르는 추가 상품의 한도(원) — 최소 마진이 남고, 본품 공급가의 gift_pct% 와 GIFT_WON_MAX 안. 0 이면 붙이지 않는다."""
+    return min(pair_room(look, supply, item_no), supply * look["gift_pct"] // 100, GIFT_WON_MAX)
+
+
+def pair_kept(conn, x_user, item_no, gift_no):
+    """전에 정해 둔 짝인가 — 한도를 낮춰도 바꾸지 않는다(가공 기록 · 정밀 상품 · 매겨 둔 짝)."""
+    return any(p.get("item_no") == gift_no for kind in PAIR_KINDS for p in _pair_marks(conn, x_user, kind, {item_no}).get(item_no, {}).get("picks") or []) \
+        or any((d["gift"] or {}).get("item_no") == gift_no for d in _precise_docs(conn, x_user) if d["item_no"] == item_no) \
+        or conn.execute("SELECT 1 FROM curation_logs WHERE x_user=? AND item_no=? AND gift_enabled=1 AND gift_item_no=?", (x_user, item_no, gift_no)).fetchone() is not None
 
 
 def pair_paid(look):
@@ -635,8 +648,7 @@ def gift_candidates():
             fit = [i for i in items if i.get("price") is not None and gift_cost(look, item_no, i["item_no"], i["price"]) <= cap]
             extra = {"cap": {"price": cap, "keep": look["min_margin"]}} | ({"in_block": in_block} if in_block else {})
             if not fit:
-                extra["why"] = ("price 최소 마진 %d%%를 남기면 %s원까지 — 그 안에 든 것이 없음" % (look["min_margin"], "{:,}".format(cap))) if items or not cap \
-                    else none_why
+                extra["why"] = "no_room 마진 부족" if not cap else "price %s원 안에 든 추가 상품이 없음" % "{:,}".format(cap) if items else none_why
             items = fit
         lines = gift_prompt_lines(items)
         if items and not lines:
@@ -706,12 +718,12 @@ def gift_pick():
         if precise and not supply:
             return jsonify(ok=False, code="BAD_REQUEST", error="정밀모드는 본품 공급가가 필요합니다."), 400
         old = look["old_way"] and not precise
-        cap = pair_cap(look, supply, item_no) if supply and not old else None
+        cap = (pair_room if pair_kept(conn, x_user, item_no, gift_no) else pair_cap)(look, supply, item_no) if supply and not old else None
         gift_won = _gift_price(data.get("gift_price"))
         if cap is not None and (cap <= 0 or gift_won is not None and gift_cost(look, item_no, gift_no, gift_won) > cap):
             _gift_no_room(conn, x_user, biz_id, item_no)
-            return jsonify(ok=False, code="NO_ROOM", cap=cap, error="최소 마진 %d%%를 남기면 %s 이 추가 상품은 붙이지 않아요."
-                           % (look["min_margin"], "추가 상품에 쓸 돈이 없어" if cap <= 0 else "%s원까지라" % "{:,}".format(cap))), 409
+            return jsonify(ok=False, code="NO_ROOM", cap=cap, error="정한 한도를 지키면 %s 이 추가 상품은 붙이지 않아요."
+                           % ("추가 상품에 쓸 돈이 없어" if cap <= 0 else "%s원까지라" % "{:,}".format(cap))), 409
         if not via_token and not rate_ok(conn, x_user, "gift_pick", 30, 60):
             return jsonify(ok=False, code="RATE_LIMITED", error="잠시 뒤에 다시 해 주세요."), 429
         if gift_no in set_work_nos(conn, x_user):
