@@ -28,6 +28,10 @@
     python scripts/speedgo_cleanup.py count
     python scripts/speedgo_cleanup.py run --plan plan.json            # 미리보기(대상 수만)
     python scripts/speedgo_cleanup.py run --plan - --apply < plan.json  # 실제 삭제
+    python scripts/speedgo_cleanup.py run --plan plan.json --only coupang     # 그 마켓의 오래된(주문이력 없음) 상품만 — 판매중지·전송실패와 다른 마켓은 건드리지 않는다
+    python scripts/speedgo_cleanup.py unblock --item-no 번호,번호 --market gmkt,iac [--apply]
+        # 다시 보내기 전에 — 그 상품의 «전송실패» 줄만 치운다. 이 줄이 남아 있으면 새로 보내도 «이미 등록된 상품입니다»로 거절된다.
+        # 올라가 있는(SUCCESS) 상품은 지우지 않고 live 로 알린다 — 그 마켓에는 다시 보내지 않는다.
   plan = {mode:'ratio'|'count', pct, max, count, markets:{smartstore:{on,limit}, …}}
 
 지키는 선
@@ -328,6 +332,29 @@ class Cleaner(Speedgo):
             raise SpeedgoError(EXIT_NETWORK, f"HTTP {r.status_code}")
 
 
+def unblock(sg: Cleaner, market: str, nos: list, apply: bool) -> dict:
+    """이 상품들의 전송실패 줄만 치운다 → {cleared 치운(미리보기면 치울) 번호, live 이미 올라가 있는 번호}."""
+    def rows(status):
+        html = sg.send_list(status, market, "", SWEEP_PAGE_LIMIT, item_nos=nos)
+        ids = parse_item_nos(html)
+        if parse_total(html) is None or set(ids) - set(nos):          # 거르기가 풀린 목록을 믿고 지우지 않는다
+            raise SpeedgoError(EXIT_PARTIAL, "이 상품만 거른 목록을 읽지 못함")
+        return html, ids
+    live = [n for n in nos if n in rows("SUCCESS")[1]]
+    html, ids = rows("ERROR")
+    ids = [n for n in nos if n in ids and n not in live]
+    if apply and ids:
+        form = del_form(html, ids, market)
+        if form is None:
+            raise SpeedgoError(EXIT_PARTIAL, "itemGo 폼 없음")
+        sg.pause()
+        sg.post_delete(form)
+        sg.pause()
+        if set(ids) & set(rows("ERROR")[1]):
+            raise SpeedgoError(EXIT_PARTIAL, "전송실패 줄이 그대로 남아 있음")
+    return {"cleared": ids, "live": live}
+
+
 # ---- 단계 ---------------------------------------------------------------------
 def sweep(sg: Cleaner, status: str, order_search: str, market: str, apply: bool,
           deadline: Deadline | None = None) -> int:
@@ -535,8 +562,8 @@ def count_all(sg: Cleaner, failed: list, workers: int | None = None, deadline: D
 
 
 def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
-        workers: int | None = None, live=None, prog: Progress | None = None) -> dict:
-    """live = live_signal.Live — 작업 화면 «삭제» 단계 아래 세부 한 줄(지우는 단계마다 · 마지막 등록 수 확인)."""
+        workers: int | None = None, live=None, prog: Progress | None = None, only: str = "") -> dict:
+    """live = live_signal.Live — 작업 화면 «삭제» 단계 아래 세부 한 줄(지우는 단계마다 · 마지막 등록 수 확인). only = 이 마켓의 오래된 상품만."""
     deadline = deadline if deadline is not None else Deadline()
     say = (lambda text, n, total: live.detail(text, n, total, stage="clean")) if live else (lambda *a: None)
     failed: list = []
@@ -569,7 +596,7 @@ def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
         return {"stage": stage, "elapsed": round(deadline.elapsed()),
                 "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — 이 단계부터 하지 못함"}
 
-    for step, (stage, status, order_search) in enumerate((("stopsell", "STOPSELL", "2"), ("error", "ERROR", ""))):
+    for step, (stage, status, order_search) in enumerate(() if only else (("stopsell", "STOPSELL", "2"), ("error", "ERROR", ""))):
         todo = jobs(stage, MARKETS, lambda c, m: sweep(c, status, order_search, m, apply, deadline))
         if not todo:
             continue
@@ -582,7 +609,7 @@ def run(sg: Cleaner, plan: dict, apply: bool, deadline: Deadline | None = None,
             stopped = {"stage": stage, "elapsed": round(deadline.elapsed()),
                        "reason": f"시간 초과({deadline.budget:.0f}초 예산 · {deadline.elapsed():.0f}초 경과) — {stage} 에서 멈춤"}
             break
-    on = jobs("old", [m for m in MARKETS if plan["markets"][m]["on"]],
+    on = jobs("old", [m for m in MARKETS if plan["markets"][m]["on"] and only in ("", m)],
               lambda c, m: _old_job(c, plan, m, apply, deadline, prog.sent["old"].get(m, 0)))
     if on and stopped is None:
         say("오래된 상품 정리", 3, 4)
@@ -616,7 +643,12 @@ def main(argv=None) -> int:
     sub.add_parser("count", help="마켓별 등록(SUCCESS) 수")
     r = sub.add_parser("run", help="stopsell → error → old")
     r.add_argument("--plan", required=True, help="plan JSON 파일, - 는 stdin")
+    r.add_argument("--only", choices=MARKETS, default="", help="이 마켓의 오래된 상품만")
     r.add_argument("--apply", action="store_true", help="실제로 지운다(없으면 대상 수만)")
+    u = sub.add_parser("unblock", help="다시 보낼 상품의 전송실패 줄만 치운다")
+    u.add_argument("--item-no", required=True, help="상품번호(콤마 구분)")
+    u.add_argument("--market", required=True, help="마켓 키(콤마 구분)")
+    u.add_argument("--apply", action="store_true", help="실제로 치운다(없으면 대상만)")
     for p in sub.choices.values():
         p.add_argument("--delay", nargs=2, type=float, default=[0.8, 2.5], metavar=("MIN", "MAX"))
         p.add_argument("--time-budget", type=float, default=TIME_BUDGET, metavar="SEC",
@@ -656,7 +688,13 @@ def main(argv=None) -> int:
             print("plan 이 JSON 객체가 아닙니다.", file=sys.stderr)
             return EXIT_USAGE
 
-    if (args.progress or args.cmd == "run" and args.apply) and not take_turn():
+    if args.cmd == "unblock":
+        nos, markets = (list(dict.fromkeys(v.strip() for v in s.split(",") if v.strip())) for s in (args.item_no, args.market))
+        if not nos or not markets or not all(n.isdigit() for n in nos) or set(markets) - set(MARKETS):
+            print("--item-no 는 숫자, --market 은 %s 중에서 적습니다." % "·".join(MARKETS), file=sys.stderr)
+            return EXIT_USAGE
+
+    if (args.progress or getattr(args, "apply", False)) and not take_turn():
         print("다른 스피드고 작업(담기·저장·삭제)이 도는 중이라 시작하지 않았습니다.", file=sys.stderr)
         print(json.dumps({"ok": False, "code": EXIT_NETWORK, "error": "BUSY"}))
         return EXIT_NETWORK
@@ -669,12 +707,21 @@ def main(argv=None) -> int:
         if args.cmd == "count":
             failed: list = []
             out = {"registered": count_all(sg, failed, args.workers, deadline), "checked_at": _now(), "failed": failed}
+        elif args.cmd == "unblock":
+            out = {"dry_run": not args.apply, "markets": {}, "failed": []}
+            for m in markets:
+                try:
+                    out["markets"][m] = unblock(sg, m, nos, args.apply)
+                except (SpeedgoError, ValueError) as exc:
+                    if getattr(exc, "code", None) == EXIT_AUTH:
+                        raise
+                    out["failed"].append({"market": m, "reason": str(exc)})
         else:
             live = None
             if args.apply:                       # 실제로 지울 때만 작업 화면 «삭제» 단계를 연다(미리보기는 조용히)
                 live = Live()
                 live.signal("clean")
-            out = run(sg, plan, args.apply, deadline, args.workers, None if args.progress else live, prog)
+            out = run(sg, plan, args.apply, deadline, args.workers, None if args.progress else live, prog, args.only)
         prog.close(out)
     except SpeedgoError as exc:
         print(exc.message, file=sys.stderr)

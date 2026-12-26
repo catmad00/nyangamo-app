@@ -34,6 +34,7 @@ FIRST = 2.6                                      # 공감 줄은 여기까지 �
 SYNC = 0.1                                       # 완성본에서 자막이 바뀐 뒤 그 말이 들리기까지 — 이보다 어긋나면 멈춘다
 SHOTS, PICS = 10, 6                              # 서로 다른 컷(그림+자른 자리)·서로 다른 그림이 적어도 이만큼
 MOVES = {"in": (1.02, 1.15, 0), "out": (1.15, 1.02, 0), "left": (1.12, 1.12, 1), "right": (1.12, 1.12, -1)}
+VOICES = ("ko-kr-podcaster-4", "ko-kr-assistant-3", "ko-kr-storyteller-9", "ko-kr-podcaster-9", "ko-kr-assistant-5", "ko-kr-storyteller-1")      # 여 셋 · 남 셋 — start 가 영상마다 다르게 뽑아 look.json 에 적는다
 FILE_MAX = 11 * 1024 * 1024
 FONT_AT = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {"Black Han Sans": ("BlackHanSans-Regular.ttf", "blackhansans/BlackHanSans-Regular.ttf"), "Do Hyeon": ("DoHyeon-Regular.ttf", "dohyeon/DoHyeon-Regular.ttf"),
@@ -170,15 +171,17 @@ def square(im):
 def trimmed(im):
     """자른 컷 가장자리에 남은 얇은 띠(이웃 그림이나 흰 여백)를 뺀다 — 배경이 이어지는 것은 그대로 둔다."""
     from PIL import Image
-    most, box = round(im.width * 0.08), [0, 0, im.width, im.height]
+    most, box = round(im.width * 0.16), [0, 0, im.width, im.height]
     for side, turn in enumerate((90, 0, -90, 180)):                 # 왼쪽 · 위 · 오른쪽 · 아래를 차례로 위로 돌려 본다
         up = im.convert("L").rotate(-turn, expand=True)
         up = up.resize((64, up.height), Image.BOX)
-        rows = [up.crop((0, y, 64, y + 1)).tobytes() for y in range(most + 4)]
+        rows = [up.crop((0, y, 64, y + 1)).tobytes() for y in range(most + 9)]
         for y in range(most, 0, -1):
-            level = sorted(rows[0])[32]
-            if all(max(r) - min(r) <= 12 and abs(sorted(r)[32] - level) <= 12 for r in rows[:y]) and sum(abs(v - level) > 25 for v in rows[y + 3]) >= 45:
-                box[side] += (y + 3) * (1 if side < 2 else -1)
+            near = rows[max(0, y - 6):y]                         # 경계에 붙은 줄만 고르면 된다 — 그 바깥에 이웃 글자 끝이 섞여 있어도 띠다
+            level = sorted(near[-1])[32]
+            edge = next((k for k in range(1, 9) if sum(abs(v - level) > 25 for v in rows[y + k]) >= 45), 0)      # 압축에 번진 몇 줄은 건너본다
+            if edge and all(max(r) - min(r) <= 12 and abs(sorted(r)[32] - level) <= 12 for r in near):
+                box[side] += (y + edge + 2) * (1 if side < 2 else -1)
                 break
     return im.crop(tuple(box))
 
@@ -277,9 +280,16 @@ def length(path):
         raise Stop("소리 파일을 읽지 못했습니다: " + os.path.basename(path)) from None
 
 
-def voice_name(n, line):
-    """n번 줄의 목소리 이름 — 읽는 글이 이름에 들어 있어, 글을 고치면 옛 목소리를 쓰지 못한다."""
-    return "%d-%s" % (n, hashlib.sha256(" ".join(line.split()).encode()).hexdigest()[:6])
+def voice_of(folder):
+    try:
+        return read(folder, "look.json").get("voice") or VOICES[0]
+    except Stop:
+        return VOICES[0]
+
+
+def voice_name(n, line, who=VOICES[0]):
+    """n번 줄의 목소리 이름 — 읽는 글과 읽는 사람이 이름에 들어 있어, 바꾸면 옛 목소리를 쓰지 못한다."""
+    return "%d-%s" % (n, hashlib.sha256((" ".join(line.split()) + ("" if who == VOICES[0] else "|" + who)).encode()).hexdigest()[:6])
 
 
 def onset(path, start=0.0, length=0.0):
@@ -295,10 +305,10 @@ def onset(path, start=0.0, length=0.0):
 
 def voices(folder, lines, silent=False):
     """줄마다 빠르게 하고 긴 쉼을 줄인 소리 → [(파일, 초)]. 소리가 없으면 멈춘다(--silent 는 확인용)."""
-    out, lack = [], []
+    out, lack, who = [], [], voice_of(folder)
     os.makedirs(os.path.join(folder, "voice"), exist_ok=True)
     for n, line in enumerate(lines, 1):
-        name = voice_name(n, line)
+        name = voice_name(n, line, who)
         src = next((p for p in (os.path.join(folder, "voice", "%s.%s" % (name, x)) for x in ("mp3", "wav", "m4a", "ogg")) if os.path.isfile(p)), "")
         if not src:
             lack.append(name + ".mp3")
@@ -465,7 +475,9 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         if a.cmd == "lines":
-            print("\n".join("voice/%s.mp3 | %s" % (voice_name(n, r["line"]), r["line"]) for n, r in enumerate(checked(a.dir)["scenes"], 1)))
+            who = voice_of(a.dir)
+            print("목소리 %s — 이 영상은 이 한 사람으로" % who)
+            print("\n".join("voice/%s.mp3 | %s" % (voice_name(n, r["line"], who), r["line"]) for n, r in enumerate(checked(a.dir)["scenes"], 1)))
         else:
             print(cuts(a.dir, a.sources) if a.cmd == "cuts" else make(a.dir, a.silent))
         return 0

@@ -3197,7 +3197,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "27d38f420175";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "a7ae942e978c";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -7619,23 +7619,25 @@
       list.appendChild(li);
     });
     $("curMissGo").hidden = curation.state !== "partial";
-    var go = (m.ids || []).length, lack = (m.lack || []).length;
+    var go = (m.ids || []).length + (m.fine || []).length, lack = (m.lack || []).length;
     if (lack && !$("curMissGo").hidden) list.appendChild(el("li", null, "필수값이 빈 " + fmt(lack) + "개는 " + (go ? "남겨 두고 나머지만 보내요" : "채운 뒤에 보낼 수 있어요")));
     $("curMissGo").textContent = go || !lack ? "빠진 마켓만 다시 보내기 (" + fmt(go) + "개)" : "필수값 채우기 (" + fmt(lack) + "개)";
     setOff("curMissGo", !!curation.busy || sendState.busy);
   }
   function curMissSend(ev) {
-    var m = curation.missed || {}, ids = m.ids || [];
-    if (!ids.length || curation.busy || sendState.busy || $("curMissGo").getAttribute("aria-disabled") === "true") {
+    var m = curation.missed || {}, ids = m.ids || [], fine = m.fine || [], go = ids.length + fine.length;
+    if (!go || curation.busy || sendState.busy || $("curMissGo").getAttribute("aria-disabled") === "true") {
       ev.preventDefault();
-      if (!ids.length && !curation.busy && !sendState.busy) openSendSheet((m.lack || []).map(sid));
+      if (!go && !curation.busy && !sendState.busy) openSendSheet((m.lack || []).map(sid));
       return;
     }
     sendState.busy = true;
     renderCurMiss();
-    postIdChunks("api/curation/send-queue", ids, "queued").then(function (data) {
+    (fine.length ? api("api/precise/ask-send", { method: "POST", body: { item_nos: fine } }) : Promise.resolve({ ok: true })).then(function (done) {
+      return !(done && done.ok) || !ids.length ? done : postIdChunks("api/curation/send-queue", ids, "queued");
+    }).then(function (data) {
       sendState.busy = false;
-      toast(data && data.ok ? fmt(Number(data.count) || ids.length) + "개를 빠진 마켓에만 다시 보내요"
+      toast(data && data.ok ? fmt(go) + "개를 빠진 마켓에만 다시 보내요"
         : (clean(data && (data.hint || data.error)) || "전송 요청을 쌓지 못했습니다.") + " 다시 눌러 주세요.");
       loadSendStatus();
       loadCuration(0, false);

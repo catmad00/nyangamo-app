@@ -37,6 +37,8 @@ BRIEF = 26                               # 후보로 보여 주는 제목 길이
 PAGES = 12                               # 추가 상품 목록 쪽(100개씩)
 VARIANT = re.compile(r"\([^)]*\)|\[[^\]]*\]|\d+(?:\.\d+)?\s*(?:mm|cm|ml|kg|g|l|m|p|호|종|색|개입|개|매|장|인용|단|구|인치)?|"
                      r"블랙|화이트|그레이|네이비|베이지|핑크|브라운|레드|블루|그린|옐로우|퍼플|민트|아이보리|투명|검정|흰색|회색|대형|중형|소형|특대|미니|랜덤|색상|\b(?:xs|s|m|l|xl|xxl)\b", re.I)
+# 손님이 골라야 맞는 치수(신발 250·250-255mm, 옷 S~5XL·44~99) — 하나로 정해 보내면 못 쓰는 사은품이 된다. FREE·ml·cm 는 아니다
+SIZED = re.compile(r"(?<!\d)2[0-9][05]\s*(?:mm\b|[-~]\s*2[0-9][05]|$)|(?<![A-Za-z0-9])(?:XS|S|M|L|X{1,4}L|[2-6]XL)(?![A-Za-z0-9])|(?<!\d)(?:44|55|66|77|88|99)(?:반|\s*사이즈|$)", re.I)
 HOW_WORDS = """메인 상품마다 «같은 자리에서 같은 일에 같이 쓰는» 물건을 떠올려, 그 물건의 이름 낱말을 어울리는 순서로 10개쯤 적는다. 프로그램이 그 공급사 상품명에서 그 낱말을 찾는다.
 - «파는 것»에 있는 이름을 먼저 쓰고, 거기 없어도 꼭 어울리는 것은 더 적는다.
 - 상품명에 실제로 쓰일 짧은 이름으로(○ 보조배터리·넥워머·병솔 ✗ 겨울 용품·청소). 이것 없이는 아쉬운 것 → 같은 자리에서 함께 쓰는 것 → 닦고 보관하는 것 차례. 메인 상품과 같은 물건은 적지 않는다."""
@@ -329,15 +331,15 @@ class Finder:
             lost = 0
             for m in now:
                 r, p = got.get(m["item_no"]) or {"reason": "unreadable"}, m["picks"][m["at"]]
-                if r.get("ok"):
+                if r.get("ok") and not SIZED.search((r.get("opt_name") or "").strip()):
                     p.update(checked=True, **{k: r[k] for k in ("opt_code", "opt_name", "opt_count")})
                     if r.get("price"):
                         p["price"] = r["price"]
                     if not self.fits(state, m, p["item_no"], p["price"]):      # 옵션 값까지 더하니 상한을 넘는다
                         m["at"] += 1
-                elif r["reason"] == "unreadable":
+                elif r.get("reason") == "unreadable":
                     lost += 1
-                elif r["reason"].startswith("main_"):
+                elif (r.get("reason") or "").startswith("main_"):
                     m.update(done=True, off=r["reason"])
                 else:
                     m["at"] += 1

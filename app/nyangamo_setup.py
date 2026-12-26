@@ -1250,6 +1250,7 @@ CLEANUP_PLAN_FIELDS = {
 # 마켓이 «등록 개수가 찼다»고 거절한 글(숫자·계정명은 바뀐다) — 여기 없는 마켓·문구는 개수 한도인지 몰라 배우지 않는다
 _ESM_FULL = r"최대\s*판매수량\s*정책을\s*위반"
 CLEANUP_FULL_RE = {"smartstore": re.compile(r"^\s*limit_full\b|상품\s*등록\s*한도를\s*초과"),
+                   "coupang": re.compile(r"^\s*limit_full\b|등록이\s*허용된\s*총\s*상품\s*수량"),
                    "elevenst": re.compile(r"^\s*limit_full\b|판매\s*중인\s*상품은\s*최대\s*[\d,]+\s*개까지"),
                    "iac": re.compile(r"^\s*limit_full\b|" + _ESM_FULL), "gmkt": re.compile(r"^\s*limit_full\b|" + _ESM_FULL)}
 CLEANUP_FULL_FRESH = 2 * 3600       # 거절 뒤 이 안에 센 수만 «막힌 그때의 등록 수»로 본다

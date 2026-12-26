@@ -45,7 +45,7 @@ import speedgo_batch_apply as sba  # noqa: E402
 import speedgo_mybox_edit as sme  # noqa: E402
 import speedgo_templates as tpl  # noqa: E402
 import speedgo_who as who  # noqa: E402
-from speedgo_mybox_delete import Speedgo, SpeedgoError, account_key  # noqa: E402
+from speedgo_mybox_delete import Speedgo, SpeedgoError, account_key, parse_supply  # noqa: E402
 from nyangamo_set import ROOT, Halt, _os_lock, _os_unlock, _set_biz, app_call, read_json, write_json  # noqa: E402
 
 ME = "python3 scripts/precise_run.py"
@@ -311,15 +311,17 @@ def lost_text(items) -> str:
 
 # ---- 만든 것 올리기 --------------------------------------------------------
 def look(run, path, view) -> None:
-    """쇼츠 색과 글꼴을 look.json 에 — «영상마다 다르게»면 바로 앞 영상과 같은 색을 빼고 뽑는다. 이어서 만들 때는 뽑은 색을 그대로 둔다."""
+    """쇼츠 색·글꼴·목소리를 look.json 에 — «영상마다 다르게»면 바로 앞 영상과 같은 색을 빼고 뽑는다. 이어서 만들 때는 뽑은 색을 그대로 둔다."""
     prefs, last, file = view["prefs"], os.path.join(run.root, "shorts-color.json"), os.path.join(path, "look.json")
     want, old = [prefs[k] for k in ("color", "own_color", "font")], read_json(file) or {}
     if old.get("want") == want:
         return
     hexes = {c["id"]: c["hex"] for c in view["colors"]}
     color = random.choice([c for c in hexes if c != (read_json(last) or {}).get("color")]) if prefs["color"] == "random" else prefs["color"]
-    write_json(file, {"color": color, "hex": hexes.get(color, prefs["own_color"]), "font": prefs["font"], "want": want})
-    write_json(last, {"color": color})
+    used = (read_json(last) or {}).get("voices") or []
+    voice = random.choice([v for v in precise_how.ms.VOICES if v not in used])      # 바로 앞 두 영상과 다른 목소리
+    write_json(file, {"color": color, "hex": hexes.get(color, prefs["own_color"]), "font": prefs["font"], "voice": voice, "want": want})
+    write_json(last, {"color": color, "voices": (used + [voice])[-2:]})
 
 
 def old_shorts(run) -> None:
@@ -609,16 +611,43 @@ def filled(run, a) -> str:
 
 
 # ---- 보내기 ----------------------------------------------------------------
+def supply(run, gid, only, biz) -> str:
+    """보내기 직전에 스피드고의 지금 공급가를 읽어 앱 값과 맞춘다. 바뀌었으면 «!»로 시작하는 글 — 단계(템플릿)가 달라질 수 있어 여기서 멈춘다."""
+    nos = [i["item_no"] for g in run.view()["groups"] if g["id"] == gid for i in g["items"] if i["ask"] and (not only or i["item_no"] in only)]
+    if not nos:
+        return ""
+    ed = run.editor or sme.Editor()
+    try:
+        ed.ensure_login()
+        now = parse_supply(ed.list_page(nos)[0])
+    except sme.SpeedgoError as exc:
+        raise Halt(EXIT_AUTH if exc.code == EXIT_AUTH else EXIT_NETWORK, "지금 공급가를 읽지 못했습니다: %s — 보내지 않았습니다." % exc.message) from None
+    now = {n: p for n, p in now.items() if n in nos}
+    lost = [n for n in nos if n not in now]
+    miss = "지금 공급가를 확인하지 못한 상품: %s — 판매가는 스피드고가 지금 공급가로 셈합니다" % " ".join(lost) if lost else ""      # 화면 모양이 바뀐 것뿐이면 막지 않는다
+    changed = run.call("POST", "api/curation/supply", {"items": [{"item_no": n, "price": p} for n, p in now.items()]})["changed"] if now else []
+    if not changed:
+        return miss
+    view = run.view()
+    for c in changed:
+        rule(run, run.job(c["item_no"], view), biz)          # 발주 규칙에 적은 공급가도 같이
+    return "!공급가가 바뀌어 판매가를 다시 셈했습니다(아직 보내지 않았습니다): %s\n  speedgo-send.md 1(템플릿 준비)부터 다시 — 묶음이 달라졌을 수 있습니다." % " · ".join(
+        "%s %s원 → %s원" % (c["item_no"], format(c["before"] or 0, ","), format(c["price"], ",")) for c in changed)
+
+
 def send(run, gid, only=None, without=None) -> str:
     """only = 이 상품번호들만(없으면 묶음에서 보낼 것 모두) · without = 이번에 보내지 않을 마켓."""
     for b in run.batches():
         return "앞 묶음이 아직 끝나지 않았습니다.\n" + batch_text(run, b)
-    run.account()
+    biz = run.account()
+    note = supply(run, gid, only, biz)
+    if note.startswith("!"):
+        return note[1:]
     got = run.call("POST", "api/precise/send", {"id": gid, **({"item_nos": only} if only else {}), **({"without": without} if without else {})})
     stamp = "%d" % (run.clock() * 1000)
     for i, b in enumerate(got["batches"], 1):
         run.keep({"id": "%s-%d" % (stamp, i), "item_nos": b["item_nos"], "group": b["group"], "tries": 0})
-    out = []
+    out = [note] if note else []
     if got["unsaved"]:
         out.append("마이박스에 저장하지 않아 뺀 상품: " + " ".join(got["unsaved"]))
     if got["recheck"]:
@@ -670,7 +699,7 @@ def settle(run, b, *bodies) -> None:
         try:
             run.call("POST", "api/precise/sent", dict(body, item_nos=nos))
         except Halt as exc:
-            state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]} if exc.code == EXIT_USAGE else {}
+            state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]} if exc.code == EXIT_USAGE and b.get("id") else {}
             if not state or any(state.get(n) in ("sending", "unknown") for n in nos):
                 raise
         b.setdefault("told", []).extend(nos)

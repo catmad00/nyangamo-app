@@ -543,6 +543,37 @@ def precise_send():
     return _precise_open(write)
 
 
+@app.post("/api/curation/supply")
+def supply_now():
+    """{items:[{item_no, price}]} — 보내기 직전에 스피드고에서 읽은 지금 공급가(기본·정밀 공용, 피클만). 앱이 알던 값과 다르면 고친다 → {changed:[{item_no, before, price}]}.
+    판매가·남는 돈·템플릿 단계는 볼 때마다 이 값으로 셈하므로 따로 고칠 것이 없다. 지금 보내는 중인 상품은 두고 간다."""
+    conn = db()
+    try:
+        x_user, via_token, data = _gift_writer(conn)
+        if not via_token:
+            return jsonify(ok=False, code="FORBIDDEN", error="피클만 올릴 수 있습니다."), 403
+        rows = data.get("items")
+        got = {_item_no(r.get("item_no")): _gift_price(r.get("price")) for r in rows if isinstance(r, dict)} if isinstance(rows, list) and len(rows) <= CURATION_PAGE_MAX else {}
+        if not got or not all(no and price for no, price in got.items()):
+            return jsonify(ok=False, code="BAD_REQUEST", error="items 에 상품번호와 공급가(1원 이상)를 넣어 주세요."), 400
+        conn.execute("BEGIN IMMEDIATE")
+        changed, biz = {}, send_biz(conn, x_user)[0]
+        for d in _precise_docs(conn, x_user) if PRECISE_SHOW else []:
+            price = got.get(d["item_no"])
+            if price and price != d["price"] and _send_state(_send_of(d, biz)) != "sending":
+                changed[d["item_no"]] = {"item_no": d["item_no"], "before": d["price"], "price": price}
+                _precise_put(conn, x_user, dict(d, price=price))
+        for no, price in got.items():
+            for row in conn.execute("SELECT id, supply_price FROM curation_logs WHERE x_user=? AND item_no=? AND send_state!='sending' AND archived=0", (x_user, no)).fetchall():
+                if row["supply_price"] != price:
+                    changed.setdefault(no, {"item_no": no, "before": row["supply_price"], "price": price})
+                    conn.execute("UPDATE curation_logs SET supply_price=? WHERE id=?", (price, row["id"]))
+        conn.commit()
+        return jsonify(ok=True, changed=list(changed.values()))
+    finally:
+        conn.close()
+
+
 @app.post("/api/precise/ask-send")
 def precise_ask_send():
     """{item_nos} — 회원이 가공내역에서 [보내기]를 눌렀다. 화면에서만 부른다. 안 간 마켓만 다시 간다."""
@@ -587,7 +618,8 @@ def precise_rows(conn, x_user):
 
 @app.post("/api/precise/sent")
 def precise_sent():
-    """{item_nos, markets:{마켓:{ok, note}}} 마켓별 결과 · {item_nos, reason} 보내지 않음(전송 창이 안 맞음). 한 번 간 마켓은 실패로 되돌리지 않는다."""
+    """{item_nos, markets:{마켓:{ok, note}}} 마켓별 결과 · {item_nos, reason} 보내지 않음(전송 창이 안 맞음). 한 번 간 마켓은 실패로 되돌리지 않는다.
+    이미 끝난 상품은 빠졌던 마켓이 뒤늦게 올라간 것(모두 ok)만 받는다 — 앱 밖에서 올라간 것을 모르면 같은 마켓에 또 보낸다."""
     def write(conn, x_user, via_token, data):
         if not via_token:
             return _precise_bad("피클만 결과를 올릴 수 있습니다.", "FORBIDDEN", 403)
@@ -595,10 +627,16 @@ def precise_sent():
         docs = {d["item_no"]: d for d in _precise_docs(conn, x_user)}
         raw = data.get("markets") if isinstance(data.get("markets"), dict) else {}
         got = {k: [v.get("ok") is True, "" if v.get("ok") is True else _label(_no_private(v.get("note")), 80) or "사유를 받지 못했어요"] for k, v in raw.items() if k in SEND_LABELS and isinstance(v, dict)}
-        if not isinstance(nos, list) or not nos or not all(isinstance(n, str) and (_send_of(docs.get(n) or {}, biz) or {}).get("at") for n in nos) or not (got or data.get("reason")):
+        late = bool(got) and all(v[0] for v in got.values())
+
+        def fits(n):
+            send = _send_of(docs.get(n) or {}, biz) or {}
+            return send.get("at") or late and all(m in send.get("markets", {}) for m in got)
+        if not isinstance(nos, list) or not nos or not all(isinstance(n, str) and fits(n) for n in nos) or not (got or data.get("reason")):
             return _precise_bad("보내는 중인 상품의 결과가 아닙니다 — item_nos 와 markets 나 reason 이 필요합니다.")
         for n in nos:
             send = _send_of(docs[n], biz)
+            busy = send.get("at")
             for m in send.pop("asked", []) if got else []:
                 if m not in got:                            # 답이 안 온 마켓은 갔다고 하지 않는다
                     send["markets"][m] = send["markets"].get(m) or [False, "결과를 받지 못했어요"]
@@ -606,7 +644,8 @@ def precise_sent():
                 if not (send["markets"].get(m) or [False])[0]:
                     send["markets"][m] = v
             send.update(at=0, why="" if got else SEND_WHY.get(data["reason"], "") or _label(data["reason"], 80))
-            docs[n]["ask"] = False                          # 다시 보내는 것은 회원이 또 누를 때만
+            if busy or _send_state(send) == "sent":
+                docs[n]["ask"] = False                      # 다시 보내는 것은 회원이 또 누를 때만
             if (send["markets"].get("smartstore") or [False])[0] and not send.get("fill") and _fill_what(docs[n]):
                 send["fill"] = {"state": "want", "why": "", "at": 0}
             if got:
@@ -614,5 +653,6 @@ def precise_sent():
                 if _send_state(send) == "sent":
                     docs[n]["sent_at"] = now()
             _precise_put(conn, x_user, docs[n])
+        cleanup_full_seen(conn, x_user, {m: raw[m].get("note") for m, v in got.items() if not v[0]})
         return jsonify(ok=True, groups=_send_groups(conn, x_user))
     return pay_after(_precise_open(write))

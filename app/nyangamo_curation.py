@@ -87,18 +87,20 @@ def send_code(note):
 
 
 def send_missed(rows):
-    """안 올라간 것 한눈에 — {count, ids(바로 보낼 수 있는 것), lack(필수값이 빈 것), markets:[{market, n, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
+    """안 올라간 것 한눈에(기본 줄 + 정밀 dict) — {count, ids(바로 보낼 수 있는 기본), fine(바로 보낼 수 있는 정밀 상품번호), lack(필수값이 빈 것), markets:[{market, n, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
     labels, by = {c: label for c, label, _ in SEND_CODES}, {}
     for r in rows:
-        done, notes = _market_dict(_json(r["sent_markets"])), _market_notes(_json(r["market_notes"]))
+        fine = isinstance(r, dict)
+        done, notes = (r["sent_markets"], r["market_notes"]) if fine else (_market_dict(_json(r["sent_markets"])), _market_notes(_json(r["market_notes"])))
         for m in [m for m, ok in done.items() if not ok] or ([""] if r["send_state"] == "failed" else []):
-            note = notes.get(m, "") if m else r["send_note"]
+            note = notes.get(m, "") if m else r["note"] if fine else r["send_note"]
             hit = by.setdefault(m, {}).setdefault(send_code(note), [0, re.sub(r"^limit_full\s*", "", _no_private(note)).strip()[:80]])
             hit[0] += 1
     out = [{"market": m, "n": sum(h[0] for h in whys.values()),
             "whys": [{"code": c, "label": labels.get(c, ""), "n": n, "text": text} for c, (n, text) in sorted(whys.items(), key=lambda x: -x[1][0])]} for m, whys in by.items()]
-    lack = [int(r["id"]) for r in rows if send_missing(r)]
-    return {"count": len(rows), "ids": [int(r["id"]) for r in rows if int(r["id"]) not in lack], "lack": lack, "markets": sorted(out, key=lambda x: -x["n"])}
+    fine, plain = [r for r in rows if isinstance(r, dict)], [r for r in rows if not isinstance(r, dict)]
+    lack = [int(r["id"]) for r in plain if send_missing(r)]
+    return {"count": len(rows), "ids": [int(r["id"]) for r in plain if int(r["id"]) not in lack], "lack": lack, "fine": [r["item_no"] for r in fine if not r["held"] and not r["redo"]], "markets": sorted(out, key=lambda x: -x["n"])}
 
 
 def _market_list(raw):
@@ -580,8 +582,8 @@ def curation_list():
         for n, p in sorted(extra.items()):                           # 정밀 상품은 제자리에 끼운다
             items.insert(n, p)
         missed = None
-        if state in ("partial", "check") and kind != "precise" and not offset:
-            missed = send_missed([r for s, _, r in every["basic"] if s == state and r["send_state"] in ("partial", "failed")])
+        if state in ("partial", "check") and not offset:
+            missed = send_missed([r for s, _, r in seen if s == state and r["send_state"] in ("partial", "failed")])
         return jsonify(ok=True, missed=missed, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
                        include_sent=include_sent, state=state, kind=kind, counts=counts, kinds=kinds, sent_hidden=sent_hidden,
                        has_more=offset + len(items) < total, items=items)

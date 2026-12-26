@@ -94,6 +94,7 @@ import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from http.cookiejar import DefaultCookiePolicy
 from typing import Iterable, Sequence
 from urllib.parse import quote, urljoin, urlparse
@@ -162,6 +163,59 @@ def parse_item_nos(html: str) -> list[str]:
 def parse_total(html: str) -> int | None:
     m = _TOTAL_RE.search(html)
     return int(m.group(1).replace(",", "")) if m else None
+
+
+class _Cells(HTMLParser):
+    """표마다 줄마다 {th 글들, td 글들, no 상품번호} — 칸 안에 든 표의 글은 바깥 칸에도 넣는다."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.open = [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table":
+            self.open.append({"rows": [], "cell": None})
+            self.tables.append(self.open[-1])
+        elif self.open and tag == "tr":
+            self.open[-1]["rows"].append({"th": [], "td": [], "no": ""})
+            self.open[-1]["cell"] = None
+        elif self.open and tag in ("th", "td") and self.open[-1]["rows"]:
+            cells = self.open[-1]["rows"][-1][tag]
+            cells.append("")
+            self.open[-1]["cell"] = (cells, len(cells) - 1)
+        elif tag == "input" and a.get("name") == "item[]":
+            for t in self.open:
+                if t["rows"]:
+                    t["rows"][-1]["no"] = (a.get("value") or "").strip()
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self.open:
+            self.open.pop()
+
+    def handle_data(self, data):
+        for t in self.open:
+            if t["cell"]:
+                cells, i = t["cell"]
+                cells[i] += data
+
+
+def parse_supply(html: str) -> dict[str, int]:
+    """목록의 공급가 {상품번호: 원} — 칸은 이름으로 찾는다(마이박스는 «공급가», 다른 목록은 «도매매공급가» · 순서도 다르다). 못 찾은 줄은 뺀다."""
+    p, out = _Cells(), {}
+    p.feed(html)
+    for t in p.tables:
+        at = None
+        for row in t["rows"]:
+            heads = [re.sub(r"\s+", "", h) for h in row["th"] or row["td"]]
+            name = next((n for n in ("도매매공급가", "공급가") if n in heads), "")
+            if name:
+                at = heads.index(name), len(heads)
+            elif at and row["no"] and len(row["td"]) == at[1]:
+                got = re.search(r"([\d,]+)\s*원?", row["td"][at[0]])       # 공급가가 바뀐 줄은 지금 값 뒤에 «변경전가격»이 붙는다
+                if got and int(got[1].replace(",", "") or 0):
+                    out[row["no"]] = int(got[1].replace(",", ""))
+    return out
 
 
 def looks_logged_out(html: str) -> bool:

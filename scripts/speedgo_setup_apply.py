@@ -92,8 +92,8 @@ MARKET_FIELDS = {
     "smartstore": {"priceCompareSite": True, "sellerTags": True, "manufacturer": False,
                    "channelProductName": False, "regularMemb": "N", "optionDesc": "CRE",
                    "DeliveryCompany": "CJGLS"},
-    # attributeUse = 쿠팡옵션정보수정 — «사용»이어야 상품 수정 화면에 적은 쿠팡 옵션정보가 쓰인다(도매매 공지 752, 처음 값도 «사용»)
-    "coupang": {"attributeUse": "1", "outboundShippingTimeDay": "Y", "overseUseYn": "N"},
+    # attributeUse = 쿠팡옵션정보수정 — «사용»이면 상품 수정 화면에 적은 쿠팡 옵션정보가 나간다. 그 칸이 아예 없는 상품이 있어(값이 빈 채로 나가 «중복된 옵션값이 있습니다» 거절) 끈다
+    "coupang": {"attributeUse": "0", "outboundShippingTimeDay": "Y", "overseUseYn": "N"},
     "elevenst": {"prcCmpExpYn": "N"},
     "lotteon": {"prcCmprEpsrYn": "Y", "dvRgsprGrpCd": "GN101", "hdcCd": "0002"},
     "gmkt": {"retShppcstId": "Y", "ismtarAddShppcstId": "Y", "jejuAddShppcstId": "Y"},

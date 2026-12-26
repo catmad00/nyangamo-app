@@ -38,7 +38,7 @@ SEND_TIMEOUT = 5
 SEND_CAP = 50                      # 60초에 이만큼(AI 신호 몫 10을 남긴다)
 DETAIL_CAP = 30                    # 60초 안에 이만큼 보냈으면 세부 줄부터 버린다
 FAIL_OFF = 2
-BY_PATHS = ("api/precise", "api/pairs/", "api/schedule/booked", "api/curation/template")       # 피클만 부르는 창구 — 여기에만 서명을 싣는다
+BY_PATHS = ("api/precise", "api/pairs/", "api/schedule/booked", "api/curation/template", "api/curation/supply")       # 피클만 부르는 창구 — 여기에만 서명을 싣는다
 
 
 def request(method: str, path: str, body: dict | None = None, timeout: float = SEND_TIMEOUT) -> tuple[int, str]:
