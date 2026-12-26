@@ -4,7 +4,7 @@
 만드는 법은 guides/playbooks/precise.md, 전송 창에서 고르는 법은 guides/playbooks/speedgo-send.md.
 
     auto                    예약 시각 — 짝 고르기부터 전송까지 확인 없이. 이것으로 시작하고 그다음은 todo
-    hold --item-no N --why "까닭"   예약이 만든 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔을 때)
+    hold --item-no N --why "까닭"   아직 안 보낸 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔거나 하나만 먼저 보낼 때)
     todo                    다음 할 일 하나. 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
     start --item-no N --part P        P(cands·naming·photo·attrs·extra·shorts·intro)를 시작한다고 알리고 결과를 둘 폴더를 찍는다
     put --item-no N --part P [--count ok --shape ok --size ok] [--failed "까닭"]
@@ -56,6 +56,9 @@ NEED = {"extra": ("extra1.jpg",)}                  # 이것만 있으면 올릴 
 SENT = ".sent.json"                                # 이 폴더의 결과는 이미 앱에 올렸다
 SHORTS_KEEP = 14 * 86400
 EXTRA_MIN, EXTRA_SIDE = 600, 1000                  # 추가 이미지 — 옥션·G마켓이 600px 부터 받는다
+EXTRA_TRIM = 0.12                                  # 긴 변이 이만큼까지 길면 조금 덜어 정사각으로 채운다
+EDGE_SEE, EDGE_FLAT, EDGE_TELL, EDGE_LIGHT, EDGE_BLUR = 200, 6, 14, 225, 6      # 옆 사진·띠 찾기 — 한 줄에서 보는 점 수 · 띠 안의 색 차이 · 다른 색으로 치는 차이 · 띠의 밝기 · 경계가 흐린 줄 수
+MATERIALS = ("폴라플리스", "폴리에스테르", "폴리에스터", "폴리우레탄", "폴리프로필렌", "폴리에틸렌", "폴리카보네이트", "네오프렌", "스테인리스", "스테인레스", "알루미늄", "실리콘", "극세사", "스판덱스", "아크릴", "나일론", "래시가드", "라텍스", "멜라민", "트라이탄")
 PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
 PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
 SOON = ("NETWORK_ERROR", "UPSTREAM_ERROR", "SERVER_ERROR", "BUSY", "RATE_LIMITED")      # 다시 하면 될 수 있는 실패
@@ -165,14 +168,6 @@ def ready(run) -> None:
     run.signed(True)
 
 
-def gift_on(run, biz) -> None:
-    """추가 상품을 발주 규칙에 적을 수 있나 — 꺼져 있으면 저장에서 막히니, 세트권을 쓰기 전에 멈춘다. 물어보지 못했으면 그대로 간다."""
-    got = run.app("GET", "api/gift/settings?biz_id=%s" % biz)
-    if got.get("ok") and (got.get("settings") or {}).get("active") is False:
-        raise Halt(EXIT_WAIT, "이 사업자의 «상품결합 자동으로 하기»가 꺼져 있어 시작하지 않았습니다 — 세트권은 쓰지 않았습니다. 대신 켜지 않습니다. 회원에게 그대로 전합니다: "
-                   "앱 설정에서 «상품결합 자동으로 하기»를 켜 주세요. 꺼져 있으면 추가 상품이 주문에 실리지 않아 저장할 수 없어요.")
-
-
 @contextlib.contextmanager
 def only_one(run):
     """전송 명령은 한 번에 하나 — 두 채팅에서 함께 눌러도 한쪽은 물러난다."""
@@ -270,9 +265,8 @@ def auto_text(a) -> str:
 
 def auto(run) -> str:
     """예약 시각 — 오늘 것을 열고 첫 할 일을 말한다."""
-    biz = run.account("precise")          # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
+    run.account("precise")                # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
     ready(run)
-    gift_on(run, biz)
     got = run.call("POST", "api/precise/auto", {"begin": True})
     if got["act"] == "done":
         raise Halt(EXIT_WAIT, auto_text(got["auto"]))
@@ -341,8 +335,6 @@ def start(run, no, part) -> str:
         raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — todo 를 다시 보세요.")
     if part != "cands":                             # 후보 고르기는 세트권을 쓰지 않는다
         ready(run)
-        if job.get("gift") and not job["bare"] and not (job.get("pay") or {}).get("paid"):
-            gift_on(run, run.account())
     try:
         run.call("POST", "api/precise/result", {"item_no": no, "part": part, "start": True})
     except Halt as exc:
@@ -377,20 +369,60 @@ def upload(run, path) -> str:
     return "piece:" + sha
 
 
+def _strips(im, wide) -> tuple:
+    """옆 사진이나 여백이 딸려 온 가장자리를 뺀 범위 (처음, 끝) — wide 면 가로줄(위·아래), 아니면 세로줄(왼쪽·오른쪽)을 본다.
+    한 줄이 통째로 같은 밝은 색인 띠가 있고 그 옆줄에서 사진이 한꺼번에 시작하면 거기가 사진의 끝이다. 상품만 놓인 단색 배경은 한꺼번에 바뀌지 않아 그대로 둔다."""
+    small = im.convert("RGB").resize((EDGE_SEE, im.height) if wide else (im.width, EDGE_SEE))
+    n, px = im.height if wide else im.width, small.load()
+    line = lambda i: [px[k, i] if wide else px[i, k] for k in range(EDGE_SEE)]
+    far = lambda a, b, tell=EDGE_TELL: max(abs(x - y) for x, y in zip(a, b)) > tell
+    band = []                                       # 띠인 줄의 색 | None
+    for i in range(n):
+        row = line(i)
+        mid = tuple(sorted(c[k] for c in row)[EDGE_SEE // 2] for k in range(3))
+        band.append(mid if min(mid) >= EDGE_LIGHT and sum(far(c, mid, EDGE_FLAT) for c in row) <= EDGE_SEE * 0.02 else None)
+    start = lambda i, color: sum(far(c, color) for c in line(i)) >= EDGE_SEE * 0.9
+    lo, hi = 0, n
+    for i in range(n):
+        if band[i] is None:
+            continue
+        near = range(i + 1, min(n, i + 1 + EDGE_BLUR))                  # 사진 경계는 몇 줄에 걸쳐 흐리다
+        if i < n // 2 and any(start(k, band[i]) for k in near):
+            lo = next(k for k in near if start(k, band[i])) + 1
+        near = range(i - 1, max(-1, i - 1 - EDGE_BLUR), -1)
+        if i >= n // 2 and hi == n and any(start(k, band[i]) for k in near):
+            hi = next(k for k in near if start(k, band[i]))
+    return lo, hi
+
+
 def square(path) -> str:
-    """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 정사각이 아니면 흰 바탕에 앉힌다(옆 사진까지 넣어 자르지 않게). 너무 작으면 키워도 흐려 올리지 않는다."""
+    """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 딸려 온 옆 사진과 띠를 먼저 잘라 내고, 거의 정사각이면 긴 쪽을 조금 덜어 채우고, 아니면 흰 바탕에 앉힌다. 너무 작으면 키워도 흐려 올리지 않는다."""
     with Image.open(path) as im:
-        w, h = im.size
+        (top, end), (left, right) = _strips(im, True), _strips(im, False)
+        cut = (left, top, right, end)
+        w, h = right - left, end - top
         if max(w, h) < EXTRA_MIN or min(w, h) * 2 < max(w, h):
-            raise Halt(EXIT_USAGE, "%s 가 %d×%d 입니다 — 긴 변이 %dpx 넘고 짧은 변이 그 절반보다 긴 사진 하나로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
-        if (w, h) == (EXTRA_SIDE, EXTRA_SIDE) and im.format == "JPEG":
+            raise Halt(EXIT_USAGE, "%s 에서 사진 하나는 %d×%d 입니다 — 긴 변이 %dpx 넘고 짧은 변이 그 절반보다 긴 사진 하나로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
+        if im.size == (EXTRA_SIDE, EXTRA_SIDE) == (w, h) and im.format == "JPEG":
             return path
-        out = path[:-4] + "-1000.jpg"
-        fit, scale = Image.new("RGB", (EXTRA_SIDE, EXTRA_SIDE), "white"), EXTRA_SIDE / max(w, h)
-        size = (EXTRA_SIDE, EXTRA_SIDE) if abs(w - h) <= max(w, h) * 0.02 else (round(w * scale), round(h * scale))
-        fit.paste(im.convert("RGB").resize(size, Image.LANCZOS), ((EXTRA_SIDE - size[0]) // 2, (EXTRA_SIDE - size[1]) // 2))
+        if 0 < abs(w - h) <= max(w, h) * EXTRA_TRIM:
+            side = min(w, h)
+            x, y = left + (w - side) // 2, top + (h - side) // 2
+            cut, w, h = (x, y, x + side, y + side), side, side
+        out, scale = path[:-4] + "-1000.jpg", EXTRA_SIDE / max(w, h)
+        fit, size = Image.new("RGB", (EXTRA_SIDE, EXTRA_SIDE), "white"), (round(w * scale), round(h * scale))
+        fit.paste(im.convert("RGB").crop(cut).resize(size, Image.LANCZOS), ((EXTRA_SIDE - size[0]) // 2, (EXTRA_SIDE - size[1]) // 2))
         fit.save(out, "JPEG", quality=92)
     return out
+
+
+def spelled(rows) -> None:
+    """재질 낱말을 잘못 읽었나 — 그림 속 글자를 옮기다 한 글자 틀린 것(폴라플리스 → 폴라폴리스)을 앱에 올리기 전에 잡는다."""
+    for r in rows if isinstance(rows, list) else []:
+        for word in re.findall(r"[가-힣]{4,}", str(r.get("value") or "")) if isinstance(r, dict) else []:
+            near = next((m for m in MATERIALS if len(m) == len(word) and sum(a != b for a, b in zip(m, word)) == 1), None) if word not in MATERIALS else None
+            if near:
+                raise Halt(EXIT_USAGE, "%s «%s» 는 «%s» 를 잘못 옮긴 것 같습니다 — 상세 그림의 글자를 크게 다시 보고 고친 뒤 올리세요." % (r.get("name"), word, near))
 
 
 def put(run, no, part, check=None, failed="") -> str:
@@ -411,6 +443,7 @@ def put(run, no, part, check=None, failed="") -> str:
                 data = {"items" if part == "cands" else "rows": data}
             if not isinstance(data, dict):
                 raise Halt(EXIT_USAGE, "%s 를 읽지 못했습니다(JSON)." % files[0])
+            spelled(data.get("rows"))
             body.update({k: data[k] for k in ("items", "count", "note", "rows") if k in data})
         elif part == "naming":
             body["name"] = names(run, job, read_json(files[0]))["final"]
@@ -508,7 +541,10 @@ def save(run, no, item, apply) -> str:
             raise Halt(EXIT_BAD if apply else EXIT_OK, "마이박스에 담기지 않았습니다." if apply else "미리보기: 아직 마이박스에 없습니다 — --apply 때 담고 저장합니다.")
         html = ed.open_with_login(no)
         sme.remember_form(no, html)                 # 대표이미지는 올리는 순간 바뀐다 — 원본을 먼저 남긴다
-        old = sme.values_of(sme.parse_form_fields(html)).get("content", "")
+        form = sme.values_of(sme.parse_form_fields(html))
+        if not plan["category"]:
+            sba.need_category(form)
+        old = form.get("content", "")
         rows = job["attrs"].get("rows") or [] if job["attrs"]["state"] == "ready" else []
         opts, note = sme.coupang_fill(html, rows)
         pics = (job["extra"].get("files") or [])[:4] if job["extra"]["state"] == "ready" else []
@@ -518,12 +554,14 @@ def save(run, no, item, apply) -> str:
             image = ed.upload_thumb(no, fetch(run, job, "photo"))
             if job["intro"].get("file"):
                 body = '<p style="text-align:center"><img src="%s" alt="%s"></p>\n' % (ed.upload_extra(no, fetch(run, job, "intro")), INTRO_ALT) + body
-        res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=(plan["code"], plan["label"]), content=body if body != old else None, image_url=image, extra=extra or None, overrides=opts),
+        res = sme.run(ed, no, sme.Edits(name=plan["final"], keywords=plan["tags"], ss_category=plan["category"], content=body if body != old else None, image_url=image, extra=extra or None, overrides=opts),
                       confirm=apply, upload_only_file=None, extra_file=None, allow=sba.ALLOW_FIELDS | {"content", "imageUrl[%s]" % no, *sme.EXTRA_FIELDS, *opts})
         if not apply:
             return "미리보기: 바뀔 칸 %s · 추가 이미지 %d장%s (그림은 --apply 때 올립니다)" % (", ".join(c["field"] for c in res.changed) or "없음", len(pics), " · " + note if note else "")
         if res.mismatches or no not in ed.present([no]).present:
             raise Halt(EXIT_BAD, "저장한 값이 스피드고에 그대로 남지 않았습니다: %s" % (", ".join(m["field"] for m in res.mismatches) or "마이박스 목록에 없음"))
+    except sba.ItemFail as exc:
+        raise Halt(EXIT_BAD, exc.reason) from None
     except sme.SpeedgoError as exc:
         if exc.code != EXIT_AUTH:
             raise Halt(EXIT_BAD, exc.message) from None
@@ -532,7 +570,7 @@ def save(run, no, item, apply) -> str:
             run.call("POST", "api/precise/auto", {"stop": "도매매 로그인이 풀려 보내지 못했어요. 로그인을 고친 뒤 가공내역에서 다시 보내 주세요"})
         raise Halt(EXIT_AUTH, "%s\n  만든 것은 앱에 그대로 있고 세트권을 또 쓰지 않습니다. 로그인을 고친 뒤 todo 부터 이어 갑니다." % exc.message) from None
     run.call("POST", "api/precise/saved", {"item_no": no, "name": plan["final"]})
-    return "저장했습니다(추가 이미지 %d장%s). 다음은 todo." % (len(pics), " · " + note if note else "")
+    return "저장했습니다(추가 이미지 %d장%s). 다음은 todo." % (len(pics), (" · " + note if note else "") + ("" if plan["category"] else " · 이름·태그는 네이버 검색 확인 못 함"))
 
 
 # ---- 스마트스토어 속성·쇼츠(전송 뒤) ----------------------------------------
@@ -560,11 +598,12 @@ def filled(run, a) -> str:
 
 
 # ---- 보내기 ----------------------------------------------------------------
-def send(run, gid) -> str:
+def send(run, gid, only=None) -> str:
+    """only = 이 상품번호들만(없으면 묶음에서 보낼 것 모두)."""
     for b in run.batches():
         return "앞 묶음이 아직 끝나지 않았습니다.\n" + batch_text(run, b)
     run.account()
-    got = run.call("POST", "api/precise/send", {"id": gid})
+    got = run.call("POST", "api/precise/send", {"id": gid, **({"item_nos": only} if only else {})})
     stamp = "%d" % (run.clock() * 1000)
     for i, b in enumerate(got["batches"], 1):
         run.keep({"id": "%s-%d" % (stamp, i), "item_nos": b["item_nos"], "group": b["group"], "tries": 0})
@@ -573,6 +612,7 @@ def send(run, gid) -> str:
         out.append("마이박스에 저장하지 않아 뺀 상품: " + " ".join(got["unsaved"]))
     if got["recheck"]:
         out.append("앞서 보내고 결과를 못 받아 뺀 상품: %s — 스피드고 전송 목록에서 먼저 확인합니다" % " ".join(got["recheck"]))
+    out += ["이번에 빼고 보내는 마켓: %s — %s" % (h["label"], h["why"]) for h in got["held"]]
     left = run.batches()
     return "\n".join(out + [batch_text(run, left[0]) if left else "보낼 상품이 없습니다."])
 
@@ -677,7 +717,9 @@ def _parser():
     p.add_argument("--skip", action="append", default=[])
     p.add_argument("--shorts", action="store_true")
     p.add_argument("--failed", default="")
-    sub.add_parser("send").add_argument("--id", required=True)
+    p = sub.add_parser("send")
+    p.add_argument("--id", required=True)
+    p.add_argument("--item-no", action="append")
     p = sub.add_parser("window")
     p.add_argument("--batch", required=True)
     p.add_argument("--pick", action="store_true")
@@ -729,7 +771,7 @@ def command(run, a) -> str:
         if a.cmd == "save":
             return save(run, a.item_no, _load(a.file) if a.file else None, a.apply)
         if a.cmd == "send":
-            return send(run, a.id)
+            return send(run, a.id, a.item_no)
         if a.cmd == "press":
             return press(run, a.batch, _load(a.window))
         return sent(run, a.batch, [n for n in (a.nos or "").split(",") if n], _load(a.file) if a.file else None, a.not_sent)

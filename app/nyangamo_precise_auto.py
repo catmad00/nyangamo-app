@@ -186,6 +186,15 @@ def precise_auto_step():
                 _precise_put(conn, x_user, dict(d, auto=a["at"]))
         elif data.get("begin") is True:
             _precise_note(conn, x_user, "auto_now", "")         # 이미 도는 중이면 누른 표시를 남겨 두지 않는다 — 끝난 뒤 한 번 더 돌지 않게
+        if data.get("hold"):                                # 예약이 돌지 않아도 된다 — 회원이 [확인]에서 보내기로 하기 전에는 전송 묶음에 들지 않는다
+            biz, prefs = send_biz(conn, x_user)[0], _precise_prefs(conn, x_user)
+            d = next((d for d in _precise_docs(conn, x_user) if d["item_no"] == _item_no(data["hold"]) and d["go"]), None)
+            if not d or _send_state(_send_of(d, biz)) != "wait" or a.get("state") != "run" and _precise_stage(d, prefs) != "ok":
+                return _precise_bad("보류할 수 있는 상품이 아닙니다.", "NOT_NOW", 409)
+            d.update(hold=_label(data.get("why"), 100) or "확인이 필요해요", listed=True)
+            if d["photo"]["state"] == "ok":
+                d["photo"]["state"] = "ready"              # 확인 단계로 되돌린다
+            _precise_put(conn, x_user, d)
         if not a or a["state"] != "run":
             return answer("")
         biz, why = send_biz(conn, x_user)
@@ -193,14 +202,6 @@ def precise_auto_step():
             _auto_stop(conn, x_user, a, data.get("stop") or why or "도매매 계정과 사업자를 아직 맞추지 않았어요")
             return answer("done")
         docs = _auto_docs(conn, x_user, a)
-        if data.get("hold"):
-            d = next((d for d in _auto_open(conn, x_user, docs, biz) if d["item_no"] == _item_no(data["hold"])), None)
-            if not d or _send_state(_send_of(d, biz)) != "wait":
-                return _precise_bad("보류할 수 있는 상품이 아닙니다.", "NOT_NOW", 409)
-            d.update(hold=_label(data.get("why"), 100) or "확인이 필요해요", listed=True)
-            if d["photo"]["state"] == "ok":
-                d["photo"]["state"] = "ready"              # 확인 단계로 되돌린다
-            _precise_put(conn, x_user, d)
         prefs, runs = _precise_prefs(conn, x_user), _pay_runs(conn, x_user)
         for d in docs:
             if d["go"] and not d.get("hold") and _precise_stage(d, prefs) == "look":

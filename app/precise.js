@@ -136,7 +136,7 @@ window.Precise = function (ui) {
   // ---------- 상품 줄 ----------
   var NAMES = { naming: "상품명", photo: "대표 이미지", extra: "추가 이미지", intro: "소개 글", shorts: "쇼츠", attrs: "속성" }, PARTS = ["naming", "photo", "extra", "intro", "shorts", "attrs"];
   var DOING = { cands: "추가 상품 찾는 중", naming: "상품명 짓는 중", photo: "그림 그리는 중", attrs: "속성 찾는 중", extra: "추가 이미지 자르는 중", shorts: "쇼츠 만드는 중", intro: "소개 글 만드는 중" };
-  var WAYS = { together: "함께 찍기", circle: "사은품으로 붙이기" };
+  var WAYS = { together: "함께 찍기", circle: "추가 상품 붙이기" };
   /** 회원이 맞춤가공에서 만드는 묶음 */
   function batch() { return st.data.jobs.filter(function (j) { return !j.auto && !j.listed && j.stage !== "ok"; }); }
   function all(stage) { return batch().filter(function (j) { return j.stage === stage; }); }
@@ -922,7 +922,7 @@ window.Precise = function (ui) {
       card.appendChild(pic(j.thumb, "pc-shot", "메인 상품 대표이미지"));
       return void card.appendChild(el("p", "pc-say", "추가 상품이 없어 원본 대표이미지를 그대로 써요."));
     }
-    if (!p.state) return void card.appendChild(wait(circle ? "사은품을 붙이고 있어요" : "두 상품을 함께 찍고 있어요"));
+    if (!p.state) return void card.appendChild(wait(circle ? "추가 상품을 붙이고 있어요" : "두 상품을 함께 찍고 있어요"));
     if (p.state === "failed") card.appendChild(el("p", "pc-msg warn", (p.note || "그리지 못했어요") + " — 이 그림은 보내지 않아요. 아래에서 골라 주세요."));
     if (ready) {
       var box = el("div", "pc-shotbox");
@@ -934,7 +934,7 @@ window.Precise = function (ui) {
     }
     if (!fix) return;
     if (circle || p.tries < st.data.draws) tools.appendChild(ask("그림 다시", "ghost", function () { act(no, "redraw"); }, "pc-redraw"));
-    if (!circle) tools.appendChild(ask("사은품으로 붙이기", "ghost", function () { act(no, "circle"); }, "pc-circle"));
+    if (!circle) tools.appendChild(ask("추가 상품 붙이기", "ghost", function () { act(no, "circle"); }, "pc-circle"));
     card.appendChild(tools);
   }
 

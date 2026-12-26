@@ -722,7 +722,10 @@ def gift_pick():
         if cap is not None:                      # 서버가 상한·마진을 다시 본다
             tpl = next(iter(price_of(look, supply, cap if gift_won is None else gift_won, item_no, gift_no)["rows"].values()))["tpl"]
             body["sale_price"] = 10 * _ceil(supply * round(tpl["rate"] * 100) + 100 * tpl["add_price"], 1000)
-            _gift_settings(conn, x_user, biz_id)               # 옛 «최대 금액»이 서버에 남아 있으면 연다
+            if precise:
+                body["precise"] = True           # 회원의 사은품 설정(기본 모드용)을 보지도 바꾸지도 않는다 — 한도는 앱이 보낸 값으로
+            else:
+                _gift_settings(conn, x_user, biz_id)           # 옛 «최대 금액»이 서버에 남아 있으면 연다
             if (health_state(conn).get("features") or {}).get(GIFT_RATIO_FEATURE) is True:
                 body["ratio_pct"] = 0            # 한도는 add_price 하나로 — 옛 비율이 더 크게 잡지 않게
         if why:

@@ -18,8 +18,9 @@ plan.json  = GET api/precise/templates 의 plan 그대로
 group.json = POST api/precise/send 답의 group — {"kind","markets":{"smartstore":{"title","rate","add_price","discount"},…}}
 출력(stdout 한 줄) = {"ok", "groups":{묶음:{마켓:{status, title, rate, add_price, discount, reason}}}}
   status  own 회원이 쓰던 대표 템플릿 · exists 이미 있음 · would_create · created · off 꺼 둔 마켓 · needs_ai 못 만듦(reason)
-  shops 켠 마켓마다 {match, name, fp} — 스피드고에 적힌 상점이 냥허브의 이 사업자 것인가. match = same 같음 · other 다른 상점(보내지 않는다) · check 견줄 값이 없음(회원이 name 을 눈으로 확인) · many 한 마켓에 상점이 여럿(모두 이 사업자 것인지 회원이 확인하기 전에는 보내지 않는다)
-        name 은 스토어 이름이나 가린 번호, fp 는 그 상점의 지문(번호가 바뀌면 달라진다). 번호 원문은 냥허브에 «같은 가게인가»를 물을 때만 간다
+  shops 켠 마켓마다 {match, name, fp, ids} — 스피드고에 적힌 상점이 이 사업자 것인가. match = same 냥허브에 적힌 상점과 같음 · mine 어긋나는 것이 없음(회원이 이 도매매 계정에 직접 이은 상점이다) ·
+        check 냥허브에 적힌 상점과 다르거나 냥허브에 물어보지 못함 · other 다른 사업자의 상점. check·other 만 회원이 [내 상점이 맞아요]를 누를 때까지 멈춘다. 한 마켓에 상점이 여럿이면 가장 걸리는 것
+        name 은 스토어 이름이나 가린 번호, fp 는 그 상점의 지문(번호가 바뀌면 달라진다), ids 는 도매매 계정과 상관없는 상점 지문(앱이 앞서 다른 사업자에서 본 상점인지 가린다). 번호 원문은 냥허브에 «같은 가게인가»를 물을 때만 간다
   own·exists·created 만 보낼 수 있다. 그 밖의 마켓이 하나라도 있으면 그 묶음은 보내지 않는다
 
 지키는 것
@@ -165,11 +166,14 @@ def prepare_ours(client, key: str, want: dict) -> dict:
         if got["title"].startswith(stem) and same_price(got, want) and all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
             return {"status": "exists", **outline(got)}
     no = sst.parse_default_no(client.template_page(key, default_only=True))
-    if not no:
-        raise sap.NeedsAI("choose_default" if rows else "no_basic_template")
-    form, pairs = sap.edit_form(client.template_edit(key, no), key, no)
-    blank = next((n for n in NEED[key] if not sap.pair_value(pairs, n).strip()), "")
-    if blank:
+    if not rows:
+        raise sap.NeedsAI("no_basic_template")
+    # 대표가 없으면 회원이 가장 나중에 만든 것부터 — 출고지·반품지가 채워진 것을 베낀다(대표로 바꾸지는 않는다)
+    for base in [no] if no else sorted((n for n, _ in rows), key=int, reverse=True):
+        form, pairs = sap.edit_form(client.template_edit(key, base), key, base, need_default=bool(no))
+        if all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
+            break
+    else:
         raise sap.NeedsAI("basic_blank")
     title = next(t for t in [want["title"]] + ["%s (%d)" % (want["title"], i) for i in range(2, 99)] if t not in titles)
     for name, value in (("no", "0"), ("subject", title), ("defaultSet", False), ("freeDelivery", want["free"]), ("rate", _num(want["rate"])), ("op_rate", _num(want["rate"])),
@@ -221,42 +225,63 @@ HUB = {"gmkt": "esm", "iac": "esm"}
 
 
 def hub_match(hub, biz_id: str, sellers: dict) -> dict:
-    """{스피드고 마켓: 번호} → {스피드고 마켓: same|other}. 견주지 못한 마켓은 없다. 옥션·G마켓은 냥허브에서 한 마켓이라 따로 묻는다."""
+    """{스피드고 마켓: 번호} → {스피드고 마켓: same·mine·check·other}. 물어보지 못한 마켓은 없다. 옥션·G마켓은 냥허브에서 한 마켓이라 따로 묻는다."""
     out = {}
     for ask in ({k: v for k, v in sellers.items() if k != "iac"}, {k: v for k, v in sellers.items() if k == "iac"}):
         if not ask:
             continue
-        try:
-            rows = {r.get("market"): r.get("seller_match") for r in hub.biz_market_status(biz_id, {HUB.get(k, k): v for k, v in ask.items()}).get("markets") or [] if isinstance(r, dict)}
-        except NyangamoError:
+        for _ in range(2):                          # 한 번 끊긴 것으로 회원에게 묻지 않는다
+            try:
+                rows = {r.get("market"): r for r in hub.biz_market_status(biz_id, {HUB.get(k, k): v for k, v in ask.items()}).get("markets") or [] if isinstance(r, dict)}
+                break
+            except NyangamoError:
+                rows = None
+        if rows is None:
             continue
-        out.update({k: rows[HUB.get(k, k)] for k in ask if rows.get(HUB.get(k, k)) in ("same", "other")})
+        for k in ask:
+            row = rows.get(HUB.get(k, k)) or {}
+            say = {"same": "same", "other": "check"}.get(row.get("seller_match"), "mine")
+            out[k] = "other" if row.get("seller_biz") == "other" and say != "same" else say
     return out
+
+
+WORST = ("same", "mine", "check", "other")
 
 
 def read_shops(cfg: dict, hub, domeme_id: str) -> dict:
-    """켠 마켓마다 {match, name, fp}. 확실히 같을 때만 same — 냥허브에 못 물으면 check, 계정이 여럿이면 어느 것으로 갈지 몰라 many."""
+    """켠 마켓마다 {match, name, fp, ids}. 이 도매매 로그인에 이어진 상점은 회원이 직접 넣은 것이라 어긋나는 것이 없으면 이 사업자 것으로 본다. 상점이 여럿인데 모두 이 사업자 것인지 모르거나, 냥허브에 물어보지 못했으면 check."""
     vals, on = cfg["_values"], [m for m in sst.MARKETS if cfg["markets"][m["key"]]["switch"]]
-    biz = None
     try:
-        biz = match_biz([b for b in (hub.biz_list().get("businesses") or []) if isinstance(b, dict)], domeme_id)[0] if hub and domeme_id else None
+        all_biz = [b for b in (hub.biz_list().get("businesses") or []) if isinstance(b, dict)] if hub and domeme_id else []
     except NyangamoError:
-        pass
-    one = {m["key"]: len(cfg["markets"][m["key"]]["account_slots"]) == 1 for m in on}
-    got = hub_match(hub, biz["id"], {m["key"]: vals[SELLER[m["key"]]] for m in on if one[m["key"]] and vals.get(SELLER.get(m["key"], ""))}) if biz else {}
-    mine = {s for b in [biz or {}] for m in b.get("markets") or [] if isinstance(m, dict) and m.get("market") == "smartstore" for s in [_shop(m.get("shop"))] if s}
+        all_biz = []
+    biz = match_biz(all_biz, domeme_id)[0] if all_biz else None
+    names = lambda rows: {s for b in rows for m in b.get("markets") or [] if isinstance(m, dict) and m.get("market") == "smartstore" for s in [_shop(m.get("shop"))] if s}
+    mine, theirs = names([biz] if biz else []), names(b for b in all_biz if b is not biz)
+    slots = {m["key"]: cfg["markets"][m["key"]]["account_slots"] or [1] for m in on}
+    found = {m["key"]: [] for m in on}
+    for n in range(1, max([max(v) for v in slots.values()] or [0]) + 1) if biz else ():
+        here = {m["key"]: vals.get(m["slots"][n - 1]) or "" for m in on if n in slots[m["key"]]}
+        got = hub_match(hub, biz["id"], {k: v for k, v in here.items() if v and k != "smartstore"})
+        for k in here:
+            if k == "smartstore":                           # 번호 종류가 달라 이름으로만 견준다
+                name = _shop(vals.get("ssShopID" + ("" if n == 1 else str(n))))
+                got[k] = "same" if name and name in mine else "other" if name and name in theirs else "check" if mine else "mine"
+            found[k].append(got.get(k, "check"))
     out = {}
     for m in on:
         key, name = m["key"], str(vals.get("ssShopID") or "").strip() if m["key"] == "smartstore" else ""
-        if key == "smartstore" and one[key] and len(mine) == 1 and _shop(name) in mine:
-            got[key] = "same"                               # 번호 종류가 달라 이름으로만 견준다. 이름이 다르면 «다른 상점»이라 하지 않는다(바꿔 적었을 수 있다)
-        slots = cfg["markets"][key]["account_slots"]
-        if len(slots) > 1:
-            got[key] = "many"
-            name = " · ".join(str((vals.get("ssShopID" + ("" if n == 1 else str(n))) if key == "smartstore" else "") or sst.mask_id(vals.get(m["slots"][n - 1], ""))) for n in slots)
-        raw = "|".join([key, domeme_id.lower()] + [str(vals.get(f) or "") for f in dict.fromkeys([*m["fields"], *m["slots"]]) if "Key" not in f] + [str(n) for n in slots])
-        out[key] = {"match": got.get(key, "check"), "name": name or sst.mask_id(vals.get(SELLER.get(key) or m["seller"], "")), "fp": hashlib.sha256(raw.encode()).hexdigest()[:16]}
+        if len(slots[key]) > 1:
+            name = " · ".join(str((vals.get("ssShopID" + ("" if n == 1 else str(n))) if key == "smartstore" else "") or sst.mask_id(vals.get(m["slots"][n - 1], ""))) for n in slots[key])
+        raw = "|".join([key, domeme_id.lower()] + [str(vals.get(f) or "") for f in dict.fromkeys([*m["fields"], *m["slots"]]) if "Key" not in f] + [str(n) for n in cfg["markets"][key]["account_slots"]])
+        worst = max(found[key] or ["check"], key=WORST.index)
+        out[key] = {"match": "check" if worst == "mine" and len(slots[key]) > 1 else worst, "name": name or sst.mask_id(vals.get(SELLER.get(key) or m["seller"], "")), "fp": _mark(raw),
+                    "ids": [_mark("%s|%s" % (key, vals[f])) for f in (m["slots"][n - 1] for n in slots[key]) if vals.get(f)]}
     return out
+
+
+def _mark(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _shop(name) -> str:

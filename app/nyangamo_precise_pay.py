@@ -321,7 +321,7 @@ def pay_after(out):
 def pay_view(runs, doc):
     """화면에 보일 한 줄 — {paid, lost(이 상품은 더 만들 수 없다), why}."""
     run = runs.get(doc.get("run") or "") or {}
-    return {"paid": bool(run.get("tried")), "lost": run.get("state") == "lost", "why": run.get("why") or ("사은품으로 붙여 한 번 더 만들어요. 세트권은 더 쓰지 않아요." if run.get("attempt") == 2 and run.get("state") == "paid" and doc["item_no"] in run["retry"] else "")}
+    return {"paid": bool(run.get("tried")), "lost": run.get("state") == "lost", "why": run.get("why") or ("추가 상품을 붙여 한 번 더 만들어요. 세트권은 더 쓰지 않아요." if run.get("attempt") == 2 and run.get("state") == "paid" and doc["item_no"] in run["retry"] else "")}
 
 
 def pay_cost(conn, docs):

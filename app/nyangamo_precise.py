@@ -855,7 +855,7 @@ def _precise_act(conn, x_user, doc, data):
             return "지금 그리는 중이에요."
         style = "circle" if act == "circle" else photo["style"]
         if style == "together" and photo["tries"] >= PRECISE_DRAWS:
-            return "함께 찍기는 한 상품에 %d장까지예요. 사은품으로 붙이거나 이 상품을 빼 주세요." % PRECISE_DRAWS
+            return "함께 찍기는 한 상품에 %d장까지예요. 추가 상품 붙이기로 바꾸거나 이 상품을 빼 주세요." % PRECISE_DRAWS
         doc.update(_precise_blank(("photo",) + PRECISE_USES_PHOTO, photo, style), hold=doc.get("hold") and "새 그림을 확인해 주세요")
     else:
         return "알 수 없는 요청이에요."

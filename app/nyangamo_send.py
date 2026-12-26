@@ -22,6 +22,7 @@ SEND_WHY = {      # 템플릿을 못 만든 까닭 · 전송 창이 안 맞는 �
 SEND_LABELS = dict(SETUP_MARKETS)
 SEND_OURS = ("[냥아모]", "[피클AI]")      # 우리가 만든 템플릿의 제목 머리 — 뒤는 앞 판이 지은 것. scripts/speedgo_setup_apply.py OURS 와 같은 값
 SHOP_FP_RE = re.compile(r"^[0-9a-f]{16}$")
+SHOP_SEEN = 200                # 어느 도매매 계정에서 본 상점인지 기억하는 수(지문만)
 SHOP_KEEP = 8                  # 마켓마다 기억하는 «제 상점이 맞아요» 수 — 사업자를 오가도 다시 묻지 않는다
 
 
@@ -117,15 +118,12 @@ def precise_used(conn, x_user):
 
 
 def send_todo(conn, x_user):
-    """보내기 전에 막힐 것을 미리 [회원에게 보일 글] — 대표 템플릿을 만들 전화번호가 비었거나, 견주지 못한 상점을 아직 확인하지 않았다."""
+    """보내기 전에 막힐 것을 미리 [회원에게 보일 글] — 대표 템플릿을 만들 전화번호가 비었거나, 이 사업자 것이 아닐 수 있는 상점을 아직 확인하지 않았다."""
     state = (_json((_setup_row(conn, x_user) or {"state_json": ""})["state_json"]) or {}).get("markets") or []
     bare = [m for m in state if m.get("switch") is not False and m.get("status") == "connected" and not (m.get("templates") or {}).get("default")]
     out = ["설정의 «상품 페이지에 넣을 내 정보»에 A/S 전화번호를 넣어 주세요"] if bare and "as_phone" in setup_contact(conn, x_user)["missing"] else []
-    for state, say in (("check", "내 상점이 맞아요"), ("many", "모두 내 상점이 맞아요")):
-        names = [" ".join(filter(None, (s["label"], s["name"]))) for s in send_shops(conn, x_user) if s["state"] == state]
-        if names:
-            out.append("설정의 «연결 상태»에서 상점을 보고 [%s]를 눌러 주세요: %s" % (say, ", ".join(names)))
-    return out + ["%s는 다른 사업자의 상점이에요. 스피드고 [마켓계정관리]에서 바꿔 주세요" % s["label"] for s in send_shops(conn, x_user) if s["state"] == "other"]
+    names = [" ".join(filter(None, (s["label"], s["name"]))) for s in send_shops(conn, x_user) if s["state"] in SHOP_ASK]
+    return out + (["설정의 «연결 상태»에서 상점을 보고 [내 상점이 맞아요]를 눌러 주세요: %s" % ", ".join(names)] if names else [])
 
 
 def _ahead_steps(conn, x_user):
@@ -173,16 +171,19 @@ def _send_report(conn, x_user):
 
 
 # ---------- 상점 대조 ----------
-# 사업자는 도매매 아이디로 정하지만, 그 스피드고에 이어진 마켓 상점이 다른 사업자 것일 수 있다 → 스피드고에 적힌 상점을 따로 읽어 견준다
+# 그 도매매 계정에 이어진 상점은 회원이 직접 넣은 것이라 내 상점으로 본다. 다른 사업자의 상점으로 이미 알거나 냥허브 값과 다를 때만 멈추고 묻는다
+SHOP_ASK = ("check", "other")
+
+
 def _shop_oks(conn, x_user):
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("shop_ok:" + x_user,)).fetchone()
     return (_json(row["v"]) if row else None) or {}
 
 
 def send_shops(conn, x_user):
-    """마지막으로 읽은 스피드고 상점 [{market, label, name, state, fp}] · state = same · ok(회원이 확인함) · check(확인 필요) · many(상점이 여럿, 확인 필요) · other(다른 상점)."""
+    """마지막으로 읽은 스피드고 상점 [{market, label, name, state, fp}] · state = same · mine(어긋나는 것 없음) · ok(회원이 확인함) · check(냥허브 값과 다르거나 못 물어봄) · other(다른 사업자의 상점)."""
     got, oks = _send_report(conn, x_user).get("shops") or {}, _shop_oks(conn, x_user)
-    return [{"market": k, "label": SEND_LABELS[k], "name": got[k]["name"], "fp": got[k]["fp"], "state": "ok" if got[k]["match"] in ("check", "many") and got[k]["fp"] in oks.get(k, []) else got[k]["match"]}
+    return [{"market": k, "label": SEND_LABELS[k], "name": got[k]["name"], "fp": got[k]["fp"], "state": "ok" if got[k]["match"] in SHOP_ASK and got[k]["fp"] in oks.get(k, []) else got[k]["match"]}
             for k in SEND_LABELS if k in got]
 
 
@@ -191,21 +192,35 @@ def _shop_why(shop):
     if not shop:
         return "어느 상점으로 가는지 아직 확인하지 않았어요"
     if shop["state"] == "other":
-        return "스피드고에 다른 사업자의 상점이 연결돼 있어요"
-    if shop["state"] == "many":
-        return "상점이 여러 곳 연결돼 있어요. 모두 이 사업자의 상점인지 확인해 주세요"
+        return "다른 사업자의 상점이 연결돼 있어요. 내 상점이 맞는지 확인해 주세요"
     return "내 상점이 맞는지 확인해 주세요" if shop["state"] == "check" else ""
 
 
-def _shop_rows(raw):
-    """prepare 출력의 shops 에서 아는 것만. 모르는 모양은 버린다 — 버린 마켓은 «확인 안 됨»이 된다."""
-    return {k: {"match": v["match"], "name": _label(v.get("name"), 100), "fp": v["fp"]} for k, v in (raw if isinstance(raw, dict) else {}).items()
-            if k in SEND_LABELS and isinstance(v, dict) and v.get("match") in ("same", "other", "check", "many") and isinstance(v.get("fp"), str) and SHOP_FP_RE.match(v["fp"])}
+def _shop_rows(conn, x_user, raw):
+    """prepare 출력의 shops 에서 아는 것만. 모르는 모양은 버린다 — 버린 마켓은 «확인 안 됨»이 된다. 앞서 다른 도매매 계정에서 본 상점이면 냥허브가 몰라도 other."""
+    fp_ok = lambda v: isinstance(v, str) and bool(SHOP_FP_RE.match(v))
+    rows = {k: v for k, v in (raw if isinstance(raw, dict) else {}).items()
+            if k in SEND_LABELS and isinstance(v, dict) and v.get("match") in ("same", "mine", "many") + SHOP_ASK and fp_ok(v.get("fp"))}      # many = 앞 판 스크립트
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("shop_seen:" + x_user,)).fetchone()
+    seen, me, out = (_json(row["v"]) if row else None) or {}, _mark16((_biz_account(conn, x_user).get("id") or "").lower()), {}
+    for k, v in rows.items():
+        match, ids = "check" if v["match"] == "many" else v["match"], [i for i in v["ids"][:9] if fp_ok(i)] if isinstance(v.get("ids"), list) else []
+        if match == "mine" and any(seen.get(i, me) != me for i in ids):
+            match = "other"
+        if match in ("same", "mine"):
+            seen.update({i: me for i in ids})
+        out[k] = {"match": match, "name": _label(v.get("name"), 100), "fp": v["fp"]}
+    conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("shop_seen:" + x_user, json.dumps(dict(list(seen.items())[-SHOP_SEEN:])), now()))
+    return out
+
+
+def _mark16(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 @app.post("/api/biz/shop-ok")
 def shop_ok():
-    """{market, fp} — [내 상점이 맞아요]. 회원만 누른다. 화면에 보인 그 상점(fp)이 지금도 그대로일 때만 적는다. 다른 사업자 것으로 확인된 상점은 이것으로 풀 수 없다."""
+    """{market, fp} — [내 상점이 맞아요]. 회원만 누른다. 화면에 보인 그 상점(fp)이 지금도 그대로일 때만 적는다."""
     conn = db()
     try:
         x_user, via_token = curation_writer(conn)
@@ -214,9 +229,9 @@ def shop_ok():
         data = request.get_json(silent=True)
         data = data if isinstance(data, dict) else {}
         shop = next((s for s in send_shops(conn, x_user) if s["market"] == data.get("market") and s["fp"] == data.get("fp")), None)
-        if not shop or shop["state"] == "other":
+        if not shop:
             return jsonify(ok=False, code="SHOP_CHANGED", error="연결된 상점이 바뀌었어요. 채팅에 «템플릿 다시 확인해 줘»라고 해 주세요."), 409
-        if shop["state"] in ("check", "many"):
+        if shop["state"] in SHOP_ASK:
             oks = _shop_oks(conn, x_user)
             oks[shop["market"]] = (oks.get(shop["market"], []) + [shop["fp"]])[-SHOP_KEEP:]
             conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)", ("shop_ok:" + x_user, json.dumps(oks), now()))
@@ -240,17 +255,16 @@ def _send_window(report, group_id, markets):
     return {"kind": group_id.split("-")[0], "id": group_id, "markets": {k: {n: got[k].get(n) for n in ("title", "rate", "add_price", "discount")} for k in markets}}
 
 
-def _send_blocked(report, rows, shops):
-    """이 정밀 묶음을 지금 보낼 수 없는 까닭 | ''. shops = send_shops — 상점이 확인되지 않은 마켓이 있으면 보내지 않는다."""
+def _send_split(report, rows, shops):
+    """이 묶음의 마켓을 (보낼 마켓, 빼고 보낼 마켓 [{…, why}], 아예 못 보내는 까닭 | '') 으로. shops = send_shops.
+    준비가 안 된 마켓 하나 때문에 나머지를 멈추지 않는다 — 그 마켓은 까닭과 함께 남아 나중에 거기만 다시 보낼 수 있다."""
     if not rows:
-        return "템플릿을 아직 확인하지 않았어요"
-    bad = next((m for m in rows if m["state"] not in SEND_READY), None)
-    if bad:
-        return "%s — %s" % (bad["label"], bad["why"] or "템플릿이 아직 없어요")
-    if now() - report["at"] >= SEND_TPL_FRESH:
-        return "템플릿을 다시 확인해야 해요"
+        return [], [], "템플릿을 아직 확인하지 않았어요"
     by = {s["market"]: s for s in shops}
-    return next(("%s — %s" % (m["label"], why) for m, why in ((m, _shop_why(by.get(m["market"]))) for m in rows) if why), "")
+    said = [dict(m, why=(m["why"] or "템플릿이 아직 없어요") if m["state"] not in SEND_READY else _shop_why(by.get(m["market"]))) for m in rows]
+    good, held = [m for m in said if not m["why"]], [m for m in said if m["why"]]
+    stale = now() - report["at"] >= SEND_TPL_FRESH
+    return good, held, "%s — %s" % (held[0]["label"], held[0]["why"]) if not good else "템플릿을 다시 확인해야 해요" if stale else ""
 
 
 # ---------- 정밀 묶음 ----------
@@ -345,8 +359,9 @@ def _send_groups(conn, x_user, docs=None):
                            "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
                            "fill": _fill_state(send), "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
-        g["markets"] = _send_markets(report, g["id"])
-        g["why"] = _send_blocked(report, g["markets"], shops) if g["id"] != "none" else "정한 마진이 안 남는 상품이에요"
+        g["markets"], g["held"], g["why"] = _send_split(report, _send_markets(report, g["id"]), shops)
+        if g["id"] == "none":
+            g["why"] = "정한 마진이 안 남는 상품이에요"
         g["ready"] = not g["why"]
     return sorted(out.values(), key=lambda g: (g["kind"] != "nyang", -g["rate"]))
 
@@ -419,7 +434,7 @@ def send_template_report():
                 want = step_want(gid, k) if gid != "basic" else None
                 if want and v["status"] in SEND_READY and (any(v[n] != want[n] for n in ("rate", "add_price", "discount")) or v["free"] is not True or not v["title"].startswith(SEND_OURS)):
                     v.update(status="needs_ai", reason="save_unverified")
-        kept.update(at=now() if groups else kept["at"], shops=_shop_rows(data.get("shops")))
+        kept.update(at=now() if groups else kept["at"], shops=_shop_rows(conn, x_user, data.get("shops")))
         if data.get("ahead") is True:                       # 못 만든 마켓이 있어도 다시 권하지 않는다 — 까닭은 보낼 때 다시 보인다
             who, done = (_biz_account(conn, x_user).get("id") or "").lower(), _ahead_done(conn, x_user)
             done[who] = list(dict.fromkeys((done.get(who) or []) + [g for g in groups if g != "basic"]))[-60:]
@@ -432,15 +447,16 @@ def send_template_report():
 
 
 def _basic_markets(conn, x_user, report, gid="basic"):
-    """기본 묶음의 마켓 — 다른 사업자의 상점이 이어졌거나 상점이 여럿인데 확인받지 않은 마켓은 템플릿이 있어도 보내지 않는 것으로 친다. 확인이 안 된 상점(check)은 막지 않는다 — 화면이 이름을 보여 주고 묻는다."""
-    other = {s["market"]: _shop_why(s) for s in send_shops(conn, x_user) if s["state"] in ("other", "many")}
+    """기본 묶음의 마켓 — 다른 사업자의 상점이 이어졌는데 확인받지 않은 마켓은 템플릿이 있어도 보내지 않는 것으로 친다. 확인이 안 된 상점(check)은 막지 않는다 — 화면이 이름을 보여 주고 묻는다."""
+    other = {s["market"]: _shop_why(s) for s in send_shops(conn, x_user) if s["state"] == "other"}
     return [dict(m, state="other_shop", why=other[m["market"]]) if m["market"] in other else m for m in _send_markets(report, gid)]
 
 
 def _send_held(conn, x_user, report, gid="basic"):
     """기본 묶음에서 못 보내는 첫 마켓과 까닭 | ''."""
     rows = _basic_markets(conn, x_user, report, gid)
-    return _send_blocked(report, rows, [{"market": m["market"], "state": "same"} for m in rows])
+    _, held, why = _send_split(report, rows, [{"market": m["market"], "state": "same"} for m in rows])
+    return "%s — %s" % (held[0]["label"], held[0]["why"]) if held else why
 
 
 def send_basic_view(conn, x_user, gid="basic"):
@@ -477,7 +493,7 @@ def precise_send_ok():
 
 @app.post("/api/precise/send")
 def precise_send():
-    """{id} — 묶음 하나를 보내기 시작한다(피클만) → {batches:[{item_nos, group}], recheck:[..]}.
+    """{id, item_nos?} — 묶음 하나를 보내기 시작한다(피클만) → {batches:[{item_nos, group}], held:[{label, why}] 빼고 보내는 마켓, recheck:[..]}. item_nos 를 주면 그 상품만.
     이미 간 마켓은 뺀다. 그래서 상품마다 남은 마켓이 다르면 batches 가 나뉜다. recheck = 앞서 보냈는데 결과를 못 받은 상품 — 스피드고 전송 목록을 보고 결과부터 올린다."""
     def write(conn, x_user, via_token, data):
         if not via_token:
@@ -496,16 +512,20 @@ def precise_send():
             return _precise_bad("보낼 묶음이 아니에요.", "NOT_FOUND", 404)
         if not g["ready"]:
             return _precise_bad(g["why"], "NO_TEMPLATE", 409)
+        only = data.get("item_nos")
+        if only is not None and not (isinstance(only, list) and only and set(map(str, only)) <= {i["item_no"] for i in g["items"]}):
+            return _precise_bad("이 묶음에 없는 상품이에요.", "NOT_FOUND", 404)
         report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"]], {}, [], []
         for d in docs:
             item = next((i for i in g["items"] if i["item_no"] == d["item_no"]), None)
-            if not item or not item["ask"]:                 # 회원이 아직 보내라고 하지 않았다
+            if not item or not item["ask"] or only and d["item_no"] not in map(str, only):      # 회원이 아직 보내라고 하지 않았다
                 continue
             if item["state"] == "unknown":
                 recheck.append(d["item_no"])
                 continue
             old = dict(_send_of(d, biz) or {"markets": {}}, step=g["id"])
-            old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]}}
+            old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]},
+                              **{m["market"]: [False, m["why"]] for m in g["held"] if not (old["markets"].get(m["market"]) or [False])[0]}}
             left = [m for m in on if m not in item["skip"] and not (old["markets"].get(m) or [False])[0]]
             if not left:
                 continue
@@ -515,7 +535,7 @@ def precise_send():
             batches.setdefault(tuple(left), []).append(d["item_no"])
             d.setdefault("sends", {})[biz] = {**old, "at": now(), "why": "", "asked": left}
             _precise_put(conn, x_user, d)
-        return jsonify(ok=True, id=g["id"], recheck=recheck, unsaved=unsaved, batches=[{"item_nos": nos, "group": _send_window(report, g["id"], ms)} for ms, nos in batches.items()])
+        return jsonify(ok=True, id=g["id"], held=[{k: m[k] for k in ("market", "label", "why")} for m in g["held"]], recheck=recheck, unsaved=unsaved, batches=[{"item_nos": nos, "group": _send_window(report, g["id"], ms)} for ms, nos in batches.items()])
     return _precise_open(write)
 
 

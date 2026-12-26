@@ -939,7 +939,7 @@ def _contact_saved(row):
 
 def _contact_shop(conn, x_user):
     """이 사업자의 스마트스토어 이름(스피드고에서 읽은 것 › 냥허브에 적힌 것) › 다른 마켓의 상점 이름 › 사업자 이름. 가린 번호는 이름이 아니다."""
-    read = [s["name"] for s in send_shops(conn, x_user) if s["market"] == "smartstore" and s["state"] in ("same", "ok")]
+    read = [s["name"] for s in send_shops(conn, x_user) if s["market"] == "smartstore" and s["state"] in ("same", "mine", "ok")]
     seen = conn.execute("SELECT payload FROM biz_cache WHERE x_user=?", (x_user,)).fetchone()
     rows = ((_json(seen["payload"]) if seen else None) or {}).get("businesses") or []
     cur = current_biz(conn, x_user, rows)

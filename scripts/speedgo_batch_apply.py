@@ -5,9 +5,9 @@
 기본은 미리보기 — `--apply` 일 때만 담고 저장한다.
 
 입력 items.json = [{item_no, supplier_id?, biz_id?, name:{4필드}, tags:[10],
-                    pool:<parse 출력 경로 또는 객체>, category?:{code,name}|{path,ids},
+                    pool:<parse 출력 경로 또는 객체 · 네이버 검색이 막혔으면 {supplier:{title, keywords}}>, category?:{code,name}|{path,ids},
                     banner_color?, gift_item_no?·gift_title?·gift_price?·gift_thumb?·gift_why?·gift_opt_code?·gift_opt_name?·gift_opt_count?}]   # 가공 기록에 그대로 싣는다
-출력: 끝에 건마다 JSON 한 줄 {item_no, ok, stage, reason, changed, saved, verified, ss_cate, logged}, 그다음 {summary:{…}}
+출력: 끝에 건마다 JSON 한 줄 {item_no, ok, stage, reason, changed, saved, verified, ss_cate, logged, unchecked?(검색 확인 못 함)}, 그다음 {summary:{…}}
   stage: input|name|tags|ban|category|mybox(담기 실패·저장 뒤 목록에 없음)|edit|verify|log
 종료코드: 0 전부 성공 · 2 사용법 · 3 연결 실패 · 4 로그인 실패(전체 중단) · 5 일부 건 실패
 """
@@ -116,6 +116,20 @@ def check_item_tags(pool: dict, tags, final_name: str) -> list[str]:
     return res["allowed"]
 
 
+def supplier_tags(supplier: dict, tags, final_name: str) -> list[str]:
+    """네이버 검색이 막힌 상품 — 공급사가 준 키워드와 원본 상품명의 낱말(한 개나 두 개를 붙인 것)만 태그로 받는다. 억지로 10개를 채우지 않는다."""
+    flat = lambda t: re.sub(r"\s+", "", str(t))
+    words, given = str(supplier.get("title") or "").split(), supplier.get("keywords") or []
+    if not words or not isinstance(given, list) or not isinstance(tags, list):
+        raise ItemFail("tags", "supplier 는 {title: 공급사 원본 상품명, keywords: [공급사 키워드]}, tags 는 배열입니다")
+    known = {flat(t) for t in given} | set(words) | {a + b for a in words for b in words if a != b}
+    used = set(final_name.split())
+    bad = [t for t in tags if not isinstance(t, str) or flat(t) not in known or t in used]
+    if bad or not 1 <= len(tags) <= MAX_KEYWORDS or len({flat(t) for t in tags}) != len(tags):
+        raise ItemFail("tags", "공급사 자료에 없거나 상품명 어절과 같은 태그: " + ", ".join(map(str, bad)) if bad else f"태그는 겹치지 않게 1~{MAX_KEYWORDS}개")
+    return list(tags)
+
+
 def ban_check(client, texts: list[str], biz_id: str | None):
     try:
         data = client.ban_check(texts, biz_id=biz_id or None)
@@ -142,7 +156,7 @@ def pick_category(item: dict, pool: dict) -> tuple[str, str]:
         raise ItemFail("category", exc.message) from None
 
 
-def record_curation(item: dict, final: str, tags: list[str], code: str, brand: str, cmd_base: str) -> None:
+def record_curation(item: dict, final: str, tags: list[str], category, brand: str, cmd_base: str) -> None:
     """냥아모 가공 기록을 저장한 값으로 맞춘다 — `POST api/curation/log`(biz_id+item_no 기준 덮어쓰기).
     상품명·태그 10개·ss_cate_code·brand(폼의 brands 칸, 비면 안 보냄). 실패는 ItemFail('log')."""
     try:
@@ -158,7 +172,7 @@ def record_curation(item: dict, final: str, tags: list[str], code: str, brand: s
         if not biz_id:
             raise ItemFail("log", "냥아모 가공 기록에서 이 상품을 찾지 못함(biz_id 를 넘겨 주세요)")
         payload = {"biz_id": biz_id, "item_no": str(item["item_no"]), "after_title": final,
-                   "keywords": tags, "ss_cate_code": code}
+                   "keywords": tags, **({"ss_cate_code": category[0]} if category else {})}
         if brand:
             payload["brand"] = brand
         for key in LOG_EXTRA:              # AI 가 고른 강조색·사은품 — 준 칸만(안 준 칸은 서버가 그대로 둔다)
@@ -218,17 +232,27 @@ def check(row: dict, item: dict, client, args) -> dict:
         raise ItemFail("name", " / ".join(problems))
     final = name["final_product_name"].strip()
     pool = _load_pool(item.get("pool"))
-    tags = check_item_tags(pool, item.get("tags"), final)
+    supplier = pool.get("supplier")
+    tags = supplier_tags(supplier, item.get("tags"), final) if isinstance(supplier, dict) else check_item_tags(pool, item.get("tags"), final)
     ban_check(client, [final] + tags, item.get("biz_id"))
+    if isinstance(supplier, dict) and not item.get("category"):      # 카테고리는 스피드고에 이미 들어 있는 공급사 것을 그대로 둔다
+        row["unchecked"] = True
+        return {"final": final, "tags": tags, "category": None}
     code, label = pick_category(item, pool)
     row["ss_cate"] = {"code": code, "name": label}
-    return {"final": final, "tags": tags, "code": code, "label": label}
+    return {"final": final, "tags": tags, "category": (code, label)}
+
+
+def need_category(before: dict) -> None:
+    """검색으로 정하지 못한 카테고리 — 스피드고에도 비어 있으면 마켓에 보낼 수 없다."""
+    if not str(before.get("ssCateVal") or "").strip():
+        raise ItemFail("category", "네이버 검색이 막혔고 스피드고에도 스마트스토어 카테고리가 비어 있음")
 
 
 def save(row: dict, job: dict, editor: Editor, args) -> None:
     try:
         res = edit_run(editor, row["item_no"],
-                       Edits(name=job["final"], keywords=job["tags"], ss_category=(job["code"], job["label"])),
+                       Edits(name=job["final"], keywords=job["tags"], ss_category=job["category"]),
                        confirm=args.apply, upload_only_file=None, extra_file=None, allow=ALLOW_FIELDS)
     except SpeedgoError as exc:
         if exc.code == EXIT_AUTH:
@@ -237,6 +261,8 @@ def save(row: dict, job: dict, editor: Editor, args) -> None:
     row.update(changed=[c["field"] for c in res.changed], saved=res.saved, verified=res.verified)
     if res.mismatches:
         raise ItemFail("verify", "저장 뒤 반영 안 됨: " + ", ".join(m["field"] for m in res.mismatches))
+    if not job["category"]:
+        need_category(res.before)
     job["brand"] = res.before.get("brands", "").strip()
     row["ok"] = True
 
@@ -255,7 +281,7 @@ def confirm_saved(rows: list[dict], editor: Editor) -> None:
 
 
 def log_saved(row: dict, item: dict, job: dict, args) -> None:
-    record_curation(item, job["final"], job["tags"], job["code"], job["brand"], args.log_cmd_base)
+    record_curation(item, job["final"], job["tags"], job["category"], job["brand"], args.log_cmd_base)
     row["logged"] = True
 
 

@@ -2115,7 +2115,7 @@
         <input id="fMargin" aria-labelledby="fMarginLbl" type="number" inputmode="numeric" min="5" max="40" step="1"><span class="unit">%</span>
       </div>
       <p class="sbsay" id="marginOld" hidden></p>
-      <p class="sbsay">배송비 포함 판매가에서 수수료·배송비·공급가·사은품을 다 빼고 남는 돈</p>
+      <p class="sbsay">배송비 포함 판매가에서 수수료·배송비·공급가·추가 상품을 다 빼고 남는 돈</p>
       <div class="field" id="nyangRow" hidden>
         <span class="lbl2">냥아모 권장가격<b class="fsay" id="fNyangSay" role="status" hidden></b><span id="fNyangSub"></span></span>
         <button class="switch" id="fNyang" type="button" role="switch" aria-checked="false" aria-label="냥아모 권장가격"></button>
@@ -2124,7 +2124,7 @@
       <div id="gsRoom" hidden>
         <div class="pmwrap">
           <table class="pmtable">
-            <thead><tr><th scope="col">공급가</th><th scope="col">사은품 최대</th><th scope="col">판매가<small>배송비 포함</small></th><th scope="col">남는 돈</th></tr></thead>
+            <thead><tr><th scope="col">공급가</th><th scope="col">추가 상품 최대</th><th scope="col">판매가<small>배송비 포함</small></th><th scope="col">남는 돈</th></tr></thead>
             <tbody id="gsRows"></tbody>
           </table>
         </div>
@@ -2193,10 +2193,10 @@
         <p class="bnrnote">성인 상품은 늘 빼요 · 새로 담는 공급사부터</p>
         <p class="bnrnote"><span id="fltBanned"></span> · <a class="lnkbtn golink" href="https://catmad.kr/pages/supplier/supplier.php" target="_blank" rel="noopener">냥허브에서 보기</a></p>
       </div>
-      <div class="card" id="gsBox" hidden>
+      <div class="card" id="gsBox">
         <div class="field">
-          <span class="lbl2">사은품 자동으로 붙이기<b class="fsay" id="gsOnSay" role="status" hidden></b><span id="gsOnSub"></span></span>
-          <button class="switch" id="gsOn" type="button" role="switch" aria-checked="false" aria-label="사은품 자동으로 붙이기"></button>
+          <span class="lbl2">상품결합 자동으로 하기<b class="fsay" id="gsOnSay" role="status" hidden></b><span id="gsOnSub"></span></span>
+          <button class="switch" id="gsOn" type="button" role="switch" aria-checked="false" aria-label="상품결합 자동으로 하기" disabled></button>
         </div>
         <p class="bnrnote" id="gsKeep" hidden></p>
       </div>
@@ -2742,7 +2742,7 @@
   <div class="panel">
     <div class="grab"></div>
     <h3 id="nyangTitle">판매가를 냥아모가 정해 드릴까요?</h3>
-    <p class="desc">공급가에 맞춰 판매가를 정하고, 사은품을 더 붙일 수 있어요. 최소 마진은 그대로 지켜요.</p>
+    <p class="desc">공급가에 맞춰 판매가를 정하고, 추가 상품을 붙일 수 있어요. 최소 마진은 그대로 지켜요.</p>
     <p class="msg bad" id="nyangErr" hidden></p>
     <div class="actions"><button class="btn ghost" id="nyangNo" type="button">지금 가격 그대로</button><button class="btn" id="nyangYes" type="button">권장가격 쓰기</button></div>
   </div>
@@ -3197,7 +3197,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "b8d248b60cdb";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "4d26b7711d19";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -9049,34 +9049,31 @@
     return row.name + (parts.length ? "의 " + parts.join(" · ") + " 상점으로 보냅니다" : "의 상점으로 보냅니다");
   }
 
-  /** 상점 확인 상자 — 다른 상점이면 알리고, 견주지 못한 상점은 이름을 보여 주고 회원에게 묻는다. 할 일이 없으면 null. done = 확인을 저장한 뒤 다시 그리기 */
+  /** 상점 확인 상자 — 다른 사업자의 상점이거나 냥허브에 적힌 것과 다를 때만 이름을 보여 주고 회원에게 묻는다. 할 일이 없으면 null. done = 확인을 저장한 뒤 다시 그리기 */
   function shopBox(rows, done) {
-    var list = shopsRead(rows).filter(function (s) { return s.state === "other" || s.state === "check" || s.state === "many"; });
+    var list = shopsRead(rows).filter(function (s) { return s.state === "other" || s.state === "check"; });
     if (!list.length) return null;
     var box = el("div", "shopbox");
     box.setAttribute("data-demo", "shop-box");
     list.forEach(function (s) {
       var bad = s.state === "other", line = el("div", "shopline" + (bad ? " bad" : "")), text = el("p");
       text.appendChild(el("b", null, s.label + (s.name ? " " + s.name : "")));
-      text.appendChild(el("small", null, bad ? "다른 사업자의 상점이에요. 스피드고 [마켓계정관리]에서 바꾼 뒤 채팅에 «템플릿 다시 확인해 줘»라고 해 주세요."
-        : s.state === "many" ? "상점이 여러 곳 연결돼 있어요. 모두 이 사업자의 상점이 맞나요? 다른 사업자의 상점이 섞여 있으면 그쪽으로 올라갈 수 있어요. 확인하기 전에는 이 마켓에 보내지 않아요."
-        : s.name ? "스피드고에 연결된 상점이에요. 내 상점이 맞나요?" : "상점 이름을 읽지 못했어요. 스피드고 [마켓계정관리]에서 내 상점인지 봐 주세요."));
+      text.appendChild(el("small", null, bad ? "다른 사업자의 상점이에요. 이 사업자로도 여기에 올릴까요? 아니면 스피드고 [마켓계정관리]에서 바꿔 주세요."
+        : s.name ? "냥허브에 적힌 상점과 달라요. 내 상점이 맞나요?" : "상점 이름을 읽지 못했어요. 스피드고 [마켓계정관리]에서 내 상점인지 봐 주세요."));
       line.appendChild(text);
-      if (!bad) {
-        var b = el("button", "btn ghost small", s.state === "many" ? "모두 내 상점이 맞아요" : "내 상점이 맞아요");
-        b.type = "button";
-        b.setAttribute("data-demo", "shop-ok");
-        b.addEventListener("click", function () {
-          b.disabled = true;
-          api("api/biz/shop-ok", { method: "POST", body: { market: s.market, fp: s.fp } }).then(function (data) {
-            b.disabled = false;
-            if (!data || !data.ok) return toast(clean(data && data.error) || "저장하지 못했어요. 잠시 뒤 다시 해 주세요.");
-            biz.cur.shops = data.shops;
-            done();
-          });
+      var b = el("button", "btn ghost small", "내 상점이 맞아요");
+      b.type = "button";
+      b.setAttribute("data-demo", "shop-ok");
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        api("api/biz/shop-ok", { method: "POST", body: { market: s.market, fp: s.fp } }).then(function (data) {
+          b.disabled = false;
+          if (!data || !data.ok) return toast(clean(data && data.error) || "저장하지 못했어요. 잠시 뒤 다시 해 주세요.");
+          biz.cur.shops = data.shops;
+          done();
         });
-        line.appendChild(b);
-      }
+      });
+      line.appendChild(b);
       box.appendChild(line);
     });
     return box;
@@ -10906,10 +10903,10 @@
   function paintMargin() {
     var m = gifts.margin, box = $("gsRows");
     $("fNyang").setAttribute("aria-checked", cdraft.nyang_price ? "true" : "false");
-    $("fNyangSub").textContent = cdraft.nyang_price ? "공급가에 맞춰 냥아모가 정해요" : "권장가격을 켜면 사은품이 더 붙어요";
+    $("fNyangSub").textContent = cdraft.nyang_price ? "공급가에 맞춰 냥아모가 정해요" : "권장가격을 켜면 추가 상품이 더 붙어요";
     var g = gifts.gset || {};
     $("marginOld").hidden = !cset.old_way;
-    $("marginOld").textContent = "아직 예전 방식이에요 · 사은품은 " + (g.max_price ? "판매가의 " + g.ratio_pct + "%, 최대 " + fmt(g.max_price) + "원까지 붙여요" : "판매가의 일부만큼 붙여요") + ". 최소 마진을 넣으면 그만큼 남기고 고르는 새 방식으로 바뀌어요.";
+    $("marginOld").textContent = "아직 예전 방식이에요 · 추가 상품은 " + (g.max_price ? "판매가의 " + g.ratio_pct + "%, 최대 " + fmt(g.max_price) + "원까지 붙여요" : "판매가의 일부만큼 붙여요") + ". 최소 마진을 넣으면 그만큼 남기고 고르는 새 방식으로 바뀌어요.";
     $("gsRoom").hidden = !m;
     if (!m) return;
     var won = function (n) { return fmt(n) + "원"; };
@@ -10921,7 +10918,7 @@
       box.appendChild(tr);
     });
     $("gsLow").textContent = "배송비 " + won(m.ship) + " · 수수료 " + m.fee_pct + "%로 셈한 예예요";
-    $("gsBase").textContent = "판매가에서 공급가, 사은품, 배송비, 수수료를 빼면 남는 돈이에요. " + (m.market ? m.market + " 판매가 예이고, " : "") + "사은품 최대는 보내는 마켓 모두에서 최소 마진이 남는 금액이에요. 실제로는 그 상품의 배송비로 셈해요. 광고비와 반품은 넣지 않았어요."
+    $("gsBase").textContent = "판매가에서 공급가, 추가 상품, 배송비, 수수료를 빼면 남는 돈이에요. " + (m.market ? m.market + " 판매가 예이고, " : "") + "추가 상품 최대는 보내는 마켓 모두에서 최소 마진이 남는 금액이에요. 실제로는 그 상품의 배송비로 셈해요. 광고비와 반품은 넣지 않았어요."
       + (m.guess ? " 템플릿 값을 다 읽지 못해 일부는 어림이에요." : "");
   }
   // 전부터 쓰던 회원에게 권장가격을 한 번만 묻는다 — 무엇이든 답하면 서버가 다시 묻지 않게 한다. 다른 창이 떠 있으면 다음에
@@ -11085,11 +11082,10 @@
   }
   function renderGiftCard() {
     var d = gifts.gdraft;
-    $("gsBox").hidden = !gifts.gset;
-    if (!d) return;
-    $("gsOn").setAttribute("aria-checked", d.active ? "true" : "false");
-    $("gsOnSub").textContent = !bizId() ? "냥허브 사업자가 정해지면 켤 수 있어요"
-      : d.active ? "AI 가 골라요 · 묶음배송 불가는 제외" : "꺼짐 — 추가 상품 없이 가공해요";
+    $("gsOn").disabled = !d;                     // 아직 못 읽었으면 켜짐·꺼짐을 지어내지 않는다
+    $("gsOn").setAttribute("aria-checked", d && d.active ? "true" : "false");
+    $("gsOnSub").textContent = !bizId() ? "사업자를 연결하면 켤 수 있어요"
+      : !d ? "아직 불러오지 못했어요" : d.active ? "어울리는 상품을 하나 더 붙여 함께 팔아요" : "꺼짐 — 상품 하나만 팔아요";
     paintMargin();
     var kept = (gifts.gset && gifts.gset.active_items) || 0;       // 설정은 새로 고르는 상품에만 — 이미 붙은 것은 그대로
     $("gsKeep").hidden = !kept;
@@ -11111,8 +11107,7 @@
   }
   function dropGiftSettings() {
     gifts.gset = gifts.gdraft = gifts.margin = null;
-    $("gsBox").hidden = true;
-    paintMargin();
+    renderGiftCard();
   }
   // 이 공급사에 추가 상품을 붙이나 — 켜기/끄기는 전체 설정 하나 · 묶음배송 불가·«후보 없음(자동)»은 저절로 빠진다
   function giftOnFor(supplierId) {
