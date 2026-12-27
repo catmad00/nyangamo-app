@@ -134,9 +134,39 @@ def auto_view(conn, x_user):
     return {"now": bool(a.get("now")), "state": a["state"], "why": a["why"], "at": a["at"], "sets": [min(max(1, len(a["made"])), a["lots"]), a["lots"]], "sent": len(sent), "made": made, "held": sum(1 for d in docs if d["go"] and d.get("hold")), "units": max(0, a["units"] - back)}
 
 
+def _auto_look(conn, x_user, via_token, data):
+    """다음 짝을 고르기 전에 멈춘 칸을 읽어 둔다 — 잠그기 전에(냥허브에 묻는 동안 화면을 막지 않게). 만들던 것이 있으면 묻지 않는다."""
+    a = precise_auto(conn, x_user)
+    if not via_token or data.get("stop") or data.get("begin") is not True and a.get("state") != "run":
+        return
+    if a.get("state") == "run" and (_auto_open(conn, x_user, _auto_docs(conn, x_user, a), send_biz(conn, x_user)[0]) or len(a["made"]) >= a["lots"]):
+        return
+    _pair_held(conn, x_user, [d["queue_id"] for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off") and isinstance(d.get("queue_id"), int)])
+    conn.commit()
+
+
+def _auto_why(conn, x_user, a):
+    """하나도 못 만든 까닭 — 냥허브가 한 말 그대로 회원에게."""
+    docs, held = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off")], _pair_held_memo(conn, x_user)
+    out = [d for d in docs if d.get("cant_code") and d.get("cant", 0) >= a["at"]]
+    stuck = [d for d in docs if d in out and d["cant_code"] == "IN_SET" or d not in out and _pair_is_held(held, d.get("queue_id"), d["item_no"])]
+    why = []
+    if stuck:
+        shops = [s for s in dict.fromkeys(_label(d.get("supplier_name"), 20) for d in stuck) if s]
+        why.append("찾아 둔 짝 %d개는 멈췄거나 도는 중인 세트 안의 상품이라 만들지 않았어요%s. 냥허브 대기열에서 그 세트를 이어 하거나 처음부터로 돌리면 만들 수 있어요" % (len(stuck), "(%s)" % " · ".join(shops[:3]) if shops else ""))
+    live = sum(d["cant_code"] == "LIVE" for d in out)
+    if live:
+        why.append("%d개는 이미 판매 중인 상품이라 뺐어요" % live)
+    why += ["%s: %s" % (_label(d["title"], 20), d.get("cant_say") or d["cant_code"]) for d in out if d["cant_code"] not in ("IN_SET", "LIVE")][:2]
+    if not why and held.get("whole"):
+        why.append("공급사 %d곳은 대기열의 세트가 모두 멈춰 있어 건너뛰었고, 나머지에서는 어울리는 추가 상품을 찾지 못했어요" % len(held["whole"]))
+    return ". ".join(why) or "어울리는 추가 상품을 찾지 못해 만들지 않았어요"
+
+
 def _auto_choose(conn, x_user, look):
     """이번 묶음에 만들 짝 — 추천 차례로. 값이 안 맞거나 어울리는 까닭이 없는 짝, 회원이 고르고 있는 결합은 고르지 않는다."""
-    docs = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off") and now() - d.get("cant", 0) > 86400]      # cant = 냥허브가 받지 않은 때
+    since, held = precise_auto(conn, x_user).get("at", 0), _pair_held_memo(conn, x_user)
+    docs = [d for d in _precise_docs(conn, x_user) if not d["go"] and not d.get("off") and not _pay_cant(d, since) and not _pair_is_held(held, d.get("queue_id"), d["item_no"])]
     mine = [d for d in docs if d.get("on")]
     rest = sorted((d for d in docs if not d.get("on") and _precise_set(d) and d["gift"] and d["gift"].get("why") and _precise_worth(look, d, d["gift"])), key=lambda d: _precise_rank(look, d))
     out, used = [], {n for d in mine for n in (d["item_no"], (d["gift"] or {}).get("item_no")) if n}
@@ -215,7 +245,7 @@ def precise_auto_step():
             _precise_put(conn, x_user, d)
         for d in _precise_docs(conn, x_user) if isinstance(data.get("live"), list) else []:      # 스피드고에 이미 올라가 있는 메인 상품 — 세트권을 쓰기 전에 뺀다
             if d["item_no"] in {_item_no(n) for n in data["live"][:200]} and not d["go"]:
-                _precise_put(conn, x_user, dict(d, booked=False, cant=now()))
+                _precise_put(conn, x_user, dict(d, booked=False, cant=now(), cant_code="LIVE", cant_say="이미 판매 중인 상품이에요"))
         if not a or a["state"] != "run":
             return answer("")
         biz, why = send_biz(conn, x_user)
@@ -225,6 +255,10 @@ def precise_auto_step():
         docs = _auto_docs(conn, x_user, a)
         prefs, runs = _precise_prefs(conn, x_user), _pay_runs(conn, x_user)
         for d in docs:
+            gone = runs.get(d.get("run") or "", {})
+            if d["go"] and not d.get("hold") and gone.get("state") == "lost" and _precise_stage(d, prefs) not in ("look", "ok"):      # 냥허브가 이 실행을 더는 받지 않는다 — 붙들고 있지 않는다
+                d.update(hold=_label(gone.get("why"), 100) or "냥허브가 받지 않은 상품이에요", listed=True)
+                _precise_put(conn, x_user, d)
             if d["go"] and not d.get("hold") and _precise_stage(d, prefs) == "look":
                 if d["photo"]["state"] == "failed" and runs.get(d.get("run") or "", {}).get("state") == "paid":
                     continue                               # 무료로 한 번 더 만들지, 돌려받을지 냥허브가 정한다
@@ -252,11 +286,11 @@ def precise_auto_step():
                     if bool(d.get("booked")) != (d["item_no"] in nos):
                         _precise_put(conn, x_user, dict(d, booked=d["item_no"] in nos))
                 return answer("make")
-            a["why"] = "" if a["made"] else "어울리는 추가 상품을 찾지 못해 만들지 않았어요"
+            a["why"] = "" if a["made"] else _auto_why(conn, x_user, a)
         _auto_let_go(conn, x_user)
         precise_auto(conn, x_user, dict(a, state="done"))
         return answer("done")
-    return pay_after(_precise_open(lambda *z: pay_sync(*z) and None, lock=False) or _precise_open(write))
+    return pay_after(_precise_open(lambda *z: pay_sync(*z) or _auto_look(*z), lock=False) or _precise_open(write))
 
 
 @app.post("/api/precise/auto-now")

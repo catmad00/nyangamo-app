@@ -653,7 +653,7 @@ def second_call(conn, x_user, names, action, payload=None, deadline=None,
         return {"ok": True, "res": res}
     code = str(res.get("code") or "")
     pending = (res.get("_http") == 404 and not code.endswith(("_NOT_FOUND", "_NONE"))) or code in PENDING_CODES
-    if pending and code == "NOT_FOUND" and not not_found_is_pending and res.get("_http") != 404:
+    if pending and code == "NOT_FOUND" and not not_found_is_pending:
         pending = False              # 서버가 살아 있는데 «그 항목이 없다»고 답한 것
     if pending:
         mark_feature(conn, names, False)

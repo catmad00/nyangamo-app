@@ -11,6 +11,7 @@ PAIR_KEEP = 3                                  # 메인 상품마다 남기는 �
 PAIR_MAINS = 30                                # 한 번에 여는 메인 상품
 PAIR_ASK = 20                                  # 출고지를 한 번에 묻는 상품
 PAIR_AREA_KEEP, PAIR_OFF_KEEP = 30 * 86400, 86400      # 초 — 출고지는 잘 안 바뀌고 품절은 금방 풀린다
+PAIR_HELD_KEEP, PAIR_HELD_BUDGET, PAIR_ITEMS_PAGE = 600, 6, 200      # 초·초·개 — 멈춘 칸을 기억하는 시간, 한 번에 읽는 시간, 서버의 한 쪽
 PAIR_BUSY = 600                                # 초 — 이보다 오래 소식이 없으면 «상품결합 고르는 중»을 지운다
 
 
@@ -81,14 +82,46 @@ def _pair_open(write):
         conn.close()
 
 
-def _pair_busy(conn, x_user):
-    """도는 중이거나 멈춘 세트의 자리 {대기열 항목: [(처음, 끝)]} — 그 안의 상품은 냥허브가 정밀로 내주지 않는다. 못 읽으면 빈 것(만들기 직전에 냥허브가 다시 본다)."""
-    message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {}, deadline=time.time() + 3, read_timeout=3)      # 이 창구는 상품 목록도 받는다 — 합쳐 10초 안에
-    res = message["res"] if message.get("ok") else {}
-    rows = res.get("queue") if isinstance(res.get("queue"), list) else res.get("items")
-    return {_int_or_none(q.get("id")): [(c["start"], c["start"] + c["n"]) for c in q.get("cells") if isinstance(c, dict) and type(c.get("start")) is int and type(c.get("n")) is int
-                                        and c.get("status") not in ("waiting", "completed", None)]
-            for q in rows if isinstance(q, dict) and isinstance(q.get("cells"), list)} if isinstance(rows, list) else {}
+def _pair_held(conn, x_user, deep=()):
+    """도는 중이거나 멈춘 칸의 상품 — 냥허브가 정밀로 내주지 않는다(IN_SET). 칸은 대기열 목록에서, 어느 상품이 그 칸인지는 항목의 상품 목록(cell_no)에서 읽는다.
+    deep = 상품까지 볼 대기열 항목(200개씩 나눠 받는다 — 시간이 모자라면 다음 호출이 이어서). 부르는 쪽이 잠그지 않은 때만 부른다. → 적어 둔 것(_pair_held_memo)"""
+    memo, until = _pair_held_memo(conn, x_user), time.time() + PAIR_HELD_BUDGET
+    if not memo:
+        message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {}, deadline=time.time() + 3, read_timeout=3)
+        res = message["res"] if message.get("ok") else {}
+        rows = res.get("queue") if isinstance(res.get("queue"), list) else res.get("items")
+        if not isinstance(rows, list):
+            return {}                                     # 못 읽었다 — 적어 두지 않아 다음에 다시 본다. 표시할 때 냥허브가 또 본다
+        memo = {"at": now(), "whole": [], "part": {}, "nos": {}, "page": {}}
+        for q in rows:
+            cells = [c for c in q.get("cells") if isinstance(c, dict)] if isinstance(q, dict) and isinstance(q.get("cells"), list) else []
+            busy = [_int_or_none(c.get("no")) or i for i, c in enumerate(cells, 1) if c.get("status") not in ("waiting", "completed", None)]
+            if busy and len(busy) == len(cells):
+                memo["whole"].append(str(_int_or_none(q.get("id"))))
+            elif busy:
+                memo["part"][str(_int_or_none(q.get("id")))] = busy
+    for q in dict.fromkeys(str(q) for q in deep):
+        page = memo["page"].get(q, 1)
+        while q in memo["part"] and page and until - time.time() > 1:
+            message = second_call(conn, x_user, ("sourcing",), "supplier_items", {"queue_id": int(q), "page": page}, deadline=until, read_timeout=until - time.time())
+            if not message.get("ok"):
+                break
+            rows = [r for r in message["res"].get("items") or [] if isinstance(r, dict)]
+            memo["nos"].setdefault(q, []).extend(_item_no(r.get("item_no")) for r in rows if r.get("cell_no") in memo["part"][q])
+            page = page + 1 if rows and page * PAIR_ITEMS_PAGE < (_int_or_none(message["res"].get("total")) or 0) else 0
+            memo["page"][q] = page
+    _precise_note(conn, x_user, "held", json.dumps(memo))
+    return memo
+
+
+def _pair_held_memo(conn, x_user):
+    """앞서 읽은 것 {at, whole: [통째로 못 쓰는 항목], part: {항목: [칸]}, nos: {항목: [상품번호]}, page: {항목: 이어서 받을 쪽(0 = 다 받음)}} — 오래됐으면 {}."""
+    memo = _json(_precise_note(conn, x_user, "held")) or {}
+    return memo if now() - memo.get("at", 0) < PAIR_HELD_KEEP else {}
+
+
+def _pair_is_held(memo, queue_id, item_no):
+    return bool(memo) and (str(queue_id) in memo["whole"] or item_no in memo["nos"].get(str(queue_id), ()))
 
 
 @app.get("/api/pairs/mains")
@@ -105,16 +138,16 @@ def pairs_mains():
         used = {d["item_no"] for d in _precise_docs(conn, x_user)} if kind == "adv" else set()
         seen = collections.Counter(m.get("queue_id") for m in _pair_marks(conn, x_user, kind).values())      # 공급사마다 매겨 본 메인 상품 수 — 덜 본 공급사부터 보게
         rows = [dict({k: c[k] for k in ("item_no", "title", "price", "thumb", "queue_id", "rank")}, **limits(c["price"], c["item_no"])) for c in got["rows"]("mains") if c["item_no"] not in used and not (kind == "adv" and brand_in(c["title"]))]
-        if kind == "adv" and any(r["rank"] for r in rows):
-            busy = _pair_busy(conn, x_user)
-            rows = [r for r in rows if not r["rank"] or not any(a < r["rank"] <= z for a, z in busy.get(r["queue_id"], ()))]      # rank = 목록에서 몇 번째(1부터)
+        held = _pair_held(conn, x_user, [body["queue_id"]] if "queue_id" in body else ()) if kind == "adv" else {}
+        rows = [r for r in rows if not _pair_is_held(held, r["queue_id"], r["item_no"])]
+        whole = held.get("whole", ())                          # 칸이 모두 멈춘 공급사 — 메인 상품 0개로 알려 건너뛰게 한다
         marks = _pair_marks(conn, x_user, kind, {r["item_no"] for r in rows})
         look = _precise_look(conn, x_user)
         for r in rows:
             r["mark"] = _pair_mark_ok(look, marks.get(r["item_no"]), r)
-        return jsonify(ok=True, has_more=bool(got["res"].get("has_more")), mains=rows, suppliers=_precise_list(got["res"], "suppliers", lambda s: {
+        return jsonify(ok=True, has_more=bool(got["res"].get("has_more")), mains=rows, held_unread=kind == "adv" and (not held or any(held["page"].get(q, 1) for q in held["part"] if q == str(body.get("queue_id")))), suppliers=_precise_list(got["res"], "suppliers", lambda s: {
             "queue_id": _int_or_none(s.get("queue_id")), "supplier_id": _text(s.get("supplier_id"), 64), "supplier_name": _label(s.get("supplier_name"), 60),
-            "state": _text(s.get("state"), 12), "mains": _set_count(s.get("mains_total")) or 0, "subs": _set_count(s.get("subs_total")) or 0, "seen": seen[_int_or_none(s.get("queue_id"))]}))
+            "state": _text(s.get("state"), 12), "mains": 0 if str(_int_or_none(s.get("queue_id"))) in whole else _set_count(s.get("mains_total")) or 0, "held": str(_int_or_none(s.get("queue_id"))) in whole, "subs": _set_count(s.get("subs_total")) or 0, "seen": seen[_int_or_none(s.get("queue_id"))]}))
     return _pair_open(read)
 
 

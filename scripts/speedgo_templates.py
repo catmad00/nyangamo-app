@@ -358,16 +358,23 @@ FIELDS = (("rate", "rate"), ("op_rate", "op_rate"), ("add", "addPrice"), ("cut",
 BOXES = {"smartstore": "we1", "coupang": "we2", "elevenst": "we3", "lotteon": "we6", "iac": "we9", "gmkt": "we10"}
 
 
-def window_js(group: dict, pick: bool, tick: dict | None = None) -> str:
-    """전송 창에서 실행할 JS. 제목이 글자까지 똑같은 것이 하나뿐일 때만 고르고, 마켓마다 지금 값을 읽어 JSON 으로 돌려준다. 전송은 누르지 않는다.
-    tick(고를 때만) = 이 창의 스피드고가 누구 것인지도 읽기 시작한다(speedgo_who.py)."""
+def window_js(group: dict) -> str:
+    """전송 창에서 실행할 JS — 마켓마다 지금 고른 템플릿과 값을 읽어 JSON 으로 돌려준다. 읽기만 한다."""
     want = {k: {"p": PREFIX[k], "box": BOXES.get(k, ""), "title": (group["markets"].get(k) or {}).get("title", "")} for k in sap.MARKET_KEYS}
-    return (who.load_js(tick["nonce"]) if tick else "") + """(function(W,PICK,F){var q=function(n){return document.querySelector('[name="'+n+'"]')},t=function(o){return o?(o.textContent||'').trim():''},out={};
-Object.keys(W).forEach(function(m){var w=W[m],s=q(w.p+'_template'),r={},b=w.box?q(w.box):null;if(!s){out[m]=null;return}
-var hit=[].filter.call(s.options,function(o){return w.title&&t(o)===w.title});r.options=hit.length;
-if(PICK&&hit.length===1){s.value=hit[0].value;s.dispatchEvent(new Event('change',{bubbles:true}))}
-r.title=t(s.options[s.selectedIndex]);r.checked=b?!!b.checked:null;F.forEach(function(f){var e=q(w.p+'_'+f[1]);r[f[0]]=e?String(e.value).trim():''});out[m]=r});
-return JSON.stringify({markets:out,who:%s})})(%s,%s,%s)""" % (who.READ_JS, json.dumps(want, ensure_ascii=False), json.dumps(bool(pick)), json.dumps(FIELDS))
+    return """(function(W,F){var q=function(n){return document.querySelector('[name="'+n+'"]')},t=function(o){return o?(o.textContent||'').trim():''},out={};
+Object.keys(W).forEach(function(m){var w=W[m],s=q(w.p+'_template'),b=w.box?q(w.box):null,r;if(!s){out[m]=null;return}
+r={options:[].filter.call(s.options,function(o){return w.title&&t(o)===w.title}).length,title:t(s.options[s.selectedIndex]),checked:b?!!b.checked:null};F.forEach(function(f){var e=q(w.p+'_'+f[1]);r[f[0]]=e?String(e.value).trim():''});out[m]=r});
+return JSON.stringify({markets:out})})(%s,%s)""" % (json.dumps(want, ensure_ascii=False), json.dumps(FIELDS))
+
+
+def window_steps(group: dict, tick: dict, pick: bool) -> str:
+    """전송 창에서 할 일 — 고르는 것은 브라우저 도구로(JS 는 읽기만 된다), 읽는 것은 JS 로."""
+    out = ["어느 계정인지 — " + who.steps(tick["nonce"])]
+    if pick:
+        out.append("전송 창에서 템플릿 고르기 — browser_fill_form 한 번으로. 제목이 글자까지 같은 것만, 목록에 없으면 고르지 않고 다음으로 간다.\n" + "\n".join(
+            "     %s → %s" % (PREFIX[k] + "_template", m["title"]) for k, m in group["markets"].items()) + "\n     켜 둘 마켓 칸: %s (나머지 마켓은 끈다)" % " ".join(BOXES[k] for k in group["markets"] if k in BOXES))
+    out.append("%s전송 창에서 이 JS 를 한 번 실행하고 답을 파일에 그대로 둔다(읽기만). 전송은 아직 누르지 않는다.\n%s" % ("고른 값이 다 바뀌도록 3초 뒤, " if pick else "", window_js(group)))
+    return "\n".join("%d. %s" % (i, s) for i, s in enumerate(out, 1))
 
 
 def check_window(group: dict, window) -> list[dict]:
@@ -528,6 +535,7 @@ def main(argv=None) -> int:
     ap.add_argument("command", choices=["go", "ahead", "coupang", "prepare", "report", "window", "check"])
     ap.add_argument("--input", help="입력 JSON 경로 · - = stdin")
     ap.add_argument("--window", help="check: window 가 읽어 온 JSON 파일")
+    ap.add_argument("--who", action="append", default=[], help="check: 계정 읽기 JS 의 답(두 번)")
     ap.add_argument("--step", default="", help="coupang: 만들 단계(안 주면 앱에 묻는다)")
     ap.add_argument("--pick", action="store_true", help="window: 그 묶음 템플릿을 고른다")
     ap.add_argument("--apply", action="store_true", help="go·prepare·ahead: 실제로 만든다(없으면 dry-run)")
@@ -564,7 +572,7 @@ def main(argv=None) -> int:
             return EXIT_OK if res.get("ok") else EXIT_USAGE
         if args.command == "window":
             group = read_group(data)
-            print(window_js(group, args.pick, give_ticket(group) if args.pick else None))
+            print(window_steps(group, give_ticket(group), args.pick))
             return EXIT_OK
         if args.command == "check":
             if not args.window:
@@ -572,7 +580,7 @@ def main(argv=None) -> int:
             group, look = read_group(data), sap.read_input(args.window)
             tick, bad = take_ticket(group), check_window(group, look)
             if not bad:                                     # 창이 맞을 때만 묻는다 — 스피드고를 한 번 더 읽는 일이다
-                reason = who.why((look or {}).get("who"), tick, who.mine(reader(args)))
+                reason = who.why(who.look(args.who, tick), tick, who.mine(reader(args)))
                 bad = [{"market": "", "reason": reason}] if reason else []
                 if reason:
                     sap.log(who.WHY[reason] + " — " + who.HOW)

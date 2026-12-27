@@ -7,6 +7,8 @@ PAY_FEATURE = ("precise",)
 PAY_HOLD = 60 * 60             # 초 — 이만큼 지나면 같은 번호로 다시 불러 점유를 늘린다(서버 점유는 2시간)
 PAY_KEEP = 60                  # 끝난 실행을 이만큼 기억한다(전송 결과를 며칠 뒤에 알린다)
 PAY_UNIT = 20                  # 세트권 1장 = 상품 20개분
+PAY_DEAD = ("PRECISE_TAKEN", "ALREADY_DONE", "NOT_FOUND", "RUN_DONE", "RUN_ID_USED", "ITEMS_MISMATCH", "PRECISE_REFUNDED")      # 시작(set_start)이 이렇게 거절하면 같은 실행으로는 다시 해도 안 된다
+CANT_DAY = ("ALREADY_DONE", "NOT_IN_QUEUE", "LIVE")      # 상품 탓인 거절 — 하루 동안 고르지 않는다. 그 밖(IN_SET = 멈춘 세트 안 등)은 이번 예약에서만 비켜 가고 다음에 다시 묻는다
 PAY_SAY = {"NO_SETS": "세트권이 모자라요. 세트권을 산 뒤 채팅에 «정밀모드 이어서 해 줘»라고 해 주세요.", "NOT_CONNECTED": "냥허브 연결이 끊겼어요. 다시 연결해 주세요."}
 
 
@@ -44,7 +46,8 @@ def _pay_fail(message, title=""):
     code = str(message.get("code") or "UPSTREAM_ERROR")
     error = PAY_SAY.get(code) or message.get("error") or "냥허브가 답하지 않아요. 잠시 뒤 다시 해 주세요."
     status = 503 if message.get("feature_pending") or message.get("retryable") else 402 if code == "NO_SETS" else 409
-    return jsonify(ok=False, code=code, error=(title + " — " if title else "") + error, feature_pending=bool(message.get("feature_pending"))), status
+    more = {k: message[k] for k in ("refused", "server_error") if message.get(k)}      # 냥허브가 한 말 그대로 — 까닭을 잃지 않게
+    return jsonify(ok=False, code=code, error=(title + " — " if title else "") + error, feature_pending=bool(message.get("feature_pending")), **more), status
 
 
 def _pay_by(via_token, data):
@@ -63,13 +66,23 @@ def _pay_doc(conn, x_user, no, **new):
         conn.commit()
 
 
-def _pay_refuse(conn, x_user, by, no, title, r):
-    """냥허브가 받지 않은 상품. 예약이 고른 것이면 오늘은 다시 고르지 않게 적고 PICK_AGAIN — 하나 때문에 예약을 접지 않는다."""
-    said = _label(r.get("message"), 80) or "지금은 만들 수 없는 상품이에요"
+def _pay_refuse(conn, x_user, by, no, title, r, nope):
+    """냥허브가 받지 않은 상품. 예약이 고른 것이면 까닭(code)과 함께 적고 PICK_AGAIN — 하나 때문에 예약을 접지 않는다. nope = 이번에 거절된 것 모두(응답에 싣는다)."""
+    said, code = _label(r.get("message"), 80) or "지금은 만들 수 없는 상품이에요", _text(r.get("code"), 40) or "REFUSED"
+    nope.append({"no": no, "code": code, "message": said})
     if by == "booked" and no:
-        _pay_doc(conn, x_user, no, booked=False, cant=now())
-        return _pay_fail({"code": "PICK_AGAIN", "error": said}, title)
-    return _pay_fail({"code": _text(r.get("code"), 40), "error": said + " 빼고 다시 눌러 주세요."}, title)
+        _pay_doc(conn, x_user, no, booked=False, cant=now(), cant_code=code, cant_say=said)
+        if code == "IN_SET":                              # 적어 둔 «멈춘 칸»이 낡았다 — 다음에 고를 때 새로 읽는다
+            _precise_note(conn, x_user, "held", "")
+            conn.commit()
+        return _pay_fail({"code": "PICK_AGAIN", "error": said, "refused": nope}, title)
+    return _pay_fail({"code": code, "error": said + " 빼고 다시 눌러 주세요.", "refused": nope}, title)
+
+
+def _pay_cant(d, since):
+    """이 상품을 지금은 고르지 않나 — since = 이번 예약을 연 때. 까닭 없이 적힌 것(앞 판)은 다시 묻는다."""
+    code = d.get("cant_code")
+    return bool(code) and (now() - d.get("cant", 0) <= 86400 if code in CANT_DAY else d.get("cant", 0) >= since)
 
 
 def _pay_kept(conn, x_user, new=None):
@@ -100,16 +113,18 @@ def pay_mark(conn, x_user, via_token, data):
             return _pay_fail(message)
         where.update({str(i.get("no")): i["queue_id"] for i in message["res"].get("items") or [] if isinstance(i, dict) and isinstance(i.get("queue_id"), int)})
     again, kept = False, _pay_kept(conn, x_user)
-    title, fresh, bad, looked = {d["item_no"]: _label(d["title"], 30) for d in docs}, {}, None, set(lost)
+    title, fresh, bad, looked, nope = {d["item_no"]: _label(d["title"], 30) for d in docs}, {}, None, set(lost), []
     miss = next((no for no in title if no not in where), "")
     if miss:
-        return _pay_refuse(conn, x_user, by, miss, title[miss], {"code": "NOT_IN_QUEUE", "message": "대기열에 없는 상품이에요."})
+        return _pay_refuse(conn, x_user, by, miss, title[miss], {"code": "NOT_IN_QUEUE", "message": "대기열에 없는 상품이에요."}, nope)
     work = [(q, [no for no in title if where[no] == q]) for q in sorted(set(where.values()))]
     while work and not bad:
         q, nos = work.pop(0)
         message = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_mark", {"queue_id": q, "nos": nos}, not_found_is_pending=False)
+        if message.get("code") == "NOT_FOUND" and not message.get("feature_pending"):      # 그 항목이 통째로 없어졌다 — 상품마다 옮긴 곳을 찾는다
+            message = {"ok": True, "res": {"refused": [{"no": n, "code": "NOT_IN_QUEUE", "message": "대기열에 없는 상품이에요."} for n in nos]}}
         if not message.get("ok"):
-            bad = _pay_fail(message)
+            bad, again = _pay_fail(message), False
             break
         fresh.setdefault(q, []).extend(str(n) for n in message["res"].get("marked") or [])
         for r in [r for r in message["res"].get("refused") or [] if isinstance(r, dict)]:
@@ -126,7 +141,7 @@ def pay_mark(conn, x_user, via_token, data):
                     _pay_doc(conn, x_user, no, queue_id=to)
                     work.append((to, [no]))
                     continue
-            bad, again = _pay_refuse(conn, x_user, by, no, title.get(no, ""), r), by == "booked"
+            bad, again = _pay_refuse(conn, x_user, by, no, title.get(no, ""), r, nope), by == "booked"
             if not again:
                 break
     if again:                                             # 곧 남은 것으로 다시 고른다 — 붙인 표시는 두고, 끝내 안 고른 것만 나중에 지운다
@@ -208,6 +223,8 @@ def _pay_claim(conn, x_user, rid):
             if message.get("code") == "NO_SETS" and r["state"] != "paid":
                 r["tried"] = False                        # 빠진 것이 없다
             r["why"] = PAY_SAY.get(message.get("code")) or message.get("error") or "냥허브가 답하지 않아요."
+            if message.get("code") in PAY_DEAD and r["state"] != "paid" and not message.get("feature_pending"):      # 이미 쓴 실행은 완료 보고로 끝나야 돌려받을 것을 돌려받는다
+                r["state"] = "lost"
     _pay_edit(conn, x_user, told)
     return message
 

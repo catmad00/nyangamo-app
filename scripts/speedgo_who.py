@@ -6,6 +6,7 @@
 그래서 두 가지를 본다. 둘 다 같아야 하고, 하나라도 못 읽으면 «같음»이 아니다.
   id    도매매에 로그인한 아이디 (js_login.php 의 회원 정보)
   shop  그 스피드고 세션의 [마켓계정관리]에 적힌 판매자 번호들 — 도매매만 새 계정이고 스피드고에 옛 로그인이 남은 것을 잡는다
+피클 브라우저의 JS 는 읽기만 된다(docs/pickle-runtime.md «browser_evaluate») — 그래서 두 화면을 직접 열어 화면에 있는 것만 읽는다.
 브라우저는 원문을 내보내지 않는다. 이번 한 번만 쓰는 표(nonce)를 섞은 값만 돌려주고, 견주는 것은 여기서 한다. 표는 묶음마다 새로 만들고 5분 뒤 버린다.
 speedgo_templates.py(기본)와 precise_run.py(정밀)가 부른다. 읽기만 한다.
 """
@@ -17,7 +18,7 @@ import secrets
 import time
 
 import speedgo_setup_status as sst
-from speedgo_mybox_delete import DEFAULT_JS_LOGIN, login_id
+from speedgo_mybox_delete import DEFAULT_JS_LOGIN, DEFAULT_SPEEDGO, JS_LOGIN_CALLBACK, login_id
 
 FRESH = 300                    # 초 — 읽은 지 이만큼 지난 확인은 쓰지 않는다
 SLOTS = list(dict.fromkeys(n for m in sst.MARKETS for n in [*m["slots"], m["seller"]]))
@@ -48,20 +49,33 @@ def ticket(clock=time.time) -> dict:
     return {"nonce": secrets.token_hex(12), "at": int(clock())}
 
 
-def load_js(nonce: str) -> str:
-    """전송 창에서 읽기 시작 — 결과는 잠깐 뒤 read_js 가 가져온다. 페이지의 회원 정보 함수는 부르지 않는다(부르면 스피드고 세션이 바뀔 수 있다)."""
-    return """(function(N,U,S){var w=window.__nyWho={n:N,id:null,shop:null},c=function(t){return String(t||'').replace(/[^\\x21-\\x7e]/g,'')},
-H=function(t){var a=0xdeadbeef,b=0x41c6ce57,s=N+'|'+t;for(var i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),2654435761);b=Math.imul(b^s.charCodeAt(i),1597334677)}
+PAGES = (DEFAULT_JS_LOGIN + "?callback=" + JS_LOGIN_CALLBACK, DEFAULT_SPEEDGO + sst.CONFIG_PATH)
+HASH_JS = """H=function(t){var a=0xdeadbeef,b=0x41c6ce57,s=N+'|'+t;for(var i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),2654435761);b=Math.imul(b^s.charCodeAt(i),1597334677)}
 a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);
-return ('0000000'+(b>>>0).toString(16)).slice(-8)+('0000000'+(a>>>0).toString(16)).slice(-8)};
-var old=window.gettingMemberInfo,s=document.createElement('script'),back=function(){window.gettingMemberInfo=old;s.remove()};
-window.gettingMemberInfo=function(m){if(m&&m.logged&&c(m.id))w.id=H(c(m.id).toLowerCase())};s.onload=s.onerror=back;s.src=U+'?callback=gettingMemberInfo&_='+N;document.head.appendChild(s);
-fetch('%s',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){
-if(t.indexOf('로그인후 이용하세요')>=0)return;var d=new DOMParser().parseFromString(t,'text/html'),v=S.map(function(n){var e=d.querySelector('input[name="'+n+'"]');return e?c(e.getAttribute('value')):''});
-if(v.join(''))w.shop=H(v.join('|'))}).catch(function(){})})(%s,%s,%s);""" % (sst.CONFIG_PATH, json.dumps(nonce), json.dumps(DEFAULT_JS_LOGIN), json.dumps(SLOTS))
+return ('0000000'+(b>>>0).toString(16)).slice(-8)+('0000000'+(a>>>0).toString(16)).slice(-8)}"""
 
 
-READ_JS = "(window.__nyWho||null)"
+def read_js(nonce: str) -> str:
+    """PAGES 의 두 화면에서 하나씩 돌린다(같은 JS) — 화면에 이미 있는 것만 읽어 «id.표.셈값» 이나 «shop.표.셈값» 을 준다. 못 읽으면 빈 글. 원문은 내보내지 않는다."""
+    return """(function(N,S){var c=function(t){return String(t||'').replace(/[^\\x21-\\x7e]/g,'')},%s,
+b=document.body?document.body.textContent:'',m=/gettingMemberInfo\\s*\\(\\s*(\\{[\\s\\S]*\\})\\s*\\)/.exec(b),v;
+if(m){try{m=JSON.parse(m[1])}catch(e){return ''}return m.logged&&c(m.id)?'id.'+N.slice(0,8)+'.'+H(c(m.id).toLowerCase()):''}
+if(b.indexOf('로그인후 이용하세요')>=0)return '';
+v=S.map(function(n){var e=document.querySelector('input[name="'+n+'"]');return e?c(e.getAttribute('value')):''});
+return v.join('')?'shop.'+N.slice(0,8)+'.'+H(v.join('|')):''})(%s,%s)""" % (HASH_JS, json.dumps(nonce), json.dumps(SLOTS))
+
+
+def steps(nonce: str) -> str:
+    """피클에게 — 어느 계정인지 읽는 법."""
+    return "새 탭 하나에서(열려 있는 전송 창은 그대로 둔다) 아래 두 주소를 차례로 열고, 열 때마다 이 JS 를 한 번 실행한다(읽기만). 답 두 개를 --who 에 하나씩 그대로 붙인다. 빈 답이면 그 화면을 한 번만 다시.\n  %s\n  %s\n%s" % (*PAGES, read_js(nonce))
+
+
+def look(said, tick) -> dict | None:
+    """--who 로 받은 답들 → {n, id, shop}. 이번 표가 아닌 것은 버린다."""
+    if not tick:
+        return None
+    rows = [str(s).strip().strip("\"'").split(".") for s in said or []]
+    return {"n": tick["nonce"], "id": None, "shop": None, **{r[0]: r[2] for r in rows if len(r) == 3 and r[0] in ("id", "shop") and r[1] == tick["nonce"][:8]}}
 
 
 def mine(client) -> dict:
@@ -74,7 +88,7 @@ def mine(client) -> dict:
 
 
 def why(look, tick, own: dict, clock=time.time) -> str:
-    """'' = 같은 계정 · who_other · who_left · who_unread. look = 전송 창이 돌려준 who, tick = 이 묶음에 만들어 둔 표."""
+    """'' = 같은 계정 · who_other · who_left · who_unread. look = look() 이 모은 것, tick = 이 묶음에 만들어 둔 표."""
     if not isinstance(look, dict) or not tick or look.get("n") != tick.get("nonce") or not 0 <= clock() - tick.get("at", 0) <= FRESH:
         return "who_unread"
     if not look.get("id") or not own["id"]:

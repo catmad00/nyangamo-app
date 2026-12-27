@@ -314,6 +314,8 @@ def todo(run) -> str:
             if got["act"] != "make":
                 break
             made = run.app("POST", "api/precise/make", {"auto": True})
+            for r in made.get("refused") or []:                # 냥허브가 한 말 그대로 — 까닭을 잃지 않게
+                print("냥허브가 받지 않음: %s — %s(%s)" % (r.get("no"), r.get("message"), r.get("code")))
             if made.get("code") == "PICK_AGAIN":               # 냥허브가 받지 않은 상품만 빠졌다 — 남은 짝에서 다시 고른다
                 if left:
                     continue
@@ -321,7 +323,7 @@ def todo(run) -> str:
             if not made.get("ok"):
                 if made.get("feature_pending") or made.get("code") in SOON:      # 잠깐 못 닿은 것으로 오늘 예약을 접지 않는다
                     raise Halt(EXIT_NETWORK, "냥허브에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
-                got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))})
+                got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))[:140] + " (%s)" % made.get("code")})
             break
         if got["act"] == "done":
             raise Halt(EXIT_WAIT, auto_text(got["auto"]) + (later_text(run, later) if later else ""))
@@ -410,11 +412,13 @@ def slot() -> tuple:
 
 
 def store(run, state="") -> str:
-    """시작할 때 한 번 — 스마트스토어센터에 이 사업자로 들어가 있나. 안 돼도 만들기와 보내기는 이어 간다(속성·쇼츠만 못 넣는다)."""
+    """시작할 때 한 번 — 스마트스토어센터에 이 사업자로 들어가 있나. 맞는지는 JS 가 셈값으로 견준다. 안 돼도 만들기와 보내기는 이어 간다(속성·쇼츠만 못 넣는다)."""
     path = os.path.join(run.root, "store-%s.json" % biz())
     if state:
         write_json(path, {"at": int(run.clock()), "state": state})
-        return "스마트스토어센터: %s" % {"ok": "이 사업자의 스토어가 맞습니다. 이어 갑니다.", "cert": "2단계 인증이 필요합니다. 회원에게 지금 알리고 기다리지 않고 이어 갑니다: 스마트스토어센터에 한 번 로그인해 2단계 인증을 마쳐 주세요. 전송 뒤 속성과 쇼츠를 넣을 때 필요해요."}.get(
+        return "스마트스토어센터: %s" % {
+            "ok": "이 사업자의 스토어가 맞습니다. 이어 갑니다.", "later": "로그인돼 있습니다. 이 사업자의 스토어인지는 상품을 넣기 전에 판매자 번호로 봅니다. 이어 갑니다.",
+            "cert": "2단계 인증이 필요합니다. 회원에게 지금 알리고 기다리지 않고 이어 갑니다: 스마트스토어센터에 로그인해 2단계 인증을 해 주세요. 전송 뒤 속성과 쇼츠를 넣을 때 필요해요."}.get(
             state, "이 사업자로 로그인하지 못했습니다. 회원에게 지금 알리고 이어 갑니다: 스마트스토어센터 로그인을 확인해 주세요. 전송 뒤 속성과 쇼츠를 넣을 때 필요해요.")
     try:
         mine = run.store()
@@ -424,8 +428,8 @@ def store(run, state="") -> str:
     if not (mine.get("slug") or mine.get("ids")):           # 스마트스토어를 쓰지 않는다
         write_json(path, {"at": int(run.clock()), "state": "skip"})
         return say("스마트스토어 설정이 없어 센터 확인을 건너뜁니다.")
-    return say("할 일: 스마트스토어센터가 이 사업자의 것인지 한 번 보기 — 피클 브라우저로 %s 를 열고 아래 JS 를 한 번 실행한다(읽기만 · 빈 답이면 3초 뒤 window.__nyFill).\n%s\n%s\n답의 state 를 그대로: %s store --state ok|login|cert|other --next" % (
-        ssf.HOME, ssf.js(mine, run.clock), ssf.signin(*slot()), ME), wait=True)
+    return say("할 일: 스마트스토어센터가 이 사업자의 것인지 한 번 보기 — 피클 브라우저로 %s 를 열고 아래 JS 를 한 번 실행한다(읽기만 · wait 면 3초 뒤 한 번 더).\n%s\n%s\n답의 state 를 그대로: %s store --state <state> --next (2단계 인증이면 cert. login·other 는 위대로 한 번만 맞춘 뒤 다시 읽은 것을)" % (
+        ssf.HOME, ssf.store_js(mine, run.clock), ssf.signin(*slot()), ME), wait=True)
 
 
 def make_text(run, job, parts, total) -> str:
@@ -1049,14 +1053,14 @@ def fill(run, no, market="smartstore") -> str:
              "쿠팡 윙 [상품 조회/수정]에서 그 번호로 찾는다. 공지·안내 팝업은 닫기만 한다. 로그인이 풀려 있거나 인증번호·보안문자가 나오면 넘어가지 말고 --failed \"쿠팡 윙 로그인이 필요해요\".",
              "한 줄만 나오고 상품명이 «%s» 이거나 판매자상품코드가 «%s||» 로 시작하는지 본 뒤 [수정]. 둘 다 아니면 닫고 --failed." % (got["name"], no),
              "심사 중이라 고칠 수 없으면 닫고 %s --later --next (30분 뒤 다시). «다운로드 할 수 없는 이미지»로 승인반려됐으면 상품이미지에서 «이미지 URL주소로 일괄등록»으로 같은 그림 주소를 대표·추가이미지에 다시 넣는다(첫 옵션이 빠지면 그 줄은 «이미지 URL 입력»으로)." % done,
-             "검색옵션 — 칸 이름·지금 값·고를 수 있는 값을 JS 한 번으로 한꺼번에 읽는다(칸마다 따로 열어 보지 않는다). 비어 있는 칸만, 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip \"이름=%s\". 직접입력 칸과 옵션을 가르는 값(색상·사이즈)은 고치지 않는다.\n" % NOT_THERE + rows,
+             "검색옵션 — 칸 이름·지금 값·고를 수 있는 값을 읽기만 하는 JS 한 번으로 한꺼번에 읽는다(고르는 것은 브라우저 도구로)(칸마다 따로 열어 보지 않는다). 비어 있는 칸만, 아래 값과 똑같은 것이 목록에 있을 때만 고른다. 없으면 비우고 --skip \"이름=%s\". 직접입력 칸과 옵션을 가르는 값(색상·사이즈)은 고치지 않는다.\n" % NOT_THERE + rows,
              "다른 칸(상품명·가격·옵션·상세)은 건드리지 않고 «수정 및 검수 요청» 한 번. 넣을 것도 다시 넣을 그림도 없으면 저장하지 않는다.",
              "같은 상품을 다시 열어 들어간 것만 적는다: %s --product-no %s%s%s --next" % (done, shop or "<번호>", " --attrs 이름,이름 [--skip \"이름=까닭\"]" if want else "", skip)]
     return say("\n".join("%d. %s" % (i, s) for i, s in enumerate(steps, 1)) + "\n못 넣으면: %s --failed \"회원에게 보일 까닭 한 줄\" --next — 되풀이하지 않는다" % done, wait=True)
 
 
 def fill_store(run, no, shop, want, film, name, done, skip) -> str:
-    """스마트스토어 — JS 하나가 스토어 확인·상품 열기·속성·저장·다시 읽기까지 한다. AI 는 동영상 파일을 붙이고, 막힌 화면만 본다."""
+    """스마트스토어 — JS 는 읽고 무엇을 고를지 말한다. 고르고 누르는 것은 브라우저 도구로, 저장은 saving 이 허락한 한 번만."""
     slug = (read_json(os.path.join(run.root, no, IDS)) or {}).get("shop", "")
     try:
         mine = {"slug": slug} if slug else run.store()
@@ -1064,12 +1068,25 @@ def fill_store(run, no, shop, want, film, name, done, skip) -> str:
         mine = {}
     if not shop or not (mine.get("slug") or mine.get("ids")):
         return say("%s 읽지 못했습니다. 잠시 뒤 같은 명령을 한 번 더, 그래도 이러면 %s --failed \"%s 확인하지 못했어요\" --next" % (("마켓상품번호를", done, "스마트스토어 상품번호를") if not shop else ("어느 스토어인지", done, "어느 스토어인지")), wait=True)
-    steps = ["피클 브라우저로 %s 를 열고(새로 열 탭은 이 하나) 아래 JS 를 실행한다. 답의 state 가 go 면 3초 뒤 같은 JS 를 다시(빈 답이면 window.__nyFill). 메뉴로 찾아가거나 상품을 검색하지 않는다.\n%s\n%s" % (ssf.HOME, ssf.js(mine, run.clock, shop, no, want, film), ssf.signin(*slot()))]
+    steps = ["상품 확인 — 피클 브라우저로 %s 를 열고(새로 열 탭은 이 하나) 이 JS 를 실행한다(읽기만). state 가 ok 일 때만 다음으로. other·login 은 아래대로 한 번만 맞추고, stop 은 why 로 --failed.\n%s\n%s" % (
+                 ssf.product_url(shop), ssf.product_js(mine, run.clock, no), ssf.signin(*slot())),
+             "속성 — 답의 edit 주소를 열고 이 JS 를 실행한다(읽기만).\n%s\n"
+             "     wait → 3초 뒤 다시(다섯 번까지, 그래도면 --failed) · popup → [닫기]·[나중에]만 누르고 다시(KC·인증·동의 창의 확인은 누르지 않는다. 닫을 수 없으면 --failed) · more → «속성 더 입력하기»를 누르고 다시\n"
+             "     pick → 적힌 [이름, 값]만 브라우저 도구로 한 번에 이어서 고르고 다시. 비슷한 값으로 바꾸지 않는다 · ready → told 에 «목록에 없음»이 있으면 3초 뒤 한 번 더 읽어 같을 때만 믿는다(덜 뜬 화면). box 가 true 면 그 속성 창의 [저장](폼에 넣기만 한다)을 누르고 다음으로%s" % (ssf.form_js(mine, run.clock, want), "".join("\n     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in want))]
     if film:
-        steps.append("state film → 답의 file 칸에 %s 를 붙인다 → 뽑힌 컷 하나 → 제목 «%s» → 창의 완료. 그다음 window.__nyFilm=1 을 실행하고 같은 JS. 못 붙이면 창을 취소하고 window.__nyFilm='no' 뒤 같은 JS(속성만 저장한다)." % (film, name[:20]))
-    steps += ["state stop → 이때만 화면을 직접 본다(why 가 까닭). KC·인증·동의 창은 닫기만 하고 확인을 누르지 않는다. 상품이 맞으면 비어 있는 칸에 아래 값과 똑같은 것만 고르고 [저장하기] 한 번. why 가 «저장은 이미»·«저장을 눌렀지만»이면 다시 저장하지 않고 told 를 적는다.\n" + "\n".join("     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in want),
-              "state done → 저장한 뒤 다시 읽어 맞춰 본 것이다. 답의 told 를 그대로 붙인다: %s --product-no %s <told>%s --next" % (done, shop, skip)]
+        steps.append("동영상 — 1의 답이 film:true 면 건너뛴다. 동영상 [+ 등록] → %s → 뽑힌 컷 하나 → 제목 «%s» → 창의 완료. 못 붙이면 창을 취소하고 속성만 저장한다." % (film, name[:20]))
+    steps += ["고르거나 붙인 것이 있을 때만 %s fill --item-no %s --save → 종료코드 0 이면 [저장하기] 한 번. 고른 것이 없으면 저장하지 않는다." % (ME, no),
+              "edit 주소를 새로고침해 2의 JS 를 다시 실행하고, 그 답의 told 를 그대로 붙인다%s: %s --product-no %s <told>%s --next" % ("(동영상은 1의 주소를 다시 열어 film:true 일 때만 --shorts 를 더 붙인다)" if film else "", done, shop, skip)]
     return say("\n".join("%d. %s" % (i, s) for i, s in enumerate(steps, 1)) + "\n못 넣으면: %s --failed \"스마트스토어 2단계 인증이 필요해요\"처럼 까닭 한 줄 --next — 되풀이하지 않는다" % done, wait=True)
+
+
+def saving(run, no) -> str:
+    """스마트스토어 [저장하기]를 눌러도 되나 — 상품마다 하루 한 번. 누르기 «전에» 적는다."""
+    at = (read_json(os.path.join(run.root, no, IDS)) or {}).get("saved", 0)
+    if run.clock() - at < 86400:
+        raise Halt(EXIT_USAGE, "이 상품의 [저장하기]는 이미 한 번 눌렀습니다 — 다시 누르지 말고, 수정 화면을 새로고침해 읽은 told 를 그대로 filled 로 적으세요.")
+    note_id(run, no, "saved", int(run.clock()))
+    return "지금 [저장하기]를 한 번만 누르세요. 확인을 묻는 창이 KC·인증·동의면 닫고 --failed. 누른 뒤에는 새로고침해 다시 읽은 것만 적습니다."
 
 
 def filled(run, a) -> str:
@@ -1277,16 +1294,13 @@ def send(run, gid, only=None, without=None) -> str:
 
 
 def window(run, b, pick) -> str:
-    """전송 창에서 돌릴 JS 하나 — (고르고) 값이 바뀌기를 기다려 다시 읽고, 마지막에 어느 계정인지까지 읽는다. 확인표는 찍을 때마다 새로 만든다 — 누르기 직전의 것만 쓴다."""
+    """전송 창에서 할 일 — 계정 읽기 → (고르기) → 값 읽기 → press. 확인표는 찍을 때마다 새로 만든다 — 누르기 직전의 것만 쓴다."""
     b["who"], group = who.ticket(run.clock), tpl.read_group(b["group"])
     run.keep(b)
-    return """(async function(){var z=function(ms){return new Promise(function(r){setTimeout(r,ms)})};%s
-%s
-for(var i=0;i<40&&!(window.__nyWho&&window.__nyWho.id&&window.__nyWho.shop);i++)await z(250);
-return window.__nyWindow=%s})()""" % (tpl.window_js(group, True) + ";await z(2500);" if pick else "", who.load_js(b["who"]["nonce"]), tpl.window_js(group, False))
+    return "%s\n바로 %s press --batch %s --window <답 파일> --who <답> --who <답>" % (tpl.window_steps(group, b["who"], pick), ME, b["id"])
 
 
-def press(run, bid, window_) -> str:
+def press(run, bid, window_, said=()) -> str:
     b = run.batch(bid)
     if run.pressed(b):
         raise Halt(EXIT_USAGE, "이 묶음의 전송 단추는 이미 한 번 눌렀습니다 — 다시 누르지 않습니다.\n" + batch_text(run, b))
@@ -1303,12 +1317,12 @@ def press(run, bid, window_) -> str:
     tick = b.pop("who", None)
     run.keep(b)
     try:
-        reason = who.why((window_ or {}).get("who"), tick, run.mine(), run.clock)
+        reason = who.why(who.look(said, tick), tick, run.mine(), run.clock)
     except tpl.SpeedgoError as exc:
         raise Halt(EXIT_AUTH, "금고 계정의 스피드고를 읽지 못해 맞대 볼 수 없습니다: %s — 전송 단추를 누르지 않습니다." % exc.message) from None
     if reason == "who_unread" and b.get("blind", 0) < 1:      # 확인표가 오래됐거나 덜 읽혔다 — 창과 고른 템플릿은 그대로라 읽기만 다시 한다
         b["blind"] = b.get("blind", 0) + 1
-        raise Halt(EXIT_BAD, "아직 누르지 마세요 — 계정 확인이 오래됐거나 덜 읽혔습니다. 같은 전송 창에서 아래 JS 를 한 번 실행하고 그 답으로 바로 press 를 다시(확인은 5분 동안만 쓴다).\n%s\n  %s press --batch %s --window <답 JSON>" % (window(run, b, False), ME, bid))
+        raise Halt(EXIT_BAD, "아직 누르지 마세요 — 계정 확인이 오래됐거나 덜 읽혔습니다. 고른 템플릿은 그대로 두고 아래만 다시 한다(확인은 5분 동안만 쓴다).\n%s" % window(run, b, False))
     if reason:                                      # 묶음은 그대로 둔다 — 로그인을 맞춘 뒤 이어서 보낸다
         raise Halt(EXIT_AUTH, "%s. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], who.HOW, ME, bid))
     state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]}
@@ -1373,7 +1387,8 @@ def _parser():
         p = sub.add_parser(name)
         p.add_argument("--without", action="append")
     p.add_argument("--sets", type=int, default=0)          # auto — 이번에는 이만큼만(끝나면 오늘 예약도 끝)
-    sub.add_parser("store").add_argument("--state", choices=ssf.STATES, default="")
+    p = sub.add_parser("store")
+    p.add_argument("--state", choices=ssf.STATES, default="")
     sub.add_parser("spent")
     p = sub.add_parser("search")
     p.add_argument("--item-no", required=True)
@@ -1411,6 +1426,7 @@ def _parser():
         p = sub.add_parser(name)
         p.add_argument("--item-no", required=True)
         p.add_argument("--market", choices=list(FILL_BOX), default="smartstore")
+        p.add_argument("--save", action="store_true")
     p.add_argument("--later", action="store_true")
     p.add_argument("--product-no")
     p.add_argument("--attrs")
@@ -1427,6 +1443,7 @@ def _parser():
     p = sub.add_parser("press")
     p.add_argument("--batch", required=True)
     p.add_argument("--window", required=True)
+    p.add_argument("--who", action="append", default=[])
     p = sub.add_parser("sent")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--batch")
@@ -1473,7 +1490,7 @@ def command(run, a) -> str:
     if a.cmd == "put":
         return put_many(run, a.item_no, [p.strip() for p in a.part.split(",") if p.strip()], a)
     if a.cmd == "fill":
-        return fill(run, a.item_no, a.market)
+        return saving(run, a.item_no) if a.save else fill(run, a.item_no, a.market)
     if a.cmd == "filled":
         return filled(run, a)
     if a.cmd == "pairs":
@@ -1497,7 +1514,7 @@ def command(run, a) -> str:
         if a.cmd == "send":
             return send(run, a.id, a.item_no, a.without)
         if a.cmd == "press":
-            return press(run, a.batch, _load(a.window))
+            return press(run, a.batch, _load(a.window), a.who)
         return sent(run, a.batch, [n for n in (a.nos or "").split(",") if n], _load(a.file) if a.file else None, a.not_sent, a.read, a.why)
 
 

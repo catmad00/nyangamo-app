@@ -152,7 +152,10 @@ class Finder:
         """대기열의 공급사(회원이 골랐으면 그 공급사들)에서 고르게 — 덜 본 공급사부터, 공급사 안에서는 회원이 고른 순서로. 공급사가 수백 개라도 볼 만큼만 연다."""
         rows, first = self.pages("api/pairs/mains?kind=adv", "mains", 1)
         shops, picked = [s for s in first.get("suppliers") or [] if s["mains"] and s["subs"] and s["state"] == "ready" and (not only or s["queue_id"] in only)], []
-        room, most = [], max(SUPPLIERS, len(only))
+        room, most, unread = [], max(SUPPLIERS, len(only)), []
+        stuck = [s["supplier_name"] for s in first.get("suppliers") or [] if s.get("held") and (not only or s["queue_id"] in only)]
+        if stuck:
+            print("대기열의 세트가 모두 멈췄거나 도는 중이라 건너뛴 공급사 %d곳: %s" % (len(stuck), " · ".join(stuck[:5])))
         for s in sorted(shops, key=lambda s: s.get("seen") or 0):
             if len(room) >= most and sum(len(left) for *_, left in room) >= want:
                 break
@@ -160,12 +163,15 @@ class Finder:
             while len(left) < want and page <= PAGES:        # 앞쪽을 다 봤으면 뒤쪽까지
                 got = self.call("GET", "api/pairs/mains?kind=adv&queue_id=%d&page=%d" % (s["queue_id"], page))
                 rows, page = rows + len(got["mains"]), page + 1
+                unread += [s["supplier_name"]] if got.get("held_unread") else []
                 left += [r for r in got["mains"] if not r["mark"] and r["cap"] >= r["floor"]]
                 if not got.get("has_more"):
                     break
             if left:
                 room.append((rows - len(left), len(room), left))
         room = sorted(room)[:most]
+        if unread:
+            print("멈춘 세트 안의 상품인지 다 읽지 못한 공급사: %s — 만들기 직전에 냥허브가 다시 봅니다." % " · ".join(dict.fromkeys(unread)))
         for turn in range(3):                            # 이미 팔고 있는 상품을 빼고 모자란 만큼 다시 채운다
             fresh = []
             while len(picked) + len(fresh) < want and any(left for *_, left in room):
@@ -582,7 +588,15 @@ def recheck(app, done, now):
     return done, sorted(set(off))
 
 
+def dry(f) -> str:
+    """표시도 세트권도 쓰지 않고 — 지금 시작하면 어느 메인 상품이 냥허브에서 받아질 자리인지 읽기만 한다."""
+    mains = f.adv_mains(6)
+    return "\n".join(["마른 실행 — 만들 수 있는 메인 상품 %d개(아무것도 표시하거나 쓰지 않았습니다)" % len(mains)] + ["  대기열 %s %s | %s | %s" % (m["queue_id"], m["supplier_name"], m["item_no"], m["title"][:30]) for m in mains])
+
+
 def command(f, a) -> str:
+    if a.cmd == "dry":
+        return dry(f)
     if a.cmd in ("words", "rank", "look", "count"):
         return getattr(f, a.cmd)(read_json(a.file))
     if a.ahead and not f.call("GET", "api/pairs/ahead").get("on"):
@@ -602,6 +616,7 @@ def command(f, a) -> str:
 def main(argv=None, finder=None) -> int:
     p = argparse.ArgumentParser(description="짝 찾기 — 기본·정밀 공통")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("dry")
     n = sub.add_parser("next")
     n.add_argument("--kind", choices=("basic", "adv"), default="basic")
     n.add_argument("--ahead", action="store_true")
