@@ -74,6 +74,12 @@ def make(folder) -> str:
                 out.append(word)
         return out
 
+    def alone(im, box):
+        """흰 바탕에 상품만 놓였나 — 상품을 꼭 맞게 두른 네모의 둘레에 흰 곳이 많으면 그렇다(띠를 두른 사진은 둘레가 사진으로 차 있다)."""
+        part = im.crop(box).resize((64, 64))
+        rim = [part.getpixel(p) for k in range(64) for p in ((k, 0), (k, 63), (0, k), (63, k))]
+        return sum(min(c) >= 245 for c in rim) >= len(rim) * 0.3
+
     def photo(name, side):
         path = os.path.join(folder, os.path.basename(name))
         try:
@@ -84,8 +90,13 @@ def make(folder) -> str:
         if min(im.size) < 300:
             raise Stop("그림 %s 는 %d×%d — 짧은 변이 300px 넘는 것으로 바꾸세요." % (name, *im.size))
         seen = ImageChops.difference(im, Image.new("RGB", im.size, "white")).convert("L").point(lambda v: 255 * (v > 10)).getbbox()
-        if seen and min(seen[2] - seen[0], seen[3] - seen[1]) >= 300:
+        if seen and min(seen[2] - seen[0], seen[3] - seen[1]) >= 300 and not alone(im, seen):
             im = im.crop(seen)                                   # 정사각을 맞추려고 둔 흰 띠는 뺀다
+        elif seen and alone(im, seen):                           # 흰 바탕에 상품만 놓인 사진 — 정사각으로 앉혀 어느 쪽도 잘리지 않게
+            box = im.crop(seen)
+            room = round(max(box.size) * 1.08)
+            im = Image.new("RGB", (max(300, room),) * 2, "white")
+            im.paste(box, ((im.width - box.width) // 2, (im.height - box.height) // 2))
         slim = trimmed(im)                                       # 옆 그림이나 여백에서 딸려 온 얇은 띠
         im = slim if min(slim.size) >= 300 else im
         im = ImageOps.fit(im, (side, side), Image.Resampling.LANCZOS)

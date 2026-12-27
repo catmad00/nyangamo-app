@@ -6,7 +6,7 @@
     python3 scripts/pair_find.py words --file words.json   같이 쓸 물건의 낱말을 넣는다 → 공급사 전체에서 찾아 값·출고지·품절을 거른 짧은 후보를 낸다
     python3 scripts/pair_find.py rank --file rank.json     고른 후보를 넣는다 → 옵션·재고를 확인하고 사진 시트를 낸다
     python3 scripts/pair_find.py look --file look.json     사진 판정을 넣는다 → 아닌 짝은 다음 후보로 바꿔 다시 시트, 다 정해지면 저장
-    python3 scripts/pair_find.py count --file count.json   (정밀) 찍어 준 상세의 글을 보고 적은 메인 상품 개수·크기를 넣는다 → 올릴 파일이 다 된다
+    (정밀) 끝에 찍히는 precise_run.py pairs --count 로 메인 상품 개수·크기를 적으며 올린다. --file 은 JSON 글 그대로 · «-»(표준입력) · 파일 경로
 
 AI 는 공급사 목록을 읽지 않는다 — 무엇이 어울리는지만 정하고 찾기·거르기는 여기서 한다(목록을 통째로 읽히면 메인 20개에 9만 토큰이 든다).
 같은 메인 상품은 한 번만 매긴다(앱 pair_marks). 세트권을 쓰지 않는다. 종료코드 0 = 정해졌거나 나온 글대로 이어서 · 3 = 같은 명령을 다시 · 10 = 할 것이 없음.
@@ -23,6 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import goods_page as gp
+import login_sets
 import nyangamo_set as ns
 from speedgo_check import on_sale
 from speedgo_mybox_delete import SpeedgoError
@@ -52,9 +53,10 @@ HOW_RANK = """메인 상품마다 후보에서 어울리는 순서로 최대 %d�
 - 5 = 이것 없이는 아쉬운 짝(화로대+집게) · 4 = 같은 자리에서 함께 쓴다 · 3 = 닦고 보관하는 데 쓰거나, 메인 상품을 쓰는 그 자리·그때 누구나 쓰는 무난한 소모품·소품(운동 → 땀 수건, 책상 정리함 → 케이블 타이).
 - **가능하면 붙인다** — 5·4가 없으면 3을 후보 끝까지 찾는다. «○○에서(○○할 때) 메인 상품을 쓰고, 이것으로 무엇을 한다»가 한 문장으로 말이 되면 된다. 자리도 때도 다르거나, 사는 사람(성별·나이·취미)만 비슷하거나, «집에서·겨울에»처럼 넓은 말로만 이어지면 고르지 않는다.
 - 메인 상품에 이미 든 것 · 함께 쓰기에 개수가 모자라거나 크기가 안 맞는 것 · 맞아야 하는데 모르는 것 · 사이즈나 기종을 손님이 골라야 하는 것(옷·신발·케이스) · 메인 상품과 같은 물건은 뺀다. 끝까지 봐도 없을 때만 []."""
+FROM = ("", "상품명", "옵션", "상세")          # 개수를 읽은 곳 — 앱이 아는 말
 READ_FOR = 150                            # 초 — 상세를 읽는 시간. 남은 것은 AI 가 화면에서 본다
 HOW_COUNT = """할 일: 메인 상품 개수와 크기 적기 — 아래 글로 확실하면 시트를 열지 않는다. 글에 없고 개수나 «맞아야 하는 크기»(신발·옷·끼우는 것)를 알아야 할 때만 그 상품의 시트를 연다.
-- n = 한 번에 보내는 메인 상품 개수, from = 읽은 곳(상품명·옵션·상세). 서로 다르거나 짐작이면 from 을 "" 로(최소 구매수량은 개수가 아니다). spec = 크기·구성 한 줄, 적힌 그대로.
+- n = 한 번에 보내는 메인 상품 개수, from = 읽은 곳(«상품명»·«옵션»·«상세» 가운데 하나만, 그대로). 서로 다르거나 짐작이면 from 을 "" 로(최소 구매수량은 개수가 아니다). spec = 크기·구성 한 줄, 적힌 그대로.
 - 추가 상품이 메인 상품 하나에 쓰기에 모자라거나 안 맞으면 "drop":true."""
 HOW_LOOK = """칸마다 왼쪽 메인 상품 · 오른쪽 추가 상품. 같이 쓰거나 같은 자리·같은 때에 쓰는 것이 말이 되면 ["이유 한 줄", "추가 상품 이름"], 쓰는 자리도 때도 다르거나 · 이미 들어 있거나 · 상품명과 옵션에 적힌 개수·크기로는 메인 상품 하나에 쓰기에 모자라거나 안 맞거나 · 사진 속 물건이 이름과 다르거나 · 어느 쪽이든 유명 상표의 로고·글자나 캐릭터가 보이거나 · 맞아야 하는 크기인데 모르면 "no".
 이유는 손님이 읽을 말. 이름은 원 상품명에 있는 단어로 «수식어+지칭어» 1~3단어·16자."""
@@ -242,7 +244,7 @@ class Finder:
         for qid in dict.fromkeys(str(m["queue_id"]) for m in mains):
             lines += ["%s %s" % (m["id"], brief(m["title"], 44)) for m in mains if str(m["queue_id"]) == qid] + ["  파는 것: " + " ".join(goods(state["pool"][qid]))]
         return "\n".join(lines
-                         + ['적어서 %s words --file <파일>  {"M1":["보조배터리","넥워머"],"M2":[]}' % ME])
+                         + ["적어서 %s words --file '{\"M1\":[\"보조배터리\",\"넥워머\"],\"M2\":[]}'" % ME])
 
     def left(self, state, data):
         """아직 안 정한 메인 상품 — 판정에 빠진 것이 있으면 멈춘다."""
@@ -325,7 +327,7 @@ class Finder:
         for m in todo:
             lines.append("%s %s" % (m["id"], brief(m["title"], 30)))
             lines += ["  %s %d %s" % (k, state["subs"][k]["price"], brief(state["subs"][k]["title"])) for k in m["short"]]       # 겹쳐도 제목째 — 번호만 적으면 놓친다
-        return self.ask(state, "\n".join(lines + ['적어서 %s rank --file <파일>  {"M1":[["S12",5],["S3",4]],"M2":[]}' % ME]))
+        return self.ask(state, "\n".join(lines + ["적어서 %s rank --file '{\"M1\":[[\"S12\",5],[\"S3\",4]],\"M2\":[]}'" % ME]))
 
     # ---- 3. 고른 후보 → 확인 → 사진 ----
     def rank(self, data):
@@ -410,7 +412,7 @@ class Finder:
         state.update(again=True, round=min(state["round"], ROUNDS - 2))
         self.now(state)
         return self.ask(state, "\n".join(["할 일: 다른 낱말로 한 번 더 찾기 — 아직 짝이 없는 상품. «파는 것»에서 다시 보고, 없으면 []."]
-                                        + ["%s %s · 이미 찾은 낱말: %s" % (m["id"], brief(m["title"], 30), " ".join(m["words"])) for m in dry] + ["적어서 %s words --file <파일>" % ME]))
+                                        + ["%s %s · 이미 찾은 낱말: %s" % (m["id"], brief(m["title"], 30), " ".join(m["words"])) for m in dry] + ["적어서 %s words --file '{\"M1\":[\"낱말\"]}'" % ME]))
 
     def sheets(self, state, ask):
         from PIL import Image
@@ -453,7 +455,7 @@ class Finder:
         shown = state["shown"] = {k: state["all"][k] for k in nos}
         by = {m["id"]: m for m in state["mains"]}
         return self.ask(state, "\n".join(["할 일: 사진으로 확인 — %s" % " · ".join(files), HOW_LOOK] + ["%s. %s + %s" % (k, by[i]["title"], self.whole(by[i]["picks"][by[i]["at"]])) for k, i in shown.items()]
-                         + ['적어서 %s look --file <파일>  {"1":["실 끝을 바로 잘라요","미니 가위"],"2":"no"}' % ME]))
+                         + ["적어서 %s look --file '{\"1\":[\"실 끝을 바로 잘라요\",\"미니 가위\"],\"2\":\"no\"}'" % ME]))
 
     # ---- 3. 사진 판정 → 저장 ----
     def look(self, data):
@@ -510,7 +512,7 @@ class Finder:
         write_json(self.path("pairs.json"), {"at": int(self.clock()), "items": left + rows})
         if not rows:
             return said + "\n" + self.upload()
-        return "\n".join([said, HOW_COUNT, told, '적어서 %s count --file <파일>  {"%s":{"n":1,"from":"상품명","spec":"20×30cm"}}' % (ME, rows[0]["item_no"])])
+        return "\n".join([said, HOW_COUNT, told, "적어서 python3 scripts/precise_run.py pairs --file %s --count '{\"%s\":{\"n\":1,\"from\":\"상품명\",\"spec\":\"20×30cm\"}}' --done --next" % (self.path("pairs.json"), rows[0]["item_no"])])
 
     def upload(self):
         return "이어서 python3 scripts/precise_run.py pairs --file %s --done --next" % self.path("pairs.json")
@@ -540,19 +542,6 @@ class Finder:
                     out.append("%s %s %s: 상세를 읽지 못했습니다(%s) — 화면에서 직접 봅니다" % (name, x["item_no"], x.get("title") or "", g))
         return "\n".join(out)
 
-    def count(self, data):
-        """AI 가 적은 개수·크기를 pairs.json 에 — 적지 않은 상품은 개수를 모르는 것으로 두고 앱이 회원에게 묻는다."""
-        have = read_json(self.path("pairs.json")) or {}
-        rows = {r["item_no"]: r for r in have.get("items") or []}
-        if not rows or not isinstance(data, dict) or set(data) - set(rows) or not all(isinstance(v, dict) and type(v.get("n")) is int and v["n"] > 0 for v in data.values()):
-            raise Halt(EXIT_USAGE, "상품번호(%s)마다 {\"n\":개수,\"from\":\"읽은 곳\",\"spec\":\"…\"} 로 적으세요." % (" ".join(rows) or "없음"))
-        for no, v in data.items():
-            rows[no].update(count={"n": v["n"], "from": str(v.get("from") or "")}, spec=str(v.get("spec") or "")[:100])
-            if v.get("drop") is True:
-                rows[no]["cands"] = []
-        write_json(self.path("pairs.json"), have)
-        return "채웠습니다. " + self.upload()
-
     def finish_one(self, state):
         found = [p for m in state["mains"] for p in m["ok"]]
         state["saved"] = True
@@ -560,6 +549,20 @@ class Finder:
         self.now(state, clear=True)
         write_json(self.path("cands.json"), {"items": found, "count": {"n": 1, "from": ""}})
         return "후보 %d개를 %s 에 적었습니다 — 메인 상품 개수(count)를 읽은 그대로 채워 cands 자리에 올리세요." % (len(found), self.path("cands.json"))
+
+
+def fill_counts(have, data) -> None:
+    """AI 가 적은 개수·크기를 짝 목록에 — 적지 않은 상품은 개수를 모르는 것으로 두고 앱이 회원에게 묻는다."""
+    rows = {r["item_no"]: r for r in (have or {}).get("items") or []}
+    if not rows or not isinstance(data, dict) or set(data) - set(rows) or not all(isinstance(v, dict) and type(v.get("n")) is int and v["n"] > 0 for v in data.values()):
+        raise Halt(EXIT_USAGE, "상품번호(%s)마다 {\"n\":개수,\"from\":\"읽은 곳\",\"spec\":\"…\"} 로 적으세요." % (" ".join(rows) or "없음"))
+    odd = sorted({str(v.get("from") or "") for v in data.values()} - set(FROM))
+    if odd:
+        raise Halt(EXIT_USAGE, "from 은 %s 가운데 하나이거나 \"\" 입니다(지금 %s)." % ("·".join(FROM[1:]), " ".join(odd)))
+    for no, v in data.items():
+        rows[no].update(count={"n": v["n"], "from": str(v.get("from") or "")}, spec=str(v.get("spec") or "")[:100])
+        if v.get("drop") is True:
+            rows[no]["cands"] = []
 
 
 def ready(app, nos, queue_id, biz="", root=None):
@@ -598,8 +601,8 @@ def dry(f) -> str:
 def command(f, a) -> str:
     if a.cmd == "dry":
         return dry(f)
-    if a.cmd in ("words", "rank", "look", "count"):
-        return getattr(f, a.cmd)(read_json(a.file))
+    if a.cmd in ("words", "rank", "look"):
+        return getattr(f, a.cmd)(ns.given(a.file))
     if a.ahead and not f.call("GET", "api/pairs/ahead").get("on"):
         raise Halt(EXIT_NONE, "«상품결합 미리 해 두기»가 꺼져 있습니다 — 미리 찾지 않습니다.")
     if a.no:
@@ -623,13 +626,13 @@ def main(argv=None, finder=None) -> int:
     n.add_argument("--ahead", action="store_true")
     n.add_argument("--no", default="")
     n.add_argument("--mains", type=int, default=0)
-    for name in ("words", "rank", "look", "count"):
+    for name in ("words", "rank", "look"):
         sub.add_parser(name).add_argument("--file", required=True)
     try:
-        print(command(finder or Finder(), p.parse_args(argv)))
+        print(login_sets.shown(command(finder or Finder(), p.parse_args(argv))))
         return 0
     except Halt as exc:
-        print(str(exc))
+        print(login_sets.shown(str(exc)))
         return exc.code
 
 

@@ -32,6 +32,7 @@ from nyangamo_biz import domeme_mask  # noqa: E402
 ME = "python3 scripts/login_sets.py"
 READY = "guides/playbooks/start-ready.md"
 BASE = "base"
+COMMAND = re.compile(r"python3 scripts/(?:precise_run|pair_find|coupang_options|speedgo_\w+)\.py")      # 도매매 로그인을 쓰는 명령
 SLOT_RE = re.compile(r"base|S[2-9]|S[1-9][0-9]")
 MARKETS = {"smartstore": "스마트스토어", "coupang": "쿠팡", "elevenst": "11번가", "esm": "G마켓·옥션", "lotteon": "롯데ON"}
 # 주문허브에 아이디·비밀번호로 넣는 마켓 → 금고 이름의 앞말. 쿠팡·11번가·롯데ON 은 API 키라 speedgo_market_import.py 가 한다
@@ -61,6 +62,14 @@ def prefix(slot: str = "") -> str:
     """명령 앞에 붙일 말 — 어느 세트든 스크립트가 읽는 이름은 같다."""
     slot = slot or load()["now"] or BASE
     return " ".join(f'{k}="${name(k, slot)}"' for k in ("DOMEGGOOK_ID", "DOMEGGOOK_PW"))
+
+
+def shown(text: str) -> str:
+    """찍는 글 속 명령에 지금 세트의 앞부분을 붙인다 — 빼고 실행하면 다른 사업자의 로그인으로 돌아 멈춘다. 세트를 쓰지 않는 설치본은 그대로."""
+    data = load()
+    if not data["sets"] or not data["now"]:
+        return text
+    return COMMAND.sub(lambda m: m[0] if text[:m.start()].endswith(prefix() + " ") else prefix() + " " + m[0], text)
 
 
 def remember(key: str, login: str) -> None:

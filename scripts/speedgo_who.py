@@ -67,7 +67,7 @@ return v.join('')?'shop.'+N.slice(0,8)+'.'+H(v.join('|')):''})(%s,%s)""" % (HASH
 
 def steps(nonce: str) -> str:
     """피클에게 — 어느 계정인지 읽는 법."""
-    return "새 탭 하나에서(열려 있는 전송 창은 그대로 둔다) 아래 두 주소를 차례로 열고, 열 때마다 이 JS 를 한 번 실행한다(읽기만). 답 두 개를 --who 에 하나씩 그대로 붙인다. 빈 답이면 그 화면을 한 번만 다시.\n  %s\n  %s\n%s" % (*PAGES, read_js(nonce))
+    return "새 탭 하나에서(열려 있는 전송 창은 그대로 둔다) 아래 두 주소를 차례로 열고, 열 때마다 이 JS 를 한 번 실행한다(읽기만). 답 두 개를 --who 에 하나씩 그대로 붙인다. 빈 답이면 그 화면을 한 번만 다시. 둘째 주소가 «도매매 로그인을 해주세요»로 튕기면 %s 을 열어 왼쪽 [마켓계정관리]로 들어간다.\n  %s\n  %s\n%s" % (DEFAULT_SPEEDGO + "/", *PAGES, read_js(nonce))
 
 
 def look(said, tick) -> dict | None:

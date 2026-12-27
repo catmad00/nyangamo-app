@@ -3,8 +3,8 @@
 """쇼츠 — 상세의 실제 사진과 대본 7줄로 세로 영상(1080×1920)을 만든다. 틀과 값은 docs/shorts-template.md.
 
     python3 scripts/make_shorts.py cuts --dir <폴더> <상세 그림 파일이나 주소…>     상세를 장면감으로 나눠 pics/<번호>.jpg 와 번호 시트를 낸다(AI 없이)
-    python3 scripts/make_shorts.py lines --dir <폴더>                             줄마다 만들 목소리 파일 이름과 읽을 글(글이 바뀌면 이름도 바뀐다)
-    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json · voice/ 의 목소리로 shorts.mp4 · small.mp4 · cover.jpg · shorts.json · shots.jpg(눈으로 볼 컷 모음)
+    python3 scripts/make_shorts.py lines --dir <폴더>                             make 가 목소리를 못 만들 때만 — 줄마다 만들 파일 이름과 읽을 글(글이 바뀌면 이름도 바뀐다)
+    python3 scripts/make_shorts.py make --dir <폴더>                              plan.json 으로 목소리 일곱 줄을 만들어 voice/ 에 두고 shorts.mp4 · small.mp4 · cover.jpg · shorts.json · shots.jpg(눈으로 볼 컷 모음)
 
 plan.json = {"title":"제목","sub":"보조 한 줄","name":"영상 제목 20자","scenes":[{"line":"자막 겸 대본","shots":[{"pic":3,"at":[0.5,0.4],"move":"in"}, …]} × 7]}
   shots = 그 줄 동안 넘길 컷 하나나 둘(컷이 하나면 pic·crop·at·move 를 줄에 바로 적어도 된다). 1번 줄 = 공감 연출 컷(pics/hook1.jpg → "pic":"hook1"), 2번 줄 = 해결.
@@ -35,6 +35,8 @@ SYNC = 0.1                                       # 완성본에서 자막이 바
 SHOTS, PICS = 10, 6                              # 서로 다른 컷(그림+자른 자리)·서로 다른 그림이 적어도 이만큼
 MOVES = {"in": (1.02, 1.15, 0), "out": (1.15, 1.02, 0), "left": (1.12, 1.12, 1), "right": (1.12, 1.12, -1)}
 VOICES = ("ko-kr-podcaster-4", "ko-kr-assistant-3", "ko-kr-storyteller-9", "ko-kr-podcaster-9", "ko-kr-assistant-5", "ko-kr-storyteller-1")      # 여 셋 · 남 셋 — start 가 영상마다 다르게 뽑아 look.json 에 적는다
+CROP_LEAST = 0.35                                # crop 의 한 변은 이만큼부터 — 더 작으면 흐리다
+SOUNDS = ("mp3", "wav", "m4a", "ogg")
 FILE_MAX = 11 * 1024 * 1024
 FONT_AT = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {"Black Han Sans": ("BlackHanSans-Regular.ttf", "blackhansans/BlackHanSans-Regular.ttf"), "Do Hyeon": ("DoHyeon-Regular.ttf", "dohyeon/DoHyeon-Regular.ttf"),
@@ -256,8 +258,8 @@ def checked(folder):
             if not re.fullmatch(r"\w+", str(s.get("pic"))) or not os.path.isfile(os.path.join(folder, "pics", "%s.jpg" % s.get("pic"))):
                 bad.append("%d번 장면의 그림 %s 이 없습니다" % (n, s.get("pic")))
             c = s.get("crop")
-            if c and not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in c) and c[2] >= 0.35 and max(c[0], c[1]) + c[2] <= 1.001):
-                bad.append("%d번 crop 은 [왼쪽,위,크기] — 크기 0.35 이상, 그림 안" % n)
+            if c and not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in c) and c[2] >= CROP_LEAST and max(c[0], c[1]) + c[2] <= 1.001):
+                bad.append("%d번 crop 은 [왼쪽,위,크기] — 크기 %s 이상, 그림 안" % (n, CROP_LEAST))
             if s.get("move", "in") not in MOVES:
                 bad.append("%d번 move 는 %s" % (n, "·".join(MOVES)))
     if not bad and sum(len(r["line"]) for r in rows) > TOTAL:
@@ -302,6 +304,32 @@ def voice_name(n, line, who=VOICES[0]):
     return "%d-%s" % (n, hashlib.sha256((" ".join(line.split()) + ("" if who == VOICES[0] else "|" + who)).encode()).hexdigest()[:6])
 
 
+def speak(folder, lines):
+    """없는 목소리만 한꺼번에 만든다(피클의 speech 명령). 글과 사람이 파일 이름에 들어 있어 다른 줄이나 다른 상품의 목소리와 섞이지 않는다. → 못 만든 까닭 | ''"""
+    who = voice_of(folder)
+    lack = [(voice_name(n, line, who), line) for n, line in enumerate(lines, 1)]
+    lack = [(name, line) for name, line in lack if not any(os.path.isfile(os.path.join(folder, "voice", "%s.%s" % (name, x))) for x in SOUNDS)]
+    if not lack or not shutil.which("speech"):
+        return ""
+    os.makedirs(os.path.join(folder, "voice"), exist_ok=True)
+
+    def one(job):
+        out, said = os.path.join(folder, "voice", job[0] + ".mp3"), ""
+        for _ in range(2):
+            try:
+                got = subprocess.run(["speech", " ".join(job[1].split()), "--voice", who, "--out", out], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+                said = (got.stdout + got.stderr).strip()
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                said = type(exc).__name__
+            if os.path.isfile(out) and os.path.getsize(out) > 1000:
+                return ""
+            if os.path.isfile(out):
+                os.remove(out)
+        return said[-200:] or "까닭 모름"
+    with ThreadPoolExecutor(SCENES) as pool:
+        return next(filter(None, pool.map(one, lack)), "")
+
+
 def onset(path, start=0.0, length=0.0):
     """말이 들리기 시작하는 때(초) — 그 구간에서 가장 큰 소리의 6% 를 처음 넘는 곳. 소리가 없으면 None."""
     import array
@@ -313,13 +341,13 @@ def onset(path, start=0.0, length=0.0):
     return next(i * 0.005 for i, v in enumerate(loud) if v >= top * 0.06) if top > 300 else None
 
 
-def voices(folder, lines, silent=False):
+def voices(folder, lines, silent=False, why=""):
     """줄마다 빠르게 하고 긴 쉼을 줄인 소리 → [(파일, 초)]. 소리가 없으면 멈춘다(--silent 는 확인용)."""
     out, lack, who = [], [], voice_of(folder)
     os.makedirs(os.path.join(folder, "voice"), exist_ok=True)
     for n, line in enumerate(lines, 1):
         name = voice_name(n, line, who)
-        src = next((p for p in (os.path.join(folder, "voice", "%s.%s" % (name, x)) for x in ("mp3", "wav", "m4a", "ogg")) if os.path.isfile(p)), "")
+        src = next((p for p in (os.path.join(folder, "voice", "%s.%s" % (name, x)) for x in SOUNDS) if os.path.isfile(p)), "")
         if not src:
             lack.append(name + ".mp3")
             out.append(("", 0.0))
@@ -334,7 +362,7 @@ def voices(folder, lines, silent=False):
                 os.replace(to + ".cut.flac", to)
         out.append((to, length(to)))
     if lack and not silent:
-        raise Stop("목소리가 없습니다: voice/%s — `lines` 가 찍는 글 그대로 읽혀 그 이름으로 두세요. 글이 바뀐 줄은 새로 만듭니다(옛 목소리의 이름만 바꾸면 자막과 다른 말을 합니다)." % " · ".join(lack))
+        raise Stop("목소리가 없습니다: voice/%s%s — `lines` 가 찍는 글 그대로 읽혀 그 이름으로 둔 뒤 같은 명령을 다시. 글이 바뀐 줄은 새로 만듭니다(옛 목소리의 이름만 바꾸면 자막과 다른 말을 합니다)." % (" · ".join(lack), " (speech: %s)" % why if why else ""))
     return out
 
 
@@ -425,7 +453,8 @@ def make(folder, silent=False):
     plan, look = checked(folder), read(folder, "look.json")
     look = {k: look.get(k) or v for k, v in (("color", "navy"), ("hex", "#14243C"), ("font", "Pretendard"))}
     os.makedirs(os.path.join(folder, "scenes"), exist_ok=True)
-    said = voices(folder, [r["line"] for r in plan["scenes"]], silent)
+    lines = [r["line"] for r in plan["scenes"]]
+    said = voices(folder, lines, silent, "" if silent else speak(folder, lines))
     secs = [min(LONGEST, max(SHORTEST, (s or len(r["line"]) / 9.5) + GAP)) for (_, s), r in zip(said, plan["scenes"])]
     slow = [str(n) for n, (_, s) in enumerate(said, 1) if s + GAP > LONGEST]
     if slow:

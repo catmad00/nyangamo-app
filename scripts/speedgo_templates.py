@@ -367,13 +367,19 @@ r={options:[].filter.call(s.options,function(o){return w.title&&t(o)===w.title})
 return JSON.stringify({markets:out})})(%s,%s)""" % (json.dumps(want, ensure_ascii=False), json.dumps(FIELDS))
 
 
+def picks(group: dict) -> str:
+    """전송 창에서 고를 것 — 브라우저 도구 한 번으로."""
+    name = lambda k: "%s(%s)" % (BOXES[k], sap.BY_KEY[k]["label"])
+    return "전송 창에서 템플릿 고르기 — browser_fill_form 한 번으로. 제목이 글자까지 같은 것만, 목록에 없으면 고르지 않고 다음으로 간다. 상점 계정 칸(sstore·cstore …)은 건드리지 않는다.\n%s\n     켠다: %s · 끈다: %s" % (
+        "\n".join("     %s → %s" % (PREFIX[k] + "_template", m["title"]) for k, m in group["markets"].items()),
+        " ".join(name(k) for k in group["markets"] if k in BOXES), " ".join(name(k) for k in BOXES if k not in group["markets"]) or "없음")
+
+
 def window_steps(group: dict, tick: dict, pick: bool) -> str:
     """전송 창에서 할 일 — 고르는 것은 브라우저 도구로(JS 는 읽기만 된다), 읽는 것은 JS 로."""
-    out = ["어느 계정인지 — " + who.steps(tick["nonce"])]
-    if pick:
-        out.append("전송 창에서 템플릿 고르기 — browser_fill_form 한 번으로. 제목이 글자까지 같은 것만, 목록에 없으면 고르지 않고 다음으로 간다.\n" + "\n".join(
-            "     %s → %s" % (PREFIX[k] + "_template", m["title"]) for k, m in group["markets"].items()) + "\n     켜 둘 마켓 칸: %s (나머지 마켓은 끈다)" % " ".join(BOXES[k] for k in group["markets"] if k in BOXES))
-    out.append("%s전송 창에서 이 JS 를 한 번 실행하고 답을 파일에 그대로 둔다(읽기만). 전송은 아직 누르지 않는다.\n%s" % ("고른 값이 다 바뀌도록 3초 뒤, " if pick else "", window_js(group)))
+    out = [picks(group)] if pick else []             # 고르는 데 시간이 걸린다 — 5분만 쓰는 계정 확인은 고른 다음에
+    out.append("어느 계정인지 — " + who.steps(tick["nonce"]))
+    out.append("%s전송 창에서 이 JS 를 한 번 실행하고 답을 파일에 그대로 둔다(읽기만). 전송은 아직 누르지 않는다.\n%s" % ("고른 값이 다 바뀌었는지 보게 " if pick else "", window_js(group)))
     return "\n".join("%d. %s" % (i, s) for i, s in enumerate(out, 1))
 
 

@@ -30,6 +30,8 @@ OPTIONS, TEXT = 40, 600                            # 보일 옵션 수 · 상세
 FEW, SMALL, MANY = 24, (12, 370, 4), (20, 296, 5)  # 조각이 이만큼까지면 크게 — (시트 한 장의 칸, 칸 폭, 한 줄의 칸)
 EMPTY = re.compile(r"(?:상품\s*)?(?:상세)?\s*(?:페이지|정보|설명)?\s*(?:별도\s*표기|참조|참고)|해당\s*(?:사항)?\s*없음|내용\s*없음|^[\s/x]*$", re.I)
 SKIP = re.compile(r"A/?S|전화|책임자|품질보증|취급|인증·허가|법에 의한")
+OTHERS = re.compile(r"(?:추천|관련|인기|다른|신상|연관|베스트)\s*(?:상품|제품)(?!\s*(?:과|와|보다|을|를|은|는|이|의|에|처럼))|(?:상품|제품)\s*더\s*보기|BEST\s*(?:ITEM|상품)", re.I)      # 여기부터는 공급사의 다른 상품 — 이 상품의 글이 아니다
+MARKS = 4                                          # 시트 칸 가장자리의 눈금 — 0.25 씩, crop 자리를 눈으로 읽게
 PRIVATE = re.compile(r"0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}|[\w.+-]+@[\w-]+\.[\w.]+")
 
 
@@ -71,7 +73,7 @@ def parse(text: str) -> dict:
     pics = [("https:" + u if u.startswith("//") else re.sub(r"^http:", "https:", u)).strip() for u in re.findall(r"""<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>][^"'>]*)""", detail, re.I)]
     names = [n for n in names if n]
     return {"title": html.unescape(title[1]).strip() if title else "", "options": names[:OPTIONS], "left": max(0, len(names) - OPTIONS), "notice": _notice("|" + _plain(text) + "|"),
-            "text": PRIVATE.sub("…", _plain(detail).replace("|", " "))[:TEXT], "pics": [u for u in dict.fromkeys(pics) if u.startswith("https://")]}
+            "text": PRIVATE.sub("…", OTHERS.split(_plain(detail).replace("|", " "), 1)[0].strip())[:TEXT], "pics": [u for u in dict.fromkeys(pics) if u.startswith("https://")]}
 
 
 def read(no: str, get=None) -> dict:
@@ -91,6 +93,17 @@ def folder(no: str, root: str | None = None) -> str:
     return os.path.join(root or os.path.join(ROOT, "goods"), str(no))
 
 
+def _marked(im):
+    """칸 가장자리에 0.25 씩 눈금 — 그림을 가리지 않게 짧게."""
+    from PIL import ImageDraw
+    d, w = ImageDraw.Draw(im), im.width
+    for k in range(1, MARKS):
+        at = w * k // MARKS
+        for line in ((at, 0, at, 9), (at, w - 10, at, w - 1), (0, at, 9, at), (w - 10, at, w - 1, at)):
+            d.line(line, fill="#ef4444", width=2)
+    return im
+
+
 def _sheets(path: str, count: int) -> list:
     """장면감을 번호 붙인 시트로 — 글자를 알아볼 만한 폭으로, 적을수록 크게."""
     from PIL import Image
@@ -98,7 +111,7 @@ def _sheets(path: str, count: int) -> list:
     per, wide, cols = SMALL if count <= FEW else MANY
     out = []
     for k in range(0, count, per):
-        tiles = [(n, Image.open(os.path.join(path, "pics", "%d.jpg" % n)).convert("RGB").resize((wide, wide))) for n in range(k + 1, min(count, k + per) + 1)]
+        tiles = [(n, _marked(Image.open(os.path.join(path, "pics", "%d.jpg" % n)).convert("RGB").resize((wide, wide)))) for n in range(k + 1, min(count, k + per) + 1)]
         out.append(os.path.join(path, "sheet%d.jpg" % (k // per + 1)))
         draw_sheet(tiles, out[-1], wide, cols)
     return out
@@ -138,7 +151,7 @@ def tell(got: dict, name: str = "상품") -> str:
     options = " · ".join(got["options"]) + (" 외 %d" % got["left"] if got["left"] else "")
     return "\n".join(filter(None, [
         "%s %s %s" % (name, got["no"], got["title"]), "  옵션: " + options if options else "  옵션 없음", "  상품정보: " + " · ".join("%s=%s" % kv for kv in got["notice"].items()) if got["notice"] else "",
-        "  상세의 글: " + got["text"] if got["text"] else "", "  시트(조각 %d개): %s" % (got["count"], " · ".join(got["sheets"])) if got["sheets"] else "  상세 그림을 받지 못했습니다 — 상세를 열어 봅니다",
+        "  상세의 글: " + got["text"] if got["text"] else "", "  시트(조각 %d개 · 칸 가장자리의 붉은 눈금은 0.25 씩): %s" % (got["count"], " · ".join(got["sheets"])) if got["sheets"] else "  상세 그림을 받지 못했습니다 — 상세를 열어 봅니다",
         "  못 읽은 그림 %d장" % got["lost"] if got["lost"] else ""]))
 
 

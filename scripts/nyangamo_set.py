@@ -164,6 +164,18 @@ def read_json(path: str):
         return None
 
 
+def given(src: str):
+    """명령에 준 JSON — 글 그대로거나, «-» 면 표준입력(<<'END'), 아니면 파일 경로. 화면에서 받은 답은 따옴표로 한 번 더 싸여 오기도 한다. 못 읽으면 None."""
+    text = (sys.stdin.read() if src == "-" else str(src or "")).strip()
+    if text[:1] not in ("{", "[", '"'):
+        return read_json(text)
+    try:
+        got = json.loads(text)
+        return json.loads(got) if isinstance(got, str) else got
+    except ValueError:
+        return None
+
+
 def write_json(path: str, data) -> None:
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:

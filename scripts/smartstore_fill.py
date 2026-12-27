@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""스마트스토어센터에서 읽는 JS 셋 — 어느 스토어인지(store_js) · 맞는 상품인지(product_js) · 속성 칸이 어떤지(form_js). precise_run.py 의 store·fill 이 찍는다.
+"""판매자센터에서 읽는 JS — 어느 스토어인지(store_js) · 맞는 상품인지(product_js) · 속성 칸이 어떤지(form_js) · 쿠팡 윙이 이 사업자의 것인지(wing_js). precise_run.py 의 store·fill 이 찍는다.
 
 피클 브라우저의 JS 는 읽기만 된다(docs/pickle-runtime.md «browser_evaluate») — 요청·저장소·클릭·이동은 하지 않는다. 고르고 누르는 것은 브라우저 도구가 하고, JS 는 무엇을 고를지와 들어갔는지를 말한다.
 화면 모양은 실제 화면에서 읽었다(docs/speedgo-send-facts.md «스마트스토어센터»).
@@ -18,6 +18,8 @@ import speedgo_who as who
 
 LOGIN = "https://accounts.commerce.naver.com/login?url=https%3A%2F%2Fsell.smartstore.naver.com%2F%23%2Flogin-callback"
 LOGOUT = "https://accounts.commerce.naver.com/logout"
+WING = "https://wing.coupang.com/"
+WING_EDIT = WING + "tenants/seller-web/vendor-inventory/modify?vendorInventoryId=%s"      # 마켓상품번호로 바로 열린다(12-27 실제 화면) — 상품을 찾지 않는다
 CENTER = "https://sell.smartstore.naver.com"
 HOME = CENTER + "/#/home/dashboard"
 STATES = ("ok", "login", "cert", "other", "later")      # later = 판매자 번호로만 알 수 있어 상품을 넣기 전에 본다
@@ -34,40 +36,25 @@ if(C.slug?own.map(H).indexOf(C.slug)<0:C.ids.indexOf(H(String(a.accountId)))<0)r
 var code=String(((p.detailAttribute||{}).sellerCodeInfo||{}).sellerManagementCode||'');if(code!==C.no&&code.indexOf(C.no+'||')!==0)return end('stop',{why:'다른 상품임(판매자상품코드 '+code.slice(0,20)+')'});
 return end('ok',{edit:'%s/#/products/edit/'+c.productNo,film:!!((c.videos||[]).length||c.videoRegisterYn||(p.videos||[]).length||p.videoRegisterYn)})})(%%s)""" % (who.HASH_JS, CENTER)
 
-FORM_JS = """(function(C){var N=C.nonce,%s,t=function(v){return String(v==null?'':v).replace(/\\s+/g,' ').trim()},see=function(e){return e.getClientRects().length>0},%s,end=function(s,o){return JSON.stringify(Object.assign({state:s},o))};
-if(location.pathname.indexOf('/products/edit/')!==0)return end('wait',{why:'수정 화면이 아직 아님'});
-if(C.slug&&(shops.length!==1||H(shops[0])!==C.slug))return end(shops.length?'other':'wait');
-var f=[].find.call(document.querySelectorAll('iframe'),function(x){return x.src.indexOf('/products/edit/')>=0}),D=f&&f.contentDocument;if(!D||!D.body)return end('wait',{why:'폼이 아직 안 뜸'});
-var docs=[document,D],all=function(q){return docs.reduce(function(a,d){return a.concat([].slice.call(d.querySelectorAll(q)))},[])},
-open=all('.modal-dialog,[role=dialog],[class*=layer_popup],[class*=popup_wrap]').filter(see),table=open.filter(function(m){return m.querySelector('ncp-product-attribute-table')})[0],
-popup=open.filter(function(m){return m!==table}).map(function(m){return t(m.innerText).slice(0,120)}).filter(Boolean)[0]||'';
-if(popup)return end('popup',{why:popup});
-var rows=all('ncp-product-attribute-table tr'),more=!table&&[].some.call(D.querySelectorAll('button'),function(b){return /속성 더 입력하기/.test(t(b.innerText))&&see(b)}),
-put=[],skip=[],pick=[],lack=[],late=[];
-if(C.want.length&&!rows.length&&!more)return end('wait',{why:'속성 칸이 아직 안 뜸'});
-var read=function(r){var s=r.querySelector('select'),now,can,it,own=s?[]:[].filter.call(r.querySelectorAll('input,textarea'),function(e){return !/checkbox|radio|hidden/.test(e.type)});
-if(own.length)return {own:1,now:own.map(function(e){return t(e.value)}).filter(Boolean),can:[]};
-if(s){var o=s.selectize?s.selectize.options:null;can=o?Object.keys(o).map(function(k){return t(o[k].text||o[k].attributeValueText||o[k].name||([].filter.call(s.options,function(e){return e.value===k})[0]||{}).textContent)}):[].map.call(s.options,function(e){return t(e.textContent)});
-it=[].filter.call(r.querySelectorAll('.selectize-input .item'),see).map(function(e){return t(e.textContent)});now=it.length?it:s.value&&s.selectedIndex>=0?[t(s.options[s.selectedIndex].textContent)]:[]}
-else{var L=[].slice.call(r.querySelectorAll('label')),on=function(l){var i=l.querySelector('input');return !!(i&&i.checked)};can=L.map(function(l){return t(l.textContent)});now=L.filter(on).map(function(l){return t(l.textContent)})}
-return {now:now,can:can.filter(Boolean)}};
-C.want.forEach(function(w){var hit=rows.filter(function(x){var h=x.querySelector('th');return h&&t(h.textContent)===w[0]}).map(read);
-if(!hit.length)return lack.push(w[0]);
-if(hit.some(function(h){return h.now.indexOf(w[1])>=0}))return put.push(w[0]);
-if(hit.every(function(h){return h.own}))return skip.push([w[0],'직접 적는 칸']);
-if(hit.some(function(h){return !h.own&&!h.can.length}))return late.push(w[0]);
-if(!hit.some(function(h){return h.can.indexOf(w[1])>=0}))return skip.push([w[0],'목록에 없음']);
-if(hit.some(function(h){return h.now.length}))return skip.push([w[0],'이미 다른 값']);
-pick.push(w.slice(0,2))});
-if(late.length)return end('wait',{why:'고를 값이 아직 안 뜸: '+late.join(',')});
-var left=lack.filter(function(n){return put.indexOf(n)<0});
-if(left.length&&more&&!pick.length)return end('more',{why:left.join(',')});
-if(!more)left.forEach(function(n){skip.push([n,'목록에 없음'])});
-return end(pick.length?'pick':'ready',{pick:pick,box:!!table,told:(put.length?' --attrs "'+put.filter(function(n,i,a){return a.indexOf(n)===i}).join(',')+'"':'')
-+skip.concat(pick.map(function(w){return [w[0],'넣지 못함']})).filter(function(w){return put.indexOf(w[0])<0}).map(function(w){return ' --skip "'+w[0]+'='+w[1]+'"'}).join('')})})(%%s)""" % (who.HASH_JS, SHOPS)
+FORM_JS = """(function(W){var t=function(v){return String(v==null?'':v).replace(/\\s+/g,' ').trim()},see=function(e){return e.getClientRects().length},J=function(s,o){return JSON.stringify(Object.assign({state:s},o))},K='ncp-product-attribute-table',
+f=[].find.call(document.querySelectorAll('iframe'),function(x){return /\\/products\\/edit\\//.test(x.src)}),D=f&&f.contentDocument;if(!D||!D.body)return J('wait');
+var A=function(q,p){return [].slice.call((p||D).querySelectorAll(q))},X=function(l){return l.map(function(e){return t(e.textContent)}).filter(Boolean)},Q='.modal-dialog,[role=dialog],[class*=layer_popup],[class*=popup_wrap]',
+o=A(Q,document).concat(A(Q)).filter(see),b=o.filter(function(m){return m.querySelector(K)}),p=o.filter(function(m){return b.indexOf(m)<0})[0];if(p)return J('popup',{why:t(p.innerText).slice(0,80)});
+var R=A(K+' tr'),M=!b[0]&&A('button').some(function(e){return see(e)&&/속성 더 입력하기/.test(e.innerText)}),s={},n=0,
+g=function(r,v){var x=A('select',r)[0],z=x&&x.selectize,c,w,L=A('label',r);if(!x&&A('input,textarea',r).some(function(e){return !/checkbox|radio|hidden/.test(e.type)}))return '직접 적는 칸';
+if(x){c=z?Object.keys(z.options).map(function(k){var q=z.options[k];return t(q.text||q.attributeValueText||q.name)}):X(A('option',x));w=X(A('.selectize-input .item',r));if(!w[0]&&x.value)w=X([x.options[x.selectedIndex]])}
+else{c=X(L);w=X(L.filter(function(l){var i=l.querySelector('input');return i&&i.checked}))}
+return w.indexOf(v)>=0?'ok':!c[0]?'late':c.indexOf(v)<0?'목록에 없음':w[0]?'이미 다른 값':'pick'};
+W.forEach(function(w){var h=R.filter(function(r){var e=r.querySelector('th');return e&&t(e.textContent)===w[0]}).map(function(r){return g(r,w[1])});
+s[w[0]]=['ok','late','pick','이미 다른 값','목록에 없음','직접 적는 칸'].filter(function(k){return h.indexOf(k)>=0})[0]||'lack'});
+var is=function(k){return Object.keys(s).some(function(n){return s[n]===k})};
+return is('late')||W[0]&&!R[0]&&!M?J('wait'):J(is('pick')?'pick':is('lack')&&M?'more':'ready',{s:s,box:!!b[0],fold:is('lack')&&M})})(%s)"""
+
+WING_JS = """(function(C){var N=C.nonce,%s,c=(document.documentElement.outerHTML.match(/\\bA0\\d{7}\\b/g)||[]).filter(function(v,i,a){return a.indexOf(v)===i});
+return JSON.stringify({state:!/^wing\\./.test(location.hostname)?'login':!c[0]?'unread':c.some(function(v){return C.ids.indexOf(H(v))>=0})?'ok':'other'})})(%%s)""" % who.HASH_JS
 
 
-def _fill(js: str, want: dict) -> str:
+def _fill(js: str, want) -> str:
     return js.replace("%s", json.dumps(want, ensure_ascii=False))
 
 
@@ -91,13 +78,31 @@ def product_js(store: dict, clock, no: str) -> str:
     return _fill(PRODUCT_JS, {**_mine(store, clock), "no": str(no)})
 
 
-def form_js(store: dict, clock, rows=()) -> str:
-    return _fill(FORM_JS, {**_mine(store, clock), "want": [[" ".join(str(r["name"]).split()), " ".join(str(r["value"]).split())] for r in rows]})
+def form_js(rows=()) -> str:
+    """속성 칸마다 지금 어떤지 — 어느 스토어의 어느 상품인지는 product_js 가 먼저 가렸다."""
+    return _fill(FORM_JS, [[" ".join(str(r["name"]).split()), " ".join(str(r["value"]).split())] for r in rows])
 
 
-def signin(slot_id: str, slot_pw: str) -> str:
-    """로그인이 안 됐거나 다른 스토어일 때 할 일."""
+def wing_js(codes: list, clock) -> str:
+    """쿠팡 윙이 이 사업자의 것인가 — 업체코드는 셈한 값으로만 나간다."""
+    nonce = who.ticket(clock)["nonce"]
+    return _fill(WING_JS, {"nonce": nonce, "ids": [who.digest(nonce, c) for c in codes]})
+
+
+def told(seen: dict) -> tuple:
+    """저장한 뒤 다시 읽은 form_js 의 답 → (들어간 속성 이름들, {이름: 못 넣은 까닭})."""
+    rows = seen.get("s") if isinstance(seen, dict) and seen.get("state") in ("ready", "pick") and isinstance(seen.get("s"), dict) else None
+    if rows is None:
+        raise ValueError("속성 칸을 다 읽은 답(state 가 ready·pick)이 아닙니다")
+    return [n for n, v in rows.items() if v == "ok"], {n: {"pick": "넣지 못함", "lack": "접힌 속성을 펼치지 않아 못 봄" if seen.get("fold") else "목록에 없음"}.get(v, v) for n, v in rows.items() if v != "ok"}
+
+
+def signin(market: str, names: tuple, other: bool) -> str:
+    """로그인을 한 번 하는 법. names = 금고의 (아이디, 비밀번호) 이름 — 없으면 사이트에 저장된 로그인. other = 다른 사업자로 들어가 있다."""
+    out, at = (LOGOUT, LOGIN) if market == "smartstore" else ("윙 오른쪽 위 메뉴의 [로그아웃]", WING)
     return "\n".join((
-        "   로그인 안 됨 → %s 의 «이메일/판매자 아이디로 로그인» 칸에 금고 «%s»·«%s» 로 한 번. 로그인한 뒤 /home 으로 떨어져도 실패가 아니다 — 곧바로 %s 를 열고 같은 JS 로 확인한다." % (LOGIN, slot_id, slot_pw, HOME),
-        "   다른 스토어 → 상품을 열거나 저장하지 않는다. 로그인이 열린 채 다른 아이디로 들어가면 옛 스토어로 튕기므로 먼저 %s 로 끝낸 뒤 위와 같이. 이것도 한 번만." % LOGOUT,
-        "   2단계 인증·인증번호·보안문자 → 넘어가지 않는다."))
+        "지금 한 번만 로그인합니다.",
+        *(["  먼저 %s 로 끝낸다(열린 채 다른 아이디로 들어가면 옛 계정으로 튕긴다)." % out] if other else []),
+        "  %s 에서%s %s 한 번. 값은 읽거나 적지 않는다." % (at, " «이메일/판매자 아이디로 로그인» 칸에" if market == "smartstore" else "", "금고 «%s»·«%s» 로" % names if names else "사이트에 저장된 로그인으로"),
+        "  들어간 뒤 어느 화면에 떨어지든 앞에서 받은 확인 JS 를 그 주소에서 다시 실행한다. ok 가 아니면 다시 로그인하지 않고 이 마켓은 못 넣은 것으로 적는다.",
+        "  2단계 인증·인증번호·보안문자 → 넘어가지 않고 회원에게 알린다."))
