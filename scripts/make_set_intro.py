@@ -113,22 +113,21 @@ def make(folder) -> str:
     big = next(f for f in (font("Bold", s) for s in range(50, 29, -2)) if max(pen.textlength(t, font=f) for t in title) <= W - 2 * PAD or f.size == 30)
     for i, line in enumerate(title):
         d.text((W / 2, 68 + i * 66), line.strip(), font=big, fill="#FFFFFF", anchor="mm")
-    d.rectangle((0, top, W, top + 6), fill=c["accent"])
-    d.rectangle((0, top + 6, W, top + cards), fill=c["tint"])
-    chip, name, small = font("Bold", 24), font("Bold", 28), font("Medium", 23)
+    d.rectangle((0, top, W, top + cards), fill=c["tint"])
+    chip, name, small = font("Bold", 28), font("Bold", 30), font("Medium", 25)
 
     def card(x, item, label, line="", last=""):
         y = top + 92                                            # 꼬리표는 사진 위 바깥에 — 물건을 가리지 않게
         pic, mask = photo(item["pic"], side)
         im.paste(pic, (x, y), mask)
         d.rounded_rectangle((x, y, x + side - 1, y + side - 1), 22, outline=c["line"], width=2)
-        wide = pen.textlength(label, font=chip) + 36
-        d.rounded_rectangle((x + (side - wide) / 2, y - 58, x + (side + wide) / 2, y - 14), 22, fill=c["accent"])
-        d.text((x + side / 2, y - 36), label, font=chip, fill=c["on"], anchor="mm")
-        f = next(f for f in (name, *(font("Bold", s) for s in range(26, 19, -2))) if pen.textlength(item["name"], font=f) <= side or f.size == 20)
+        wide = pen.textlength(label, font=chip) + 44
+        d.rounded_rectangle((x + (side - wide) / 2, y - 64, x + (side + wide) / 2, y - 14), 25, fill=c["accent"])
+        d.text((x + side / 2, y - 39), label, font=chip, fill=c["on"], anchor="mm")
+        f = next(f for f in (name, *(font("Bold", s) for s in range(28, 19, -2))) if pen.textlength(item["name"], font=f) <= side or f.size == 20)
         d.text((x + side / 2, y + side + 32), item["name"].strip(), font=f, fill="#111827", anchor="mm")
         for i, t in enumerate((rows(line, small, side) if line else [])[:1 if last else 2] + [last] * bool(last)):
-            d.text((x + side / 2, y + side + 70 + i * 30), t, font=small, fill="#475569", anchor="mm")
+            d.text((x + side / 2, y + side + 72 + i * 32), t, font=small, fill="#334155", anchor="mm")
 
     n = data["main"].get("count") if isinstance(data["main"].get("count"), int) else 1
     card(PAD, data["main"], "본품 %d개" % n)

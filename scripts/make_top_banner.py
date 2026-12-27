@@ -8,7 +8,7 @@
     python3 scripts/make_top_banner.py --colors mustard     이 강조색으로 쓸 색들만 출력(배너를 따로 그릴 때도 이 값으로)
     세트 안에서는 `nyangamo_set.py banner` 를 쓴다 — 사은품 이름·사진을 고른 기록에서 넣는다(손으로 넘기면 본품 이름이 찍힐 수 있다).
 
-강조색 하나가 라벨·번호 네모·안내 칩에 모두 쓰인다. 칠은 고른 색 그대로 두고 위 글자를 흰색·차콜 중 잘 보이는 쪽으로, 옅은 바탕 위 글자만 같은 색조로 진하게 한다.
+강조색 하나가 라벨·번호 네모·안내 칩에 모두 쓰인다. 칠 위 글자는 흰색이고, 흰 글자가 흐린 색은 같은 색조로 칠을 진하게 한다(중간 밝기 색에 검은 글자는 숫자로는 되어도 눈에 답답하다). 노랑처럼 아주 밝은 색만 칠을 그대로 두고 검은 글자.
 종료코드: 0 정상 · 1 만들지 못함 · 2 사용법
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ from nyangamo_set import quiet_sync  # noqa: E402
 PALETTE = {"teal": "#00A8C6", "navy": "#1F4E8C", "coral": "#E4572E", "mustard": "#E0A100",
            "forest": "#2E7D4F", "plum": "#7B3F8C", "rose": "#DB5272", "charcoal": "#37474F"}
 W = 860
+READS = 5.0                 # 글자와 바탕의 대비 — 폰에서 배너가 절반 아래로 줄어 본문 기준(4.5)보다 조금 높게
 
 
 def font_dir() -> str:
@@ -64,20 +65,25 @@ def contrast(a: str, b: str) -> float:
 
 
 def accent_colors(color: str) -> dict[str, str]:
-    """강조색 이름이나 #RRGGBB → {accent 고른 색(칠), on 칠 위 글자, ink 흰·옅은 바탕 위 글자, tint 옅은 바탕, line 옅은 테두리}."""
+    """강조색 이름이나 #RRGGBB → {accent 칠, on 칠 위 글자, ink 흰·옅은 바탕 위 글자, tint 옅은 바탕, line 옅은 테두리} — 색조는 모두 고른 색."""
     accent = PALETTE.get(color.strip().lower(), color.strip()).upper()
     if not re.fullmatch(r"#[0-9A-F]{6}", accent):
         raise ValueError(f"강조색은 {' · '.join(PALETTE)} 또는 #RRGGBB 입니다: {color}")
 
     def mix(part):
         return _hex(255 - (255 - c) * part for c in _rgb(accent))
-    tint, ink = mix(0.14), accent
+    tint = mix(0.14)
     h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in _rgb(accent)))
-    while contrast(ink, tint) < 4.5 and l > 0:          # 틴트 위에서 되면 흰 바탕·흰 글자에서도 된다
-        l = max(0.0, l - 0.02)
-        ink = _hex(c * 255 for c in colorsys.hls_to_rgb(h, l, s))
-    on = max("#FFFFFF", "#111827", key=lambda text: contrast(text, accent))
-    return {"accent": accent, "on": on, "ink": ink, "tint": tint, "line": mix(0.35)}
+
+    def deeper(ground):
+        """ground 와 함께 놓아 읽힐 때까지 같은 색조로 진하게."""
+        color, light = accent, l
+        while contrast(color, ground) < READS and light > 0:
+            light = max(0.0, light - 0.01)
+            color = _hex(c * 255 for c in colorsys.hls_to_rgb(h, light, s))
+        return color
+    pale = contrast("#111827", accent) >= 9             # 노랑·분홍·하늘처럼 밝은 색 — 진하게 하면 다른 색이 된다
+    return {"accent": accent if pale else deeper("#FFFFFF"), "on": "#111827" if pale else "#FFFFFF", "ink": deeper(tint), "tint": tint, "line": mix(0.35)}
 
 
 _ORDER = re.compile(r"\s*(0?[1-9])(?:[.)](?!\d)\s*|\s+)(?=\S)")

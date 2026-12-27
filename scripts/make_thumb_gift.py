@@ -3,7 +3,7 @@
 """대표이미지 한 귀퉁이에 사은품 사진을 얹는다(테두리 · 옅은 그림자 · «+» · 글자 없음). 크기·자리·테마는 맞춤설정.
 
     python3 scripts/make_thumb_gift.py --base <사은품 없는 이미지> --gift <파일 또는 도매매 CDN 주소> --out <파일.jpg> [--gift-box x0,y0,x1,y1] [--main-box x0,y0,x1,y1]
-        --gift-box = 추가 상품 사진에서 보내는 것 하나가 든 네모(px). 물건이 원에 잘리지 않게 통째로 담고, 얹은 자리를 크게 본 <파일>-look.jpg 와 추가 상품만의 <파일>-gift.jpg 를 같이 남긴다.
+        --gift-box = 추가 상품 사진에서 보내는 것 하나가 든 네모(px). 물건이 원에 잘리지 않게 통째로 담고, 추가 상품만의 <파일>-gift.jpg 를 같이 남긴다.
         --main-box = 메인 사진에서 메인 상품이 든 네모(px). 추가 상품에 덜 가리게 반대쪽으로 옮긴다.
 
 출력은 1000×1000 JPG. 합성본(과 확대해 자른 그림)에는 표시(MARK)가 남아 그 위에 또 얹지 않는다 — 사은품을 바꾸면 원본에서 다시 만든다.
@@ -318,9 +318,8 @@ def compose(base: str, gift: str, out: str, size=None, pos=None, theme=None, goo
     for dx, dy in ((23 * k, 7 * k), (7 * k, 23 * k)):
         draw.rectangle(box(px - dx, py - dy, px + dx, py + dy), fill=WHITE)
     canvas.alpha_composite(layer.resize((SIZE, SIZE), Image.Resampling.LANCZOS))
-    if gift_box:                                                 # 눈으로 볼 확대본과, 소개 그림에 쓸 추가 상품만의 컷
+    if gift_box:                                                 # 소개 그림에 쓸 추가 상품만의 컷
         _save_jpg(photo.resize((800, 800), Image.Resampling.LANCZOS), os.path.splitext(out)[0] + "-gift.jpg")
-        _save_jpg(canvas.crop(tuple(round(min(SIZE, max(0, v))) for v in (x0 - 40, y0 - 40, x1 + 40, y1 + 40))).resize((900, 900), Image.Resampling.LANCZOS), os.path.splitext(out)[0] + "-look.jpg")
     return _save_jpg(canvas, out, MARK)
 
 

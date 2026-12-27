@@ -32,12 +32,12 @@ SHAPES = {
     "extra": '"extra":[3,7,{"pic":9,"crop":[0,0,1,0.8]}]',
     "intro": '"intro":{"color":"navy","title":["첫 줄","둘째 줄"],"main":"상품 이름","gift":"추가 상품 이름","line":"같이 쓰면 좋은 까닭"}'}
 RULES = {
-    "naming": "   name·tags = 메인 상품만 보고 짓는다. {namer} anchor_narrow 와 anchor_broad 는 다르게, final_product_name 은 10~14어절·60바이트(한글 2) 안. tags = 태그 풀에 있는 말만 정확히 10개, 상품명의 어절과 똑같은 말은 빼고.",
-    "attrs": "   attrs = 위 글(옵션·상품정보)과 시트의 글자에 적힌 것만, 스마트스토어와 쿠팡을 같이. from 은 본 곳. 값은 적힌 그대로(용량·크기는 500ml 꼴), 흐리면 그 번호의 raw 를 열어 한 글자씩 본다. 옵션마다 다른 값은 뺀다.",
+    "naming": "   name·tags = 메인 상품만 보고 짓는다. {namer} anchor_narrow 와 anchor_broad 는 다르게, final_product_name 은 10~14어절이면서 60바이트 안(한글 한 글자 2, 띄어쓰기 1 — 12어절이면 한글 24자까지). tags 는 꼭 적는다: 태그 풀에 있는 말 그대로 정확히 10개, 서로 다르게, 상품명의 어절과 똑같은 말은 빼고. 적기 전에 이 셋을 스스로 세어 본다 — 어기면 앱에 올라가지 않는다.",
+    "attrs": "   attrs = 시트를 보는 그 한 번에 값과 본 곳(from)을 같이 적는다 — 전송한 뒤에는 이 값만 넣고 그림을 다시 열지 않는다. smartstore 는 search·form 이 찍은 칸의 이름과 값을 글자까지 똑같이, 칸이 없는 카테고리면 적지 않는다(양식을 못 받았으면 상세에 적힌 이름과 값 그대로). coupang 은 kit 이 찍은 «쿠팡 필수 칸»을 그 이름 그대로 빠짐없이(수량 = 보내는 낱개 모두, 5개입 한 봉이면 5개 · 단위가 있으면 붙여서), 그다음 상세에 적힌 다른 속성. 적힌 글이나 사진에서 분명히 보이는 것만 — 흐리면 그 번호의 raw 를 열어 한 글자씩, 모르면 뺀다. 옵션마다 다른 값은 뺀다. 적을 것이 없으면 [].",
     "extra": "   extra = 메인 상품 시트의 조각 번호 네다섯 개, 상품만 보이는 사진. 글자·연락처·다른 상품은 crop [왼쪽,위,오른쪽,아래](0~1)으로 빼고, 못 빼면 다른 번호. 크기와 정사각은 명령이 맞춘다.",
     "intro": "   intro = 상세 맨 위 배너의 글. color 는 " + COLORS + ". title 은 사야 할 까닭 1~2줄(줄마다 20자까지), main 30자·gift 24자·line 40자까지. 상세에 적힌 것만 — 후기·순위·없는 수치는 쓰지 않는다."}
 
-DRAW = """그리기 — 시트를 본 그 응답에서 부른다(도는 동안 네이버 검색과 이름 짓기를 한다). 상품을 모두 넣어 한 번에:
+DRAW = """그리기 — 시트를 본 그 응답에서 부른다(도는 동안 글을 짓는다). 상품을 모두 넣어 한 번에:
 {me} draw --file - <<'END'
 {{"{no}":{{"type":"long wooden shoe horn","size":"55 cm long","gift":4,"hook":"…"}}}}
 END
@@ -47,7 +47,7 @@ END
 
 PHOTO = """대표이미지 — draw 가 찍은 box.jpg 를 보고 네모를 적는다([왼쪽,위,오른쪽,아래] 0~1, 물건 끝에 딱 맞게):
    {me} photo --file '{{"{no}":{{"main":[0.2,0.1,0.8,0.9],"gift":[0.1,0.1,0.9,0.9]}}}}'
-   나온 photo.jpg 와 확대본 photo-look.jpg 를 상품마다 따로 크게 열어 원본과 견준다: 개수(count) → 모양·색·부품(shape) → 크기 비율(size) → 추가 상품 하나만 통째로, 글자·얼룩·잘림·네모 자국 없이(gift). 못 믿겠으면 no.
+   나온 photo.jpg 만 상품마다 크게 열어 box.jpg 에서 본 원본과 견준다(base.jpg·gift-src.jpg·photo-gift.jpg 는 다시 열지 않는다): 개수(count) → 모양·색·부품(shape) → 크기 비율(size) → 추가 상품 하나만 통째로, 글자·얼룩·잘림·네모 자국 없이(gift). 못 믿겠으면 no.
    맞으면 put 을 상품마다(아래 폴더 줄). gift 만 틀리면 네모나 컷("piece":다른 번호)을 바꿔 photo 를 다시(두 번까지 — 그래도 아니면 --failed)."""
 
 TOGETHER = """대표이미지(함께 찍기) — 상품 {no} 는 photo 명령을 쓰지 않는다: 메인 상품 사진 {path}/base.jpg 와 추가 상품 사진 {path}/photo-gift.jpg 를 **둘 다** 넣고 그릴 수 있는 그림 도구로 {path}/photo.jpg 한 장을 만든다. 그런 도구가 없으면 --failed "그림 도구가 아직 없어요".
@@ -58,7 +58,7 @@ SHORTS = """쇼츠 — draw 가 연출 컷을 그린 다음. 상품을 모두 �
 {me} shorts --file - <<'END'
 {{"{no}":{{"title":"위 배너 제목","sub":"보조 한 줄","name":"영상 제목 20자까지","scenes":[{{"line":"대본 겸 자막","shots":[{{"pic":"hook1"}}]}},{{"line":"…","shots":[{{"pic":3,"crop":[0.1,0,0.8],"move":"in"}},{{"pic":5,"move":"left"}}]}}, … 모두 {scenes}줄]}}}}
 END
-   pic = 메인 상품 시트의 번호(1번 줄은 "hook1") · crop = [왼쪽,위,한 변](0~1, 한 변 {side} 이상, 그림 안) 없으면 전체 · move = in·out·left·right. 줄마다 shots 1~2개, 서로 다른 컷 {shots}개·그림 {pics}가지 넘게. 글자·연락처·다른 상품은 crop 으로 빼고 못 빼면 쓰지 않는다. 인증서·안내 글 그림도 쓰지 않는다. 연출 컷을 못 그렸으면 "hook_missed":"까닭".
+   pic = 메인 상품 시트의 번호(1번 줄은 "hook1") · crop = [왼쪽,위,한 변](0~1, 한 변 {side} 이상, 그림 안) 없으면 전체 · move = in·out·left·right. 줄마다 shots 1~2개, 서로 다른 컷 {shots}개·그림 {pics}가지 넘게. 글자·연락처·다른 상품은 crop 으로 빼고 못 빼면 쓰지 않는다. 인증서·안내 글 그림도 쓰지 않는다. 대본의 줄마다 그 줄이 말하는 것이 그 줄에 고른 사진에 실제로 보여야 한다 — 사진을 먼저 고르고 거기 보이는 것으로 줄을 쓴다(보이지 않으면 그 말을 뺀다). 연출 컷을 못 그렸으면 "hook_missed":"까닭".
    대본 {scenes}줄, 줄마다 15~23자({low}~{high}자까지, 모두 {total}자 안): ① 불편한 순간에 공감({first}초까지) → ② 그걸 해결하는 이 상품(쓰는 모습 컷) → ③ 쓰는 사람 → ④⑤ 장점 → ⑥ 쓰임 → ⑦ «구성·혜택 바로 확인해 보세요»(«쇼핑태그» 같은 말 ✗). 상세에 적힌 것만, 적힌 만큼만(○ 생활방수 ✗ 물도 막아요). 과장·사은품 이야기 ✗. 맞춤법을 한 번 더 본다.
    나온 shots.jpg 와 cover.jpg 를 연다: 상품이 무엇인지 바로 보이나 · 가장자리에 흰 띠나 기운 사진 끝이 없나 · 자막이 말하는 부분이 그림에 실제로 보이나 · 오타가 없나 · 표지가 한국인 성인이고 첫 줄과 표정이 맞나 · 그 상품의 사진이 맞나. 고치면 그 상품만 다시(두 번까지 — 바뀐 장면만 새로 만든다)."""
 
@@ -131,10 +131,10 @@ def steps(parts, no, me, js, namer, both=(), circle=True) -> str:
     say = lambda text, **kw: text.format(me=me, no=no, **kw)
     write = [p for p in ("naming", "attrs", "extra") if p in parts] + (["intro"] if "photo" in parts else [])
     out = []
+    if "naming" in parts:                           # 카테고리를 알아야 속성 칸을 알고, 칸을 알아야 시트를 한 번만 본다
+        out.append(say(SEARCH, js=js))
     if "photo" in parts or "shorts" in parts:
         out.append(say(DRAW, least=GIFT_LEAST))
-    if "naming" in parts:
-        out.append(say(SEARCH, js=js))
     if set(write) - {"intro"}:
         out.append(say(WRITE, shape=",".join(SHAPES[p] for p in write), rules="\n".join(RULES[p].replace("{namer}", namer) for p in write)))
     if "photo" in parts:

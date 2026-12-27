@@ -113,11 +113,15 @@ def on_sale(nos) -> Found:
     sg = Cleaner(delay=DELAY, deadline=Deadline(60))
     sg.ensure_login()
     sg.require_own()
-    got = ask(sg, nos)
-    if got["failed"] and not got["rows"]:
+    out = Found()
+    for _ in range(2):                               # 한 마켓만 못 읽어도 한 번 더 — «없음»으로 넘어가면 다 만든 뒤에야 빠진다
+        got = ask(sg, nos)
+        out.update((r["no"], r["markets"]) for r in got["rows"])
+        out.whole = got["complete"]
+        if out.whole:
+            return out
+    if not out:
         raise SpeedgoError(EXIT_NETWORK, "전송 목록을 읽지 못함")
-    out = Found((r["no"], r["markets"]) for r in got["rows"])
-    out.whole = got["complete"]
     return out
 
 

@@ -2147,6 +2147,78 @@ def sourcing_queue_reorder():
     return queue_write(x_user, "supplier_queue_reorder", {"ids": ids})
 
 
+def queue_turn(rows, start, biz=None):
+    """«지금» 자리부터 차례대로 할 공급사 — 기본·정밀·화면이 이 하나를 쓴다. 시작점 위(지나온 곳)·쉬는 곳·다 끝난 곳은 뺀다.
+    biz = 목록 답의 지금 사업자. 첫 사업자가 아니면 냥허브가 시작점을 보지 않고 맨 위부터 그 사업자가 할 상품이 남은 곳을 준다."""
+    rows, out, on = [r for r in rows if isinstance(r, dict)], [], False
+    own = isinstance(biz, dict) and biz.get("first") is False
+    first = "" if own else str((start or {}).get("queue_id") or "")
+    on = not first or first not in {str(r.get("id")) for r in rows}
+    for r in rows:
+        on = on or str(r.get("id")) == first
+        mine = r["biz"] if own and isinstance(r.get("biz"), dict) else None
+        over = mine.get("total", 0) > 0 and not mine.get("ready", 0) > 0 if mine else r.get("finished")
+        if on and r.get("status") != "paused" and not over:
+            out.append(r)
+    return out
+
+
+@app.post("/api/sourcing/queue/place")
+def sourcing_queue_place():
+    """{ids:[항목], at: first(이번 차례로) · next(이번 차례 다음, after 를 주면 그 뒤) · last(맨 뒤)} · {ids:[전체 순서], at:"set", start} = 되돌리기.
+    자리와 시작점을 한 번에 바꾼다 — 화면이 본 목록이 아니라 냥허브의 지금 목록에서 셈한다. 중간에 막히면 실패로 답하고, 화면이 목록을 다시 읽는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    data = request.get_json(silent=True) or {}
+    at, move = data.get("at"), [i for i in map(_queue_id, data["ids"][:500]) if i is not None] if isinstance(data.get("ids"), list) else []
+    if at not in ("first", "next", "last", "set") or not move:
+        return jsonify(ok=False, code="BAD_REQUEST", error="바꿀 순서가 없습니다."), 400
+    conn = db()
+    try:
+        biz = progress_biz(conn, x_user)
+        got = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {"biz_id": biz} if biz else {}, read_timeout=REQ_BUDGET)
+        if not got.get("ok"):
+            return queue_fail(got)
+        res = got["res"]
+        rows = [r for r in (res.get("queue") if isinstance(res.get("queue"), list) else res.get("items") or []) if isinstance(r, dict)]
+        have, start = {str(r.get("id")): r for r in rows}, res.get("start") if isinstance(res.get("start"), dict) else None
+        move = [m for m in dict.fromkeys(str(i) for i in move) if m in have]
+        if not move or at == "set" and len(move) != len(have):
+            return jsonify(ok=False, code="CONFLICT", error="그사이 대기열이 바뀌었어요. 목록을 다시 읽었어요."), 409
+        order, turn = list(have), [str(r["id"]) for r in queue_turn(rows, start, res.get("biz"))]
+        if at == "set":
+            order, start = move, data.get("start") if isinstance(data.get("start"), dict) else None
+        else:
+            keep = [i for i in order if i not in move]
+            after = str(data.get("after") or "")
+            if at == "last" or not turn and at == "next":
+                spot = len(keep)
+            elif at == "next":
+                after = after if after in keep else turn[0]
+                spot = keep.index(after) + 1 if after in keep else order.index(after)
+            else:                                            # 이번 차례 바로 앞 — 이번 차례가 옮기는 곳에 들었으면 그 자리
+                spot = sum(1 for i in order[:order.index(turn[0])] if i not in move) if turn else len(keep)
+            order = keep[:spot] + move + keep[spot:]
+            first = next((i for i in order if i in turn), None)          # 이번 차례를 뒤로 보내면 그다음 공급사가 이번 차례 — 시작점이 따라가면 사이의 공급사를 건너뛴다
+            if at == "first":
+                start = {"queue_id": have[move[0]]["id"]}
+            elif not start or str(start.get("queue_id")) in move and str(start["queue_id"]) != first:
+                start = {"queue_id": have[first]["id"]} if first else None
+        steps = [("supplier_queue_reorder", {"ids": [have[i]["id"] for i in order]})] if order != list(have) else []
+        steps += [("supplier_queue_status", {"queue_id": have[i]["id"], "status": "pending", "lite": 1}) for i in move if at == "first" and have[i].get("status") == "paused"]
+        steps += [("supplier_queue_start", {"queue_id": (start or {}).get("queue_id"), "cell_id": (start or {}).get("cell_id")})]
+        for action, body in steps[:-1]:
+            got = second_call(conn, x_user, ("queue_edit", "sourcing"), action, body, not_found_is_pending=False, read_timeout=REQ_BUDGET)
+            if not got.get("ok"):
+                return queue_fail(got)
+        _precise_note(conn, x_user, "cells", "")             # 정밀도 바뀐 순서를 바로 본다
+        conn.commit()
+    finally:
+        conn.close()
+    return queue_write(x_user, *steps[-1], read_timeout=REQ_BUDGET)
+
+
 @app.post("/api/sourcing/queue/status")
 def sourcing_queue_status():
     x_user = user_key()

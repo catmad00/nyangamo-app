@@ -261,6 +261,7 @@ def schedule_progress(conn, x_user, view=None):
         starts.append(open_row["started_at"])
     told = [v for r in runs for v in (_json(r["results"]) or {}).values() if isinstance(v, list) and v]     # queue/finish 의 상품별 결과
     return {"date": ymd, "today_done_sets": items // SCHEDULE_SET_SIZE, "today_done_items": items, "today_starts": starts,
+            "today_made_sets": max(len(ended), items // SCHEDULE_SET_SIZE),      # 화면의 세트 수 = GET api/today/sets 의 줄 수(상류 집계만 있는 옛 기록이면 그 세트 수)
             "today_ban": sum(1 for v in told if len(v) > 1 and v[1] == "banned"),
             "today_failed": sum(1 for v in told if v[0] == "failed"),
             "today_runs": len(runs), "capped": capped,
@@ -274,7 +275,7 @@ def schedule_progress(conn, x_user, view=None):
 def _schedule_body(conn, x_user, row):
     view = schedule_view(row)
     prog = schedule_progress(conn, x_user, view)
-    view.update(today_done_sets=prog["today_done_sets"], today_done_items=prog["today_done_items"], today_starts=prog["today_starts"],
+    view.update(today_done_sets=prog["today_done_sets"], today_done_items=prog["today_done_items"], today_starts=prog["today_starts"], today_made_sets=prog["today_made_sets"],
                 today_ban=prog["today_ban"], today_failed=prog["today_failed"],
                 capped=prog["capped"], stopped=prog["stopped"], running=prog["running"],
                 resting=prog["resting"], next_at=prog["next_at"])

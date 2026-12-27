@@ -5,6 +5,7 @@
     python3 scripts/presend.py
 
 - 상품명 금칙어: 걸린 상품은 앱에 까닭을 적고 이번 전송에서 뺀다. 이름을 여기서 고치지 않는다.
+- 제한 단어: 회원이 고친 이름과, 기억해 둔 규칙을 댄 이름을 스피드고에 먼저 적는다.
 - 공급가: 스피드고의 지금 값을 읽어 앱 값과 맞춘다 — 판매가 단계(템플릿)와 남는 돈이 그 값으로 다시 셈된다.
 마켓 등록 한도는 앱이 대기 목록을 내줄 때 스스로 본다. 확인하지 못한 것이 있어도 전송은 막지 않고 알린다.
 종료코드: 0 이어서 대기 목록을 읽는다 · 2 사용법·계정 · 3 연결 실패 · 4 로그인 실패 · 10 보낼 것이 없음
@@ -57,13 +58,44 @@ def supply(app, nos, editor) -> list:
         + (["마이박스에서 공급가를 읽지 못한 상품: %s (%s) — 품절이거나 빠졌을 수 있으니 마이박스에 있는지 보고 보냅니다" % (" ".join(lost), why)] if lost else [])
 
 
+def reword(app, editor) -> list:
+    """회원이 고친 이름과, 기억한 제한 단어를 댄 이름을 스피드고에 적는다 → 알릴 줄. 못 적은 상품은 대기에서 내린다 — 옛 이름으로 가면 또 막힌다."""
+    got = app("POST", "api/words/check", {"queue": True})
+    if not got.get("ok"):
+        if got.get("code") in ("HTTP_404", "NOT_FOUND") or "404" in str(got.get("error")):      # 이 창구가 없는 앞 판 앱
+            return []
+        raise Halt(EXIT_NETWORK, "제한 단어를 확인하지 못했습니다(%s) — 옛 이름으로 나갈 수 있어 보내지 않습니다. 한 번 더 부르고, 또 이러면 멈추고 알립니다" % (got.get("error") or got.get("code")))
+    said, saved = [], []
+    for r in got.get("rename") or []:
+        try:
+            res = sme.run(editor, r["item_no"], sme.Edits(name=r["name"]), confirm=True, upload_only_file=None, extra_file=None, allow={"itemName"})
+            why = "저장 뒤에도 옛 이름" if res.mismatches else ""
+        except sme.SpeedgoError as exc:
+            if exc.code == EXIT_AUTH:
+                raise Halt(EXIT_AUTH, "스피드고 로그인이 안 됩니다: %s" % exc.message) from None
+            why = exc.message
+        if why:
+            call(app, "POST", "api/curation/send-queue/ack", {"ids": [r["id"]], "status": "failed", "note": "고친 이름을 스피드고에 저장하지 못했어요"})
+            said.append("이름을 고치지 못해 뺌: %s (%s)" % (r["item_no"], why))
+        else:
+            saved.append(r["id"])
+            said.append("이름 고침: %s → %s" % (r["item_no"], r["name"]))
+    if saved:
+        call(app, "POST", "api/words/check", {"saved": saved})
+    return said
+
+
 def check(app=app_call, editor=None, client=None, account=None) -> str:
     biz = (account or (lambda: _set_biz(app, "")))()        # 금고 계정이 지금 사업자와 다르면 여기서 멈춘다
-    items = [i for i in call(app, "GET", "api/curation/send-status")["items"] if i["send_state"] == "queued"]
-    if not items:
+    waiting = lambda: [i for i in call(app, "GET", "api/curation/send-status")["items"] if i["send_state"] == "queued"]
+    if not waiting():
         raise Halt(EXIT_NONE, "확인할 상품이 없습니다 — 그대로 대기 목록을 읽으세요.")
+    ed = editor or sme.Editor()
+    words, items = reword(app, ed), waiting()                # 이름을 고친 뒤의 목록
+    if not items:
+        return "\n".join(words + ["보낼 상품이 없습니다."])
     off, said = banned(app, items, client or NyangamoClient(), biz)
-    nos, ed = list(dict.fromkeys(i["item_no"] for i in items if i["id"] not in off)), editor or sme.Editor()
+    nos = list(dict.fromkeys(i["item_no"] for i in items if i["id"] not in off))
     for k in range(0, len(nos), 50):
         try:
             said += supply(app, nos[k:k + 50], ed)
@@ -72,7 +104,7 @@ def check(app=app_call, editor=None, client=None, account=None) -> str:
                 raise Halt(EXIT_AUTH, "스피드고 로그인이 안 됩니다: %s" % exc.message) from None
             said.append("지금 공급가를 읽지 못했습니다(%s) — 판매가는 스피드고가 지금 공급가로 셈합니다" % exc.message)
             break
-    return "\n".join(["확인한 상품 %d개 · 보낼 상품 %d개" % (len(items), len(nos))] + said + ["이어서 대기 목록을 읽어 보냅니다." if nos else "보낼 상품이 없습니다."])
+    return "\n".join(["확인한 상품 %d개 · 보낼 상품 %d개" % (len(items), len(nos))] + words + said + ["이어서 대기 목록을 읽어 보냅니다." if nos else "보낼 상품이 없습니다."])
 
 
 def main() -> int:

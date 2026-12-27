@@ -300,6 +300,7 @@ def _pay_finish(conn, x_user, rid):
     message = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_finish", body, not_found_is_pending=False)
     if message.get("code") in ("RUN_RELEASED", "SET_NOT_PAID") and _pay_claim(conn, x_user, rid).get("ok"):      # 오래 걸려 놓쳤다 — 같은 번호로 다시 잡고 한 번 더
         message = second_call(conn, x_user, PAY_FEATURE, "supplier_queue_precise_finish", body, not_found_is_pending=False)
+    _sets_cache.pop(x_user, None)                         # 돌려받은 것이 곧바로 보이게
     if not message.get("ok"):
         if not _pay_later(message):
             def lost(runs):

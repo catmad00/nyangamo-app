@@ -40,6 +40,7 @@ FORM_JS = """(function(W){var t=function(v){return String(v==null?'':v).replace(
 f=[].find.call(document.querySelectorAll('iframe'),function(x){return /\\/products\\/edit\\//.test(x.src)}),D=f&&f.contentDocument;if(!D||!D.body)return J('wait');
 var A=function(q,p){return [].slice.call((p||D).querySelectorAll(q))},X=function(l){return l.map(function(e){return t(e.textContent)}).filter(Boolean)},Q='.modal-dialog,[role=dialog],[class*=layer_popup],[class*=popup_wrap]',
 o=A(Q,document).concat(A(Q)).filter(see),b=o.filter(function(m){return m.querySelector(K)}),p=o.filter(function(m){return b.indexOf(m)<0})[0];if(p)return J('popup',{why:t(p.innerText).slice(0,80)});
+if(W[0]&&A('*').some(function(e){return !e.children.length&&/입력할 상품속성이 없습니다/.test(e.textContent)&&see(e)})){var z={};W.forEach(function(w){z[w[0]]='이 카테고리에는 속성 칸이 없음'});return J('ready',{s:z,box:!!b[0],fold:false})}
 var R=A(K+' tr'),M=!b[0]&&A('button').some(function(e){return see(e)&&/속성 더 입력하기/.test(e.innerText)}),s={},n=0,
 g=function(r,v){var x=A('select',r)[0],z=x&&x.selectize,c,w,L=A('label',r);var T=x?[]:A('input,textarea',r).filter(function(e){return !/checkbox|radio|hidden/.test(e.type)});if(T[0])return T.some(function(e){return t(e.value)===v})?'ok':T.some(function(e){return t(e.value)})?'이미 다른 값':'직접 적는 칸';
 if(x){c=z?Object.keys(z.options).map(function(k){var q=z.options[k];return t(q.text||q.attributeValueText||q.name)}):X(A('option',x));w=X(A('.selectize-input .item',r));if(!w[0]&&x.value)w=X([x.options[x.selectedIndex]])}

@@ -400,6 +400,56 @@ def precise_fill():
     return _precise_open(write)
 
 
+FORM_KEEP = 60 * 86400          # 초 — 카테고리마다 받아 둔 마켓 속성 양식을 다시 쓰는 기간
+FORM_CATS, FORM_ROWS, FORM_VALUES = 200, 30, 60
+
+
+def _form_rows(raw):
+    """속성 양식 [[이름, 'one'·'many'·'range', [고를 값…], 줄여서 뺀 값의 수]] — 빈 목록은 «칸이 없는 카테고리». 모르는 모양이면 None."""
+    if not isinstance(raw, list) or len(raw) > FORM_ROWS:
+        return None
+    out = []
+    for r in raw:
+        if not (isinstance(r, list) and len(r) == 4 and isinstance(r[0], str) and r[0].strip() and r[1] in ("one", "many", "range") and isinstance(r[2], list) and all(isinstance(v, str) for v in r[2])):
+            return None
+        out.append([_label(r[0], 60), r[1], [_label(v, 60) for v in r[2][:FORM_VALUES]], max(0, _int_or_none(r[3]) or 0) + max(0, len(r[2]) - FORM_VALUES)])
+    return out
+
+
+@app.route("/api/precise/form", methods=["GET", "POST"])
+def precise_form():
+    """스마트스토어 속성 양식을 카테고리마다 한 번 받아 둔다(피클만 올린다). GET ?cats=번호,번호 → {forms:{번호: 양식}} 두 달 안의 것만 · POST {cat, rows}."""
+    def write(conn, x_user, via_token, data):
+        kept = {c: v for c, v in (_json(_precise_note(conn, x_user, "forms")) or {}).items() if now() - v["at"] < FORM_KEEP}
+        if request.method == "GET":
+            return jsonify(ok=True, forms={c: kept[c]["rows"] for c in (request.args.get("cats") or "").split(",")[:20] if c in kept})
+        if not via_token:
+            return _precise_bad("피클만 올릴 수 있습니다.", "FORBIDDEN", 403)
+        cat, rows = str(data.get("cat") or ""), _form_rows(data.get("rows"))
+        if not re.fullmatch(r"\d{4,12}", cat) or rows is None:
+            return _precise_bad("cat(카테고리 번호)과 rows(속성 양식)가 필요합니다.")
+        kept.pop(cat, None)
+        kept[cat] = {"at": now(), "rows": rows}
+        _precise_note(conn, x_user, "forms", json.dumps(dict(list(kept.items())[-FORM_CATS:]), ensure_ascii=False))
+        return jsonify(ok=True, cat=cat, count=len(rows))
+    return _precise_open(write)
+
+
+@app.post("/api/precise/bar")
+def precise_bar_market():
+    """{item_no, market, why} — 이 상품은 그 마켓에 보내지 않는다(꼭 필요한 값을 자료에서 못 찾았을 때, 피클만). why 가 비면 푼다. 나머지 마켓은 그대로 간다."""
+    def write(conn, x_user, via_token, data):
+        if not via_token:
+            return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
+        doc = next((d for d in _precise_docs(conn, x_user) if d["item_no"] == _item_no(data.get("item_no")) and d["go"]), None)
+        if not doc or data.get("market") not in SEND_LABELS:
+            return _precise_bad("보낼 상품이나 마켓이 아닙니다.", "NOT_FOUND", 404)
+        bar, why = {k: v for k, v in (doc.get("bar") or {}).items() if k != data["market"]}, _label(_no_private(data.get("why") or ""), 80)
+        _precise_put(conn, x_user, dict(doc, bar={**bar, **({data["market"]: why} if why else {})}))
+        return jsonify(ok=True)
+    return _precise_open(write)
+
+
 def _send_auto(conn, x_user):
     """자동 전송을 켰나 — 꺼져 있으면 회원이 [보내기]를 누른 상품만 보낸다."""
     return bool(_settings_values(_settings_row(conn, x_user))["auto_send"])
@@ -417,7 +467,7 @@ def _send_groups(conn, x_user, docs=None):
         gid = got["step"] or "none"
         tpl = step_want(gid, "smartstore") if gid.startswith("nyang") else dict(look["basic"], title="")
         g = out.setdefault(gid, {"id": gid, "kind": gid.split("-")[0], **{k: tpl[k] for k in ("title", "rate", "add_price", "discount")}, "items": []})
-        g["items"].append({"skip": got["skip"], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
+        g["items"].append({"skip": got["skip"], "only": d.get("only") or [], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
                            "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
                            "fill": _fill_state(send), "fill_cp": _fill_state(send, "coupang"), "fill_next": (((send or {}).get("fill_cp") or {}).get("next") or 0) if _fill_state(send, "coupang") == "want" else 0, "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
@@ -595,14 +645,15 @@ def precise_send():
                 continue
             old = dict(_send_of(d, biz) or {"markets": {}}, step=g["id"])
             old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]},
+                              **{m: [False, why] for m, why in (d.get("bar") or {}).items() if m in on and not (old["markets"].get(m) or [False])[0]},
                               **{m["market"]: [False, m["why"]] for m in g["held"] if not (old["markets"].get(m["market"]) or [False])[0]}}
-            left = [m for m in on if m not in item["skip"] and not (old["markets"].get(m) or [False])[0] and (not d.get("only") or m in d["only"])]
+            left = [m for m in on if m not in item["skip"] and m not in (d.get("bar") or {}) and not (old["markets"].get(m) or [False])[0] and (not d.get("only") or m in d["only"])]
             if left and item["saved"] and not d.get("only") and item["state"] == "wait":      # 처음 보내는 상품만 — 다시 보내기는 회원이 자리를 비우고 눌렀을 수 있다
                 full = _take_room(room, left)
                 old["markets"].update({m: [False, SEND_FULL] for m in full})
                 left = [m for m in left if m not in full]
                 cut += [m for m in full if m not in cut]
-            if not left and without:                        # 이번에만 빼고 보내는 것이라 부탁은 그대로 둔다
+            if not left and without and not (set(d.get("bar") or {}) | set(item["skip"])) & set(on):      # 남은 마켓까지 빼기로 한 상품이면 까닭을 적고 끝낸다. 이번에만 빼고 보내는 것이라 부탁은 그대로 둔다
                 continue
             if not left:                                    # 보낼 마켓이 하나도 없다 — 까닭만 적고 부탁은 거둔다(두면 같은 묶음을 끝없이 다시 낸다)
                 d.setdefault("sends", {})[biz] = {**old, "at": 0, "why": ""}

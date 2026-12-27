@@ -18,7 +18,7 @@
 import os
 
 _NYANGAMO_PARTS = ("nyangamo_core.py", "nyangamo_biz.py", "nyangamo_sign.py", "nyangamo_hub.py", "nyangamo_price.py", "nyangamo_gift.py",
-                   "nyangamo_curation.py", "nyangamo_setup.py", "nyangamo_sets.py", "nyangamo_start.py", "nyangamo_precise.py", "nyangamo_pairs.py", "nyangamo_precise_auto.py", "nyangamo_send.py", "nyangamo_precise_pay.py", "nyangamo_orderkey.py")
+                   "nyangamo_curation.py", "nyangamo_words.py", "nyangamo_setup.py", "nyangamo_sets.py", "nyangamo_start.py", "nyangamo_precise.py", "nyangamo_pairs.py", "nyangamo_precise_auto.py", "nyangamo_send.py", "nyangamo_precise_pay.py", "nyangamo_orderkey.py")
 for _nyangamo_part in _NYANGAMO_PARTS:
     _nyangamo_part = os.path.join(os.path.dirname(os.path.abspath(__file__)), _nyangamo_part)
     with open(_nyangamo_part, encoding="utf-8") as _nyangamo_fp:

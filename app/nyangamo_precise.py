@@ -447,8 +447,8 @@ def _precise_want_view(conn, x_user):
     seen = conn.execute("SELECT MAX(updated_at) FROM precise_jobs WHERE x_user=?", (x_user,)).fetchone()[0] or 0
     last = max(scan, want["calls"], seen, (_json(_precise_note(conn, x_user, "pairing") or "") or {}).get("at") or 0)
     need = max(0, top - len(on)) if scan or want["asked"] < want["sets"] or not on else 0
-    return {"sets": want["sets"], "sets_max": PRECISE_SETS, "suppliers": want["suppliers"], "top": top, "keep": keep, "spare": len(spare), "refill": bool(want["refill"] and len(spare) < keep),
-            "find": max(1, PRECISE_PLAN["items"] - len(_auto_choose(conn, x_user, _precise_look(conn, x_user)))) if auto else max(0, top - len(on)) + max(0, keep - len(spare)),        # 피클이 새로 찾을 짝 수 — 빈 자리와 예비를 한 번에
+    return {"sets": want["sets"], "sets_max": PRECISE_SETS, "suppliers": want["suppliers"], "once": _auto_once(conn, x_user), "moved": [] if _precise_note(conn, x_user, "one_list") else want["suppliers"], "top": top, "keep": keep, "spare": len(spare), "refill": bool(want["refill"] and len(spare) < keep),
+            "find": max(1, PRECISE_PLAN["items"] - _auto_near(conn, x_user)) if auto else max(0, top - len(on)) + max(0, keep - len(spare)),        # 피클이 새로 찾을 짝 수 — 빈 자리와 예비를 한 번에
             "need": need + len(open_), "matching": bool(wait), "stale": bool(wait and now() - last > PRECISE_QUIET)}
 
 
@@ -528,7 +528,11 @@ def precise_get():
     def read(conn, x_user, via_token, data):
         if via_token:                                       # 피클이 이어서 할 때 — 못 알린 완료·전송이 있으면 먼저 알린다
             pay_sync(conn, x_user)
-        return jsonify(_precise_view(conn, x_user))
+        view = _precise_view(conn, x_user)
+        turn = _auto_turn(conn, x_user) if via_token and _precise_scan(conn, x_user) and _precise_note(conn, x_user, "scan_by") == "auto" else []
+        if turn:                                            # 예약이 찾는 짝 — 대기열 순서대로. suppliers 는 앞 판 스크립트가 읽는다
+            view["want"].update(turn=[s["queue_id"] for s in turn], wide=max(1, precise_auto(conn, x_user).get("scanned") or 1), suppliers=turn)
+        return jsonify(view)
     return _precise_open(read)
 
 
@@ -590,6 +594,9 @@ def precise_want():
         nos, look = {s["queue_id"] for s in shops}, _precise_look(conn, x_user)
         stay = sorted((d for d in on if not nos or d.get("by_me") or d.get("queue_id") in nos), key=lambda d: _precise_rank(look, d))[:sets * PRECISE_PLAN["items"]]
         _precise_choose(conn, x_user, _precise_docs(conn, x_user), {d["item_no"] for d in stay})
+        if not _precise_note(conn, x_user, "one_list"):      # 0.1.24 전에는 예약도 이 공급사만 썼다 — 되돌릴 수 있게 그때 값을 남긴다
+            _precise_note(conn, x_user, "want_before", json.dumps(want["suppliers"], ensure_ascii=False))
+            _precise_note(conn, x_user, "one_list", str(now()))
         _precise_want(conn, x_user, dict(want, sets=sets, suppliers=shops, asked=0 if len(stay) < len(on) and sets >= want["sets"] else want["asked"]))
         return jsonify(_precise_view(conn, x_user))
     return _precise_open(write)
@@ -648,6 +655,8 @@ def precise_pairs():
         if auto and scan:                                   # 예약이 부탁한 것은 예비로만 쌓인다 — 회원이 고르던 결합은 그대로
             if data.get("done") is True:
                 _precise_scan(conn, x_user, 0)
+                if not rows:                                # 더 볼 메인 상품이 없다 — 모자란 채로 간다
+                    precise_auto(conn, x_user, dict(precise_auto(conn, x_user), scanned=AUTO_SCANS))
             return jsonify(ok=True, kept=kept, more=False)
         if fresh or scan:                                   # 회원은 바꿀 것만 누른다
             _precise_fill(conn, x_user, sure=not scan)
@@ -878,8 +887,10 @@ def precise_make():
         auto = precise_auto(conn, x_user) if by == "booked" else {}
         if auto.get("state") == "run":                       # 예약이 만드는 묶음 — 확인을 기다리지 않는다
             precise_auto(conn, x_user, dict(auto, made=auto["made"] + [[d["item_no"] for d in docs]], units=auto["units"] + pay_cost(conn, [dict(d, on=True, go=False) for d in docs]), scanned=0))
+            _precise_note(conn, x_user, "once", "")          # «이번 세트만»은 여기까지
+        began = now()                                        # 한 세트는 같은 때로 적는다 — 오늘 세트를 이것으로 묶어 센다
         for d in docs:
-            _precise_put(conn, x_user, {**d, "go": True, "on": False, "booked": False, "hold": "", "go_at": now(), "auto": auto["at"] if auto.get("state") == "run" else 0})
+            _precise_put(conn, x_user, {**d, "go": True, "on": False, "booked": False, "hold": "", "go_at": began, "auto": auto["at"] if auto.get("state") == "run" else 0})
         for d in _precise_docs(conn, x_user):                # 앞 묶음에서 못 만든 상품의 안내는 여기까지
             if d.get("back"):
                 _precise_put(conn, x_user, {**d, "back": ""})
@@ -1105,7 +1116,8 @@ def precise_piece():
 
 @app.post("/api/precise/saved")
 def precise_saved():
-    """{item_no, name} — 확인을 마친 상품을 스피드고 마이박스에 저장했다(피클만). 이 기록이 있는 상품만 보낸다. 그림이나 추가 상품이 바뀌면 다시 저장해야 한다."""
+    """{item_no, name, of?} — 확인을 마친 상품을 스피드고 마이박스에 저장했다(피클만). 이 기록이 있는 상품만 보낸다. 그림이나 추가 상품이 바뀌면 다시 저장해야 한다.
+    name = 스피드고에 적은 이름 · of = 저장을 시작할 때 본 앱의 이름. 그새 회원이 이름을 고쳤으면 409 — 옛 이름을 «저장됨»으로 적지 않는다."""
     def write(conn, x_user, via_token, data):
         if not via_token:
             return _precise_bad("피클만 올릴 수 있습니다.", "FORBIDDEN", 403)
@@ -1115,6 +1127,11 @@ def precise_saved():
         doc = next((d for d in _precise_docs(conn, x_user) if d["item_no"] == _item_no(data.get("item_no"))), None)
         if not biz or not doc or not doc["go"] or _precise_stage(doc, _precise_prefs(conn, x_user)) != "ok":
             return _precise_bad(why or "확인을 마친 상품이 아닙니다.", "NOT_NOW", 409)
+        put, mine = _text(data.get("name"), 200).strip(), (doc.get("naming") or {}).get("name") or ""
+        if put and mine and put != mine:
+            if data.get("of") != mine if "of" in data else doc["naming"].get("reworded"):
+                return _precise_bad("저장하는 동안 회원이 이름을 고쳤습니다 — 새 이름으로 다시 저장하세요." if "of" in data else "회원이 고친 이름은 앞 판 스크립트로 저장할 수 없습니다 — 되풀이하지 말고, 앱의 [업데이트]를 먼저 하라고 알리세요.", "NAME_CHANGED", 409)
+            doc["naming"].update(name=put)                  # 저장하면서 고친 이름 — 화면과 스피드고가 같게
         doc.setdefault("saved", {})[biz] = _precise_key(doc)
         doc["name"] = _label(data.get("name"), 80) or doc.get("name", "")
         _precise_put(conn, x_user, doc)

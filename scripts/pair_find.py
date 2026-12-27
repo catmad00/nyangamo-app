@@ -26,13 +26,14 @@ import goods_page as gp
 import login_sets
 import nyangamo_set as ns
 from speedgo_check import on_sale
-from speedgo_mybox_delete import SpeedgoError
+from speedgo_mybox_delete import EXIT_AUTH, SpeedgoError
 from nyangamo_set import Halt, app_call, read_json, write_json
 
 ME = "python3 scripts/pair_find.py"
 EXIT_USAGE, EXIT_NETWORK, EXIT_NONE = 2, 3, 10
 MAINS, MAINS_MAX, SUPPLIERS = 9, 30, 3   # 정밀이 한 번에 보는 메인 상품과 공급사 — 앱이 «몇 짝을 찾아라»를 주면 그 수에 맞춘다(spread)
 SHORT = 10                               # 메인 상품마다 보여 주는 후보
+REFILL = 6                               # 이미 판매 중인 메인 상품을 빼고 다시 채우는 횟수
 TRIES = 4                                # 메인 상품마다 보는 후보
 ROUNDS = 4                               # 사진 시트를 다시 내는 횟수 — 그래도 안 맞으면 «어울리는 짝이 없음»
 KEEP_PAIRS = 2 * 3600                    # 올리지 않은 짝 파일을 이어 쓰는 시간 — 지난 것을 되살리지 않는다
@@ -48,17 +49,17 @@ VARIANT = re.compile(r"\([^)]*\)|\[[^\]]*\]|\d+(?:\.\d+)?\s*(?:mm|cm|ml|kg|g|l|m
 SIZED = re.compile(r"(?<!\d)2[0-9][05]\s*(?:mm\b|[-~]\s*2[0-9][05]|$)|(?<![A-Za-z0-9])(?:XS|S|M|L|X{1,4}L|[2-6]XL)(?![A-Za-z0-9])|(?<!\d)(?:44|55|66|77|88|99)(?:반|\s*사이즈|$)", re.I)
 HOW_WORDS = """메인 상품마다 «같은 자리에서 같은 일에 같이 쓰는» 물건을 떠올려, 그 물건의 이름 낱말을 어울리는 순서로 10개쯤 적는다. 프로그램이 그 공급사 상품명에서 그 낱말을 찾는다.
 - «파는 것»에 있는 이름을 먼저 쓰고, 거기 없어도 꼭 어울리는 것은 더 적는다.
-- 상품명에 실제로 쓰일 짧은 이름으로(○ 보조배터리·넥워머·병솔 ✗ 겨울 용품·청소). 이것 없이는 아쉬운 것 → 같은 자리에서 함께 쓰는 것 → 닦고 보관하는 것 → 메인 상품을 쓰는 자리나 때(주방·욕실·차 안·책상·캠핑장, 운동할 때·외출할 때)에 누구나 쓰는 소모품·소품 차례. 메인 상품과 같은 물건은 적지 않는다."""
+- 상품명에 실제로 쓰일 짧은 이름으로(○ 보조배터리·넥워머·병솔 ✗ 겨울 용품·청소). 이것 없이는 아쉬운 것 → 같은 자리에서 함께 쓰는 것 → 닦고 보관하는 것 → 메인 상품으로 하는 그 일을 하는 동안이나 바로 앞뒤에 누구나 손이 가는 소모품·소품(운동할 때 → 수건, 책상 정리할 때 → 케이블 타이) 차례. 자리만 같은 물건은 적지 않는다. 메인 상품과 같은 물건은 적지 않는다."""
 HOW_RANK = """메인 상품마다 후보에서 어울리는 순서로 최대 %d개를 고른다(똑같이 어울리면 검정·흰색·투명처럼 색을 덜 타는 생활 소품 먼저 — 색은 랜덤으로 보낸다. 그다음은 싼 것 먼저).
-- 5 = 이것 없이는 아쉬운 짝(화로대+집게) · 4 = 같은 자리에서 함께 쓴다 · 3 = 닦고 보관하는 데 쓰거나, 메인 상품을 쓰는 그 자리·그때 누구나 쓰는 무난한 소모품·소품(운동 → 땀 수건, 책상 정리함 → 케이블 타이).
-- **가능하면 붙인다** — 5·4가 없으면 3을 후보 끝까지 찾는다. «○○에서(○○할 때) 메인 상품을 쓰고, 이것으로 무엇을 한다»가 한 문장으로 말이 되면 된다. 자리도 때도 다르거나, 사는 사람(성별·나이·취미)만 비슷하거나, «집에서·겨울에»처럼 넓은 말로만 이어지면 고르지 않는다.
+- 5 = 이것 없이는 아쉬운 짝(화로대+집게) · 4 = 같은 자리에서 함께 쓴다 · 3 = 그 메인 상품을 닦고 보관하는 데 쓰거나, 메인 상품으로 하는 그 일을 하는 동안이나 바로 앞뒤에 누구나 쓰는 소모품·소품(운동 → 땀 수건, 책상 정리함 → 케이블 타이).
+- **가능하면 붙인다** — 5·4가 없으면 3을 후보 끝까지 찾는다. «메인 상품으로 ○○하면서(하기 전에·하고 나서 바로) 이것으로 △△한다»를 한 문장으로 말해 본다. ○○은 메인 상품이 하는 일, △△은 그 추가 상품이 본디 하는 일이고, 둘이 한 장면으로 이어져야 한다. 자리만 같고 하는 일이 다르면(같은 책상이라도 숫자를 세는 계산기와 먼지를 터는 솔), 이으려고 메인 상품에 없는 일을 끼워 넣어야 하면, 사는 사람(성별·나이·취미)만 비슷하거나 «집에서·겨울에»처럼 넓은 말로만 이어지면 고르지 않는다.
 - 메인 상품에 이미 든 것 · 함께 쓰기에 개수가 모자라거나 크기가 안 맞는 것 · 맞아야 하는데 모르는 것 · 사이즈나 기종을 손님이 골라야 하는 것(옷·신발·케이스) · 메인 상품과 같은 물건은 뺀다. 끝까지 봐도 없을 때만 []."""
 FROM = ("", "상품명", "옵션", "상세")          # 개수를 읽은 곳 — 앱이 아는 말
 READ_FOR = 150                            # 초 — 상세를 읽는 시간. 남은 것은 AI 가 화면에서 본다
 HOW_COUNT = """할 일: 메인 상품 개수와 크기 적기 — 아래 글로 확실하면 시트를 열지 않는다. 글에 없고 개수나 «맞아야 하는 크기»(신발·옷·끼우는 것)를 알아야 할 때만 그 상품의 시트를 연다.
 - n = 한 번에 보내는 메인 상품 개수, from = 읽은 곳(«상품명»·«옵션»·«상세» 가운데 하나만, 그대로). 서로 다르거나 짐작이면 from 을 "" 로(최소 구매수량은 개수가 아니다). spec = 크기·구성 한 줄, 적힌 그대로.
 - 추가 상품이 메인 상품 하나에 쓰기에 모자라거나 안 맞으면 "drop":true."""
-HOW_LOOK = """칸마다 왼쪽 메인 상품 · 오른쪽 추가 상품. 같이 쓰거나 같은 자리·같은 때에 쓰는 것이 말이 되면 ["이유 한 줄", "추가 상품 이름"], 쓰는 자리도 때도 다르거나 · 이미 들어 있거나 · 상품명과 옵션에 적힌 개수·크기로는 메인 상품 하나에 쓰기에 모자라거나 안 맞거나 · 사진 속 물건이 이름과 다르거나 · 어느 쪽이든 유명 상표의 로고·글자나 캐릭터가 보이거나 · 맞아야 하는 크기인데 모르면 "no".
+HOW_LOOK = """칸마다 왼쪽 메인 상품 · 오른쪽 추가 상품. 같이 쓰거나, 메인 상품으로 하는 그 일을 하는 동안이나 바로 앞뒤에 쓰는 것이 한 장면으로 그려지면 ["이유 한 줄", "추가 상품 이름"], 자리만 같고 하는 일이 다르거나 · 이미 들어 있거나 · 상품명과 옵션에 적힌 개수·크기로는 메인 상품 하나에 쓰기에 모자라거나 안 맞거나 · 사진 속 물건이 이름과 다르거나 · 어느 쪽이든 유명 상표의 로고·글자나 캐릭터가 보이거나 · 맞아야 하는 크기인데 모르면 "no".
 이유는 손님이 읽을 말. 이름은 원 상품명에 있는 단어로 «수식어+지칭어» 1~3단어·16자."""
 
 
@@ -100,6 +101,7 @@ class Finder:
         self.app, self.root, self.clock = app, root or os.path.join(ns.ROOT, "pairs"), clock
         self.photo, self.goods = photo, goods or gp.gather
         self.live = live or on_sale                      # 이미 판매 중인 번호 — 정밀 메인 상품에서 뺀다
+        self.dry = []                                    # 볼 메인 상품이 없던 공급사 — 앱이 하루 동안 다음 공급사부터 본다
         os.makedirs(self.root, exist_ok=True)
 
     def path(self, name):
@@ -147,35 +149,43 @@ class Finder:
         return [have[no] for no in nos if no not in done], done
 
     def spread(self, mains):
-        """메인 상품을 몇 개 볼까 · 어느 공급사에서 → (수, 공급사 번호). 셋 중 하나쯤은 짝이 없으니 찾을 짝보다 넉넉히."""
+        """메인 상품을 몇 개 볼까 · 어느 공급사에서 · 예약이면 (대기열 차례, 한 번에 볼 공급사 수). 셋 중 하나쯤은 짝이 없으니 찾을 짝보다 넉넉히."""
         want = self.call("GET", "api/precise").get("want") or {}
-        return mains or min(MAINS_MAX, max(6, -(-want["find"] * 4 // 3))) if want.get("find") else mains or MAINS, {s["queue_id"] for s in want.get("suppliers") or []}
+        return (mains or min(MAINS_MAX, max(6, -(-want["find"] * 4 // 3))) if want.get("find") else mains or MAINS, {s["queue_id"] for s in want.get("suppliers") or []},
+                (want.get("turn") or [], want.get("wide") or 1))
 
-    def adv_mains(self, want, only=()):
-        """대기열의 공급사(회원이 골랐으면 그 공급사들)에서 고르게 — 덜 본 공급사부터, 공급사 안에서는 회원이 고른 순서로. 공급사가 수백 개라도 볼 만큼만 연다."""
+    def adv_mains(self, want, only=(), line=((), 1)):
+        """짝을 찾을 메인 상품. 예약(line)은 대기열 차례대로 — 앞 공급사에 볼 것이 없으면 다음 공급사로 넘어간다.
+        회원이 맞춤가공에서 찾을 때는 고른 공급사들(없으면 모두)에서 고르게, 덜 본 공급사부터. 공급사가 수백 개라도 볼 만큼만 연다."""
         rows, first = self.pages("api/pairs/mains?kind=adv", "mains", 1)
-        shops, picked = [s for s in first.get("suppliers") or [] if s["mains"] and s["subs"] and s["state"] == "ready" and (not only or s["queue_id"] in only)], []
-        room, most, unread = [], max(SUPPLIERS, len(only)), []
+        turn, wide = line
+        shops = [s for s in first.get("suppliers") or [] if s["mains"] and s["subs"] and s["state"] == "ready" and (not only or s["queue_id"] in only)]
         stuck = [s["supplier_name"] for s in first.get("suppliers") or [] if s.get("held") and (not only or s["queue_id"] in only)]
         if stuck:
             print("대기열의 세트가 모두 멈췄거나 도는 중이라 건너뛴 공급사 %d곳: %s" % (len(stuck), " · ".join(stuck[:5])))
-        for s in sorted(shops, key=lambda s: s.get("seen") or 0):
-            if len(room) >= most and sum(len(left) for *_, left in room) >= want:
-                break
-            rows, left, page = 0, [], 1
-            while len(left) < want and page <= PAGES:        # 앞쪽을 다 봤으면 뒤쪽까지
-                got = self.call("GET", "api/pairs/mains?kind=adv&queue_id=%d&page=%d" % (s["queue_id"], page))
-                rows, page = rows + len(got["mains"]), page + 1
-                unread += [s["supplier_name"]] if got.get("held_unread") else []
-                left += [r for r in got["mains"] if not r["mark"] and r["cap"] >= r["floor"]]
-                if not got.get("has_more"):
-                    break
-            if left:
-                room.append((rows - len(left), len(room), left))
-        room = sorted(room)[:most]
-        if unread:
-            print("멈춘 세트 안의 상품인지 다 읽지 못한 공급사: %s — 만들기 직전에 냥허브가 다시 봅니다." % " · ".join(dict.fromkeys(unread)))
-        for turn in range(3):                            # 이미 팔고 있는 상품을 빼고 모자란 만큼 다시 채운다
+        rest = sorted((s for s in shops if s["queue_id"] in turn), key=lambda s: turn.index(s["queue_id"])) if turn else sorted(shops, key=lambda s: s.get("seen") or 0)
+        room, most, unread, dry, picked = [], wide if turn else max(SUPPLIERS, len(only)), [], [], []
+
+        def more(need):                                  # 볼 만큼 찰 때까지 공급사를 연다
+            while rest and (len(room) < most or sum(len(left) for *_, left in room) < need):
+                s, rows, left, page, got = rest.pop(0), 0, [], 1, {}
+                while len(left) < want and page <= PAGES:        # 앞쪽을 다 봤으면 뒤쪽까지
+                    got = self.call("GET", "api/pairs/mains?kind=adv&queue_id=%d&page=%d" % (s["queue_id"], page))
+                    rows, page = rows + len(got["mains"]), page + 1
+                    unread.extend([s["supplier_name"]] if got.get("held_unread") else [])
+                    left += [r for r in got["mains"] if not r["mark"] and r["cap"] >= r["floor"]]
+                    if not got.get("has_more"):
+                        break
+                if left:
+                    room.append((rows - len(left), len(room), left))
+                elif not got.get("has_more") and not got.get("held_unread"):
+                    dry.append(s)
+        more(want)
+        if not turn:
+            room = sorted(room)[:most]
+        for go in range(REFILL):                         # 이미 팔고 있는 상품을 빼고 모자란 만큼 다음 것으로 채운다
+            if turn and go:
+                more(want - len(picked))
             fresh = []
             while len(picked) + len(fresh) < want and any(left for *_, left in room):
                 for *_, left in room:
@@ -185,14 +195,22 @@ class Finder:
             picked += [m for m in fresh if m["item_no"] not in sold]
             if not sold:
                 break
+        if unread:
+            print("멈춘 세트 안의 상품인지 다 읽지 못한 공급사: %s — 만들기 직전에 냥허브가 다시 봅니다." % " · ".join(dict.fromkeys(unread)))
+        if turn and dry:
+            print("만들 메인 상품이 없어 다음 공급사로 넘어갔습니다: %s" % " · ".join(s["supplier_name"] for s in dry[:5]))
+            self.dry = [s["queue_id"] for s in dry]
         names = {s["queue_id"]: s for s in shops}
         return [dict(m, supplier_id=names[m["queue_id"]]["supplier_id"], supplier_name=names[m["queue_id"]]["supplier_name"]) for m in picked]
 
     def sold(self, nos):
-        """이미 어느 마켓에든 올라가 있는 번호. 못 읽으면 빈 것으로 두고 간다 — 만들기 직전과 보내기 직전에 또 본다."""
+        """이미 어느 마켓에든 올라가 있는 번호. 로그인이 안 되면 멈춘다 — 만들어도 보내지 못한다. 목록만 못 읽으면 알리고 간다(만들기 직전에 또 본다)."""
         try:
             got = self.live(nos) if nos else {}
-        except (SpeedgoError, ValueError, OSError):
+        except (SpeedgoError, ValueError, OSError) as exc:
+            if getattr(exc, "code", None) == EXIT_AUTH:
+                raise Halt(EXIT_AUTH, "스피드고 로그인이 안 돼 짝을 찾지 않았습니다 — 이미 판매 중인 상품을 가릴 수 없고, 만들어도 보내지 못합니다: %s" % getattr(exc, "message", exc)) from None
+            print("이미 판매 중인지 보지 못했습니다(%s) — 만들기 직전에 다시 봅니다." % str(getattr(exc, "message", exc))[:60])
             return set()
         if got:
             print("이미 판매 중이라 뺀 메인 상품: %s" % " ".join(got))
@@ -609,6 +627,8 @@ def command(f, a) -> str:
         return f.open("adv", f.one_main(a.no), one=True)
     if a.kind == "adv":
         mains = f.adv_mains(*f.spread(a.mains))
+        if f.dry:
+            f.app("POST", "api/pairs/now", {"kind": "adv", "dry": f.dry})
     else:
         block = f.call("GET", "api/sourcing/queue/peek").get("block") or {}
         mains = f.basic_mains([str(n) for n in block["nos"]], block["queue_id"])[0] if block.get("nos") and block.get("queue_id") else []

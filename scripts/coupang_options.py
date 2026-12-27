@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""쿠팡이 옵션 때문에 거절한 상품의 «쿠팡옵션정보수정» 칸을 도매매 옵션 이름으로 채운다(기본·정밀 공용, AI 없이).
+"""쿠팡 «쿠팡옵션정보수정» 칸을 도매매 옵션 이름과 자료에 적어 둔 값으로 채운다(기본·정밀 공용, AI 없이).
+정밀은 보내기 전에 ahead() 로 채운다(precise_run.py save — 창은 거절되기 전에도 열린다). 아래 명령은 그래도 거절됐을 때의 안전망이다.
 
     python3 scripts/coupang_options.py --item-no N                 # 미리보기 — 채울 값만 보여 준다
-    python3 scripts/coupang_options.py --item-no N [--count 개수] --apply   # 저장하고 다시 읽어 확인한 뒤, 재전송하는 순서를 찍는다
+    python3 scripts/coupang_options.py --item-no N [--count 개수] [--set "단 수=3단"] --apply   # 저장하고 다시 읽어 확인한 뒤, 재전송하는 순서를 찍는다
     python3 scripts/coupang_options.py --item-no N --press --who A --who B   # 누르기 직전 — 계정이 맞으면 한 번 허락한다
     python3 scripts/coupang_options.py --item-no N --result        # 재전송 뒤 — 쿠팡에 올라갔는지 전송 목록에서 읽는다
 
@@ -31,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nyangamo_set import ROOT, read_json, take_turn, write_json  # noqa: E402
 import speedgo_who as who  # noqa: E402
 from speedgo_cleanup import SEND_LIST_PATH, Cleaner, _ItemGoForm, results  # noqa: E402
+from speedgo_mybox_edit import _attrs  # noqa: E402
 from speedgo_mybox_delete import EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE, SpeedgoError, account_key, looks_logged_out  # noqa: E402
 
 EXIT_DONE = 10
@@ -41,32 +43,42 @@ NAME_RE = re.compile(r"\[(\d+(?:_\d+)*)\]\s*</span>\s*([^<]+)")
 BOX_RE = re.compile(r"^(\d+(?:_\d+)*)___(inputValues|usableUnits)(\d+)$")
 SIZE_RE = re.compile(r"^(?:\d{0,2}X{0,4}[SML]|FREE|프리(?:사이즈)?|(?:특?대|중|소)형?|\d{2,3}(?:\.\d)?(?:mm|cm|호)?(?:\s*[-~]\s*\d{2,3}(?:\.\d)?(?:mm|cm|호)?)?)(?:\s*\([^)]*\))?$", re.I)
 COLOR_RE = re.compile(r"블랙|화이트|그레이|네이비|베이지|브라운|레드|블루|그린|옐로우?|핑크|퍼플|오렌지|아이보리|카키|와인|민트|스카이|실버|골드|차콜|크림|라벤더|버건디|투명|검정|흰색|회색|남색|갈색|빨강|파랑|초록|노랑|분홍|보라|주황")
-QTY_RE = re.compile(r"(\d+)\s*(개|입|P|박스|세트)(?![가-힣A-Za-z])", re.I)
-QTY_UNIT = {"입": "개", "P": "개"}
+QTY_RE = re.compile(r"(\d+)\s*(개입|개|입|P|박스|세트)(?![가-힣A-Za-z])", re.I)
+QTY_UNIT = {"개입": "개", "입": "개", "P": "개"}
+NUM_RE = re.compile(r"\d+\s*(?:개(?!월)|입|매|장(?![가-힣])|켤레|족|쌍|팩|롤|봉|병|캔|포(?![가-힣])|자루|묶음|박스|세트|pcs|P(?![A-Za-z0-9]))", re.I)      # 개수로 보이는 글 — QTY_RE 가 못 읽는 꼴(5개입·10매)이면 하나로 치지 않고 묻는다
 
 
 class No(Exception):
-    """채울 수 없다 — 까닭 한 줄."""
+    """채울 수 없다 — 까닭 한 줄. lack = 값을 못 찾은 칸들."""
+
+    def __init__(self, why, lack=()):
+        super().__init__(why)
+        self.lack = list(lack)
 
 
 def read_popup(html: str) -> tuple:
-    """팝업 → (보낼 칸 전부 [(이름, 값)], [{code, name, cells: [{label, name, value, unit, units}]}])."""
+    """팝업 → (보낼 칸 전부 [(이름, 값)], [{code, name, cells: [{label, name, value, unit, units, group}]}]).
+    옵션이 없는 상품·세트에는 «옵션명» 줄이 없다(name = '') — 줄이 아니라 칸 이름에서 옵션을 센다. group = 그 가운데 하나만 채우는 묶음."""
     parser = _ItemGoForm(form_id="coupangForm")
     parser.feed(html)
     parser.close()
-    now, rows = dict(parser.fields), {}
-    for code, name in NAME_RE.findall(html):
-        rows[code] = {"code": code, "name": _html.unescape(name).strip(), "cells": []}
+    now, rows, names = dict(parser.fields), {}, {c: _html.unescape(n).strip() for c, n in NAME_RE.findall(html)}
+    held = next((_attrs(t).get("value") for t in re.findall(r"<input\b[^>]*>", html) if _attrs(t).get("id") == "groups"), "")
+    try:
+        groups = {box: key for key, boxes in json.loads(held or "{}").items() for box in boxes}
+    except (ValueError, AttributeError, TypeError):
+        raise No("옵션 묶음을 읽지 못했습니다") from None
     for part in re.split(r"<th\b", html)[1:]:
         label = re.match(r"[^>]*>\s*([^<]+)", part)
         for name in re.findall(r'\bname="([^"]+)"', part):
             m = BOX_RE.match(name)
-            if m and m[2] == "inputValues" and m[1] in rows and name in now:
+            if m and m[2] == "inputValues" and name in now:
                 unit = "%s___usableUnits%s" % (m[1], m[3])
-                rows[m[1]]["cells"].append({"label": _html.unescape(label[1]).strip() if label else "", "name": name, "value": now[name].strip(),
-                                            "unit": unit if unit in now else "", "units": parser.options.get(unit, []), "picks": parser.options.get(name)})
-    if not rows or not all(r["cells"] for r in rows.values()):
-        raise No("옵션 칸을 읽지 못했습니다")
+                rows.setdefault(m[1], {"code": m[1], "name": names.get(m[1], ""), "cells": []})["cells"].append({
+                    "label": " ".join(_html.unescape(label[1]).split()) if label else "", "name": name, "value": now[name].strip(), "group": groups.get(name, ""),
+                    "unit": unit if unit in now else "", "units": parser.options.get(unit, []), "picks": parser.options.get(name)})
+    if not rows or set(names) - set(rows):
+        raise No("쿠팡API 가 답하지 않았습니다" if "쿠팡API" in html else "옵션 칸을 읽지 못했습니다")
     return parser.fields, list(rows.values())
 
 
@@ -91,44 +103,143 @@ def split_name(name: str) -> dict:
     return out
 
 
-def _quantity(name: str, units: list, count: int) -> tuple:
+def _quantity(name: str, count: int) -> str:
+    """옵션 이름에 적힌 개수, 없으면 보내는 개수."""
     found = QTY_RE.findall(name)
     if len(found) > 1:
         raise No("«%s»에 개수가 둘 이상입니다" % name)
+    if not found and NUM_RE.search(name):
+        raise No("«%s»의 개수를 확실히 읽지 못했습니다 — «수량» 값이 필요합니다" % name)
     if not found and not count:
-        raise No("한 번에 보내는 개수를 모릅니다 — 상세에 적힌 개수를 --count 로 주세요")
-    n, unit = (found[0][0], QTY_UNIT.get(found[0][1].upper(), found[0][1])) if found else (str(count), "개")
-    if units and unit not in units:
-        raise No("단위 «%s»가 화면에 없습니다" % unit)
-    return n, unit
+        raise No("한 번에 보내는 낱개가 모두 몇 개인지 «수량» 값이 필요합니다")
+    return "".join(found[0]).replace("개입", "개") if found else "%d개" % count
 
 
-def plan(rows: list, count: int = 0) -> dict:
-    """빈 칸에 넣을 값 {칸 이름: 값}. 하나라도 확실하지 않으면 No."""
-    out, seen = {}, set()
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", "", str(text or ""))
+
+
+def _said(label: str, values: dict) -> str:
+    """자료에 적어 둔 값 — 이름이 같거나, 창의 이름이 그 말로 끝나는 것(패션의류/잡화 사이즈 ← 사이즈)."""
+    want = _flat(label)
+    return next((str(v).strip() for k, v in values.items() if _flat(k) == want), "") or next((str(v).strip() for k, v in values.items() if _flat(k) and want.endswith("/잡화" + _flat(k))), "")
+
+
+def _fit(cell: dict, value: str) -> tuple:
+    """그 칸에 들어갈 (값, 단위) — 단위가 있는 칸은 숫자와 화면에 있는 단위로 나뉠 때만."""
+    if cell["units"]:
+        m = re.fullmatch(r"(\d[\d,]*(?:\.\d+)?)\s*(\D*)", value)
+        unit = (m[2].strip() or (cell["units"][0] if len(cell["units"]) == 1 else "")) if m else ""
+        unit = unit if unit in cell["units"] else QTY_UNIT.get(unit.upper(), "")
+        if not m or unit not in cell["units"]:
+            raise No("«%s» 칸에 «%s» 는 맞지 않습니다(숫자와 단위 %s)" % (cell["label"], value, "·".join(cell["units"])))
+        return m[1].replace(",", ""), unit
+    if cell["picks"] is not None and value not in cell["picks"]:
+        raise No("«%s» 목록에 «%s»가 없습니다" % (cell["label"], value))
+    return value, ""
+
+
+def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple:
+    """빈 칸 하나 → (값, 단위, 적힌 값인가). 옵션 이름에 있으면 그것(옵션마다 다르다), 없으면 자료에 적어 둔 값. 어디에도 없으면 No."""
+    got, said = split_name(row["name"]), _said(cell["label"], values)
+    own = got.get("size", "") if "사이즈" in cell["label"] else got.get("color", "") if "색상" in cell["label"] else ""
+    if cell["label"] == "수량" or not said and "수량" in cell["label"]:
+        if said and row.get("many") and NUM_RE.search(row["name"]) and not QTY_RE.search(row["name"]):
+            raise No("«%s»의 개수를 확실히 읽지 못했습니다 — 옵션마다 개수가 달라 한 값으로 채울 수 없습니다" % row["name"])
+        if said and not QTY_RE.search(row["name"]):
+            own = said
+        elif not row["name"] and NUM_RE.search(title):
+            raise No("상품 이름에 개수가 있습니다 — 보내는 낱개가 모두 몇 개인지 «수량» 값이 필요합니다")
+        else:
+            own = _quantity(row["name"], count)
+    value = own or said
+    if not value:
+        raise No("«%s»에서 «%s» 값을 확실히 읽지 못했습니다" % (row["name"] or "이 상품", cell["label"]))
+    return (*_fit(cell, value), bool(said))
+
+
+def plan(rows: list, count: int = 0, values: dict | None = None, title: str = "") -> dict:
+    """빈 칸에 넣을 값 {칸 이름: 값}. 하나라도 확실하지 않으면 No(lack = 값이 없는 칸들)."""
+    out, seen, lack, why = {}, set(), [], ""
     for r in rows:
-        got, full = split_name(r["name"]), []
+        full, boxes = [], {}
         for c in r["cells"]:
-            value = c["value"]
-            if not value:
-                if "사이즈" in c["label"]:
-                    value = got.get("size", "")
-                elif "색상" in c["label"]:
-                    value = got.get("color", "")
-                elif "수량" in c["label"]:
-                    value, unit = _quantity(r["name"], c["units"], count)
-                    if c["unit"]:
-                        out[c["unit"]] = unit
-                if not value:
-                    raise No("«%s»에서 «%s» 값을 확실히 읽지 못했습니다" % (r["name"], c["label"]))
-                if c["picks"] is not None and value not in c["picks"]:
-                    raise No("«%s» 목록에 «%s»가 없습니다" % (c["label"], value))
-                out[c["name"]] = value
-            full.append((c["label"], value))
-        if tuple(full) in seen:
+            boxes.setdefault(c["group"] or c["name"], []).append(c)
+        for cells in boxes.values():
+            if any(c["value"] for c in cells):                      # 이미 찼다 — 묶음이면 하나로 넉넉하다
+                full += [(c["label"], c["value"]) for c in cells]
+                continue
+            good = []
+            for c in cells:
+                try:
+                    good.append((c, _value(dict(r, many=len(rows) > 1), c, count, values or {}, title)))
+                except No as exc:
+                    why = why or str(exc)
+            if not good:
+                lack += [c for c in cells if c["label"] not in [x["label"] for x in lack]]
+                continue
+            c, (value, unit, _) = next((g for g in good if g[1][2]), good[0])
+            out[c["name"]] = value
+            if c["unit"]:
+                out[c["unit"]] = unit
+            full.append((c["label"], value + unit))
+        if not lack and tuple(full) in seen:
             raise No("채워도 옵션끼리 값이 같습니다: %s" % r["name"])
         seen.add(tuple(full))
+    if lack:
+        raise No(why, lack)
     return out
+
+
+def shown(rows: list, put: dict) -> dict:
+    """채운 것을 사람이 읽게 {칸 이름: 값+단위} — 옵션이 여럿이면 첫 옵션 것."""
+    return {c["label"]: put[c["name"]] + put.get(c["unit"], "") for c in rows[0]["cells"] if c["name"] in put}
+
+
+def ask(cells: list) -> str:
+    """값이 필요한 칸들 한 줄."""
+    return " · ".join(dict.fromkeys("%s%s%s" % (c["label"], "(단위 %s)" % "/".join(c["units"]) if c["units"] else "", "(%s 중)" % "/".join(c["picks"][:12]) if c["picks"] else "") for c in cells))
+
+
+def _store(sg: Cleaner, params: dict, fields: list, put: dict) -> bool:
+    """채워 저장하고 다시 열어 그대로 남았는지 본다."""
+    sg.pause()
+    r = sg._post(sg.speedgo + POPUP, data=[(k, put.get(k, v)) for k, v in fields], params=params)
+    if r.status_code != 200:
+        raise SpeedgoError(EXIT_NETWORK, "HTTP %s" % r.status_code)
+    sg.pause()
+    after = dict(read_popup(_popup(sg, params))[0])
+    return all(after.get(k) == v for k, v in put.items())
+
+
+def form(sg: Cleaner, no: str) -> list:
+    """이 상품을 쿠팡에 보낼 때 꼭 채울 칸 가운데 옵션 이름에서 알 수 없는 것 — 그림을 보기 전에 무엇을 찾을지 알려 준다(읽기만, 마이박스에 없어도 열린다). 못 읽으면 No."""
+    _, rows = read_popup(_popup(sg, {"itemNo": no, "errorDetail": ""}))
+    try:
+        plan(rows, 0)
+    except No as exc:
+        return exc.lack
+    return []
+
+
+def ahead(sg: Cleaner, no: str, count: int, values: dict, apply: bool = False, title: str = "") -> dict:
+    """보내기 전에 쿠팡 필수 옵션을 채운다 → {state, put:{칸: 값}, lack:[칸], why}.
+    state = ok 다 찼다 · lack 자료에 없는 칸이 있다(저장하지 않는다) · unread 창을 못 읽었거나 저장이 남지 않았다. errorDetail 을 비우면 스피드고가 보낼 때 고르는 카테고리로 열린다."""
+    params = {"itemNo": no, "errorDetail": ""}
+    out = {"state": "unread", "put": {}, "lack": [], "why": ""}
+    try:
+        fields, rows = read_popup(_popup(sg, params))
+    except No as exc:
+        return dict(out, why=str(exc))
+    try:
+        put = plan(rows, count, values, title)
+    except No as exc:
+        return dict(out, state="lack", lack=exc.lack, why=str(exc))
+    try:
+        kept = not (apply and put) or _store(sg, params, fields, put)
+    except No as exc:
+        return dict(out, why=str(exc))
+    return dict(out, state="ok", put=shown(rows, put)) if kept else dict(out, why="저장한 값이 그대로 남지 않았습니다")
 
 
 def _marks() -> tuple:
@@ -211,7 +322,7 @@ def result(sg: Cleaner, no: str) -> tuple:
     return EXIT_PARTIAL, "성공 줄도 실패 줄도 없습니다 — 보내는 중일 수 있으니 조금 뒤 같은 명령을 한 번만 더."
 
 
-def fix(sg: Cleaner, no: str, count: int, apply: bool, own=None) -> tuple:
+def fix(sg: Cleaner, no: str, count: int, apply: bool, own=None, values=None) -> tuple:
     """→ (종료코드, 글)."""
     state = results(sg, "coupang", [no])
     if no in state["live"]:
@@ -227,23 +338,17 @@ def fix(sg: Cleaner, no: str, count: int, apply: bool, own=None) -> tuple:
     params = {"itemNo": no, "errorDetail": state["options"][no]}
     try:
         fields, rows = read_popup(_popup(sg, params))
-        put = plan(rows, count)
+        put = plan(rows, count, values)
     except No as exc:
-        return EXIT_PARTIAL, "채우지 않았습니다: %s. 거절된 그대로 적으세요." % exc
-    lines = ["  %s → %s" % (r["name"], " · ".join("%s %s%s" % (c["label"], put.get(c["name"], c["value"]), put.get(c["unit"], "") if c["unit"] else "") for c in r["cells"])) for r in rows]
+        return EXIT_PARTIAL, "채우지 않았습니다: %s.%s 거절된 그대로 적으세요." % (exc, " 값이 필요한 칸: %s — 상세나 사진에서 본 값이 있으면 --set \"이름=값\" 을 붙여 한 번 더, 없으면 지어내지 말고" % ask(exc.lack) if exc.lack else "")
+    lines = ["  %s → %s" % (r["name"] or "이 상품", " · ".join("%s %s%s" % (c["label"], put.get(c["name"], c["value"]), put.get(c["unit"], "") if c["unit"] else "") for c in r["cells"])) for r in rows]
     if not apply:
         return EXIT_OK, "\n".join(["미리보기 — 채울 칸 %d개(--apply 로 저장)" % len(put)] + lines)
     me = (own or _own)()                                   # 저장하기 전에 — 계정을 모르면 재전송을 맞대 볼 수 없다
     if not me["id"] or not me["shop"]:
         return EXIT_PARTIAL, "금고 계정의 상점을 읽지 못해 채우지 않았습니다 — 거절된 그대로 적으세요."
     if put:
-        sg.pause()
-        r = sg._post(sg.speedgo + POPUP, data=[(k, put.get(k, v)) for k, v in fields], params=params)
-        if r.status_code != 200:
-            raise SpeedgoError(EXIT_NETWORK, "HTTP %s" % r.status_code)
-        sg.pause()
-        after = dict(read_popup(_popup(sg, params))[0])
-        if any(after.get(k) != v for k, v in put.items()):
+        if not _store(sg, params, fields, put):
             return EXIT_PARTIAL, "저장한 값이 그대로 남지 않았습니다 — 재전송하지 말고 거절된 그대로 적으세요."
     tick = who.ticket()
     write_json(_press_file(no), tick)
@@ -264,6 +369,7 @@ def main(argv=None, sg=None, own=None) -> int:
     ap = argparse.ArgumentParser(description="쿠팡 옵션 거절 — 옵션 칸 채우기")
     ap.add_argument("--item-no", required=True)
     ap.add_argument("--count", type=int, default=0, help="한 번에 보내는 개수(옵션 이름에 없을 때)")
+    ap.add_argument("--set", action="append", default=[], metavar="이름=값", help="상세나 사진에서 본 값 — 창의 칸 이름 그대로")
     how = ap.add_mutually_exclusive_group()
     how.add_argument("--apply", action="store_true")
     how.add_argument("--result", action="store_true", help="재전송 뒤 쿠팡 결과만 읽는다")
@@ -283,7 +389,7 @@ def main(argv=None, sg=None, own=None) -> int:
     try:
         sg.ensure_login()
         sg.require_own()
-        code, said = result(sg, a.item_no) if a.result else press(a.item_no, a.who, (own or _own)()) if a.press else fix(sg, a.item_no, a.count, a.apply, own)
+        code, said = result(sg, a.item_no) if a.result else press(a.item_no, a.who, (own or _own)()) if a.press else fix(sg, a.item_no, a.count, a.apply, own, dict((v.split("=", 1) + [""])[:2] for v in a.set))
     except SpeedgoError as exc:
         code, said = exc.code, exc.message
     print(said)

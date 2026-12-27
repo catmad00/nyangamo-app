@@ -8,7 +8,7 @@ PAIR_KINDS = ("basic", "adv")
 PAIR_FEATURE = ("supplier_scan",)
 PAIR_CHECK = 10                                # 한 번에 확인할 짝 — 상세 20개까지가 응답 시간(8초) 안
 PAIR_KEEP = 3                                  # 메인 상품마다 남기는 짝(어울리는 순)
-PAIR_RULE = 2                                  # 짝 기준의 판 — 기준을 바꾸면 올린다. 앞 기준으로 «짝 없음»이라 적은 상품을 다시 찾는다(정한 짝은 그대로)
+PAIR_RULE, PAIR_WIDE = 3, 2                    # 짝 기준의 판 — 기준을 바꾸면 PAIR_RULE 을, 넓혔으면 PAIR_WIDE 도 같이 올린다. 앞 판으로 겨우 붙인 짝(어울림 3)과, 더 좁던 판의 «짝 없음»은 다시 찾는다
 PAIR_MAINS = 30                                # 한 번에 여는 메인 상품
 PAIR_ASK = 20                                  # 출고지를 한 번에 묻는 상품
 PAIR_AREA_KEEP, PAIR_OFF_KEEP = 30 * 86400, 86400      # 초 — 출고지는 잘 안 바뀌고 품절은 금방 풀린다
@@ -39,12 +39,13 @@ def _pair_limits(conn, x_user, kind, biz_id):
 
 
 def _pair_mark_ok(look, mark, main):
-    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 정해 둔 짝이 아직 최소 마진을 남긴다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘거나 기준이 바뀌었으면 다시 찾는다)."""
+    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 정해 둔 짝이 아직 최소 마진을 남긴다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘거나 기준이 넓어졌거나, 앞 기준으로 겨우 붙인 짝뿐이면 다시 찾는다)."""
     if not mark or (mark.get("title"), mark.get("price")) != (main["title"], main["price"]):
         return None
     room = pair_room(look, main["price"], main["item_no"])
-    picks = [p for p in mark.get("picks") or [] if main["floor"] <= p["price"] and gift_cost(look, main["item_no"], p["item_no"], p["price"]) <= room]
-    return dict(mark, picks=picks) if picks or not mark.get("picks") and mark.get("rule") == PAIR_RULE and main["cap"] <= mark.get("cap", main["cap"]) else None
+    rule = mark.get("rule") or 0
+    picks = [p for p in mark.get("picks") or [] if (rule == PAIR_RULE or p.get("fit", 5) > 3) and main["floor"] <= p["price"] and gift_cost(look, main["item_no"], p["item_no"], p["price"]) <= room]
+    return dict(mark, picks=picks) if picks or not mark.get("picks") and rule >= PAIR_WIDE and main["cap"] <= mark.get("cap", main["cap"]) else None
 
 
 def _pair_drop(conn, x_user, kind, item_no, gift_no):
@@ -86,14 +87,14 @@ def _pair_open(write):
 def _pair_held(conn, x_user, deep=()):
     """도는 중이거나 멈춘 칸의 상품 — 냥허브가 정밀로 내주지 않는다(IN_SET). 칸은 대기열 목록에서, 어느 상품이 그 칸인지는 항목의 상품 목록(cell_no)에서 읽는다.
     deep = 상품까지 볼 대기열 항목(200개씩 나눠 받는다 — 시간이 모자라면 다음 호출이 이어서). 부르는 쪽이 잠그지 않은 때만 부른다. → 적어 둔 것(_pair_held_memo)"""
-    memo, until = _pair_held_memo(conn, x_user), time.time() + PAIR_HELD_BUDGET
+    memo, until, biz = _pair_held_memo(conn, x_user), time.time() + PAIR_HELD_BUDGET, progress_biz(conn, x_user)
     if not memo:
-        message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {}, deadline=time.time() + 3, read_timeout=3)
+        message = second_call(conn, x_user, ("sourcing",), "supplier_queue_list", {"biz_id": biz} if biz else {}, deadline=time.time() + 3, read_timeout=3)
         res = message["res"] if message.get("ok") else {}
         rows = res.get("queue") if isinstance(res.get("queue"), list) else res.get("items")
         if not isinstance(rows, list):
             return {}                                     # 못 읽었다 — 적어 두지 않아 다음에 다시 본다. 표시할 때 냥허브가 또 본다
-        memo = {"at": now(), "whole": [], "part": {}, "nos": {}, "page": {}}
+        memo = {"at": now(), "biz": biz, "turn": [{"queue_id": q["id"], "supplier_name": _label(q.get("supplier_name"), 60)} for q in queue_turn(rows, res.get("start"), res.get("biz")) if type(q.get("id")) is int], "whole": [], "part": {}, "nos": {}, "page": {}}
         for q in rows:
             cells = [c for c in q.get("cells") if isinstance(c, dict)] if isinstance(q, dict) and isinstance(q.get("cells"), list) else []
             busy = [_int_or_none(c.get("no")) or i for i, c in enumerate(cells, 1) if c.get("status") not in ("waiting", "completed", None)]
@@ -118,7 +119,7 @@ def _pair_held(conn, x_user, deep=()):
 def _pair_held_memo(conn, x_user):
     """앞서 읽은 것 {at, whole: [통째로 못 쓰는 항목], part: {항목: [칸]}, nos: {항목: [상품번호]}, page: {항목: 이어서 받을 쪽(0 = 다 받음)}} — 오래됐으면 {}."""
     memo = _json(_precise_note(conn, x_user, "cells")) or {}
-    return memo if now() - memo.get("at", 0) < PAIR_HELD_KEEP else {}
+    return memo if now() - memo.get("at", 0) < PAIR_HELD_KEEP and memo.get("biz", "") == progress_biz(conn, x_user) else {}      # 차례는 사업자마다 다르다
 
 
 def _pair_is_held(memo, queue_id, item_no):
@@ -214,8 +215,12 @@ def pairs_check():
 
 @app.post("/api/pairs/now")
 def pairs_now():
-    """{done, total} — 화면의 «상품결합 고르는 중 14/20». total 0 이면 지운다."""
+    """{done, total, dry?:[항목]} — 화면의 «상품결합 고르는 중 14/20». total 0 이면 지운다. dry = 메인 상품을 다 본 공급사(하루 동안 다음 공급사부터 본다)."""
     def write(conn, x_user, kind, data):
+        if isinstance(data.get("dry"), list):
+            dry = {**_auto_dry(conn, x_user), **{str(q): now() for q in data["dry"][:500] if type(q) is int}}
+            _precise_note(conn, x_user, "dry", json.dumps(dry))
+            return jsonify(ok=True)
         _precise_note(conn, x_user, "pairing", json.dumps({"kind": kind, "done": _set_count(data.get("done")) or 0, "total": _set_count(data.get("total")) or 0, "at": now()}))
         return jsonify(ok=True)
     return _pair_open(write)

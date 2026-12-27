@@ -69,7 +69,7 @@ SEND_CODES = (
     ("brand", "브랜드·제조사", r"브랜드|제조사"),
     ("shipping", "배송·반품지", r"배송|반품|출고지|택배"),
     ("image", "이미지", r"이미지|사진"),
-    ("name", "상품명·금칙어", r"상품명|금칙어|금지어|태그|검색어"),
+    ("name", "상품명·금칙어", r"상품명|금칙어|금지어|제한된\s*단어|태그|검색어"),
     ("price", "가격", r"가격|판매가|할인|마진"),
     ("timeout", "결과를 못 받음", r"시간\s*초과|결과를?\s*(?:받지|못)|응답\s*(?:없|이\s*없)|time\s*-?out"),
 )
@@ -84,6 +84,8 @@ def _no_private(note):
 
 def send_code(note):
     """마켓 거절 글 하나 → 까닭 코드. ⛔ 서버에는 코드와 SEND_CODES 의 말만 보낸다 — 마켓 글에는 사람 이름이 섞일 수 있다."""
+    if send_words(note):                    # «제한된 단어(브랜드)» — 괄호 안의 말을 까닭으로 읽지 않는다
+        return "name"
     return next((c for c, _, pat in SEND_CODES if re.search(pat, _no_private(note), re.I)), "other")
 
 
@@ -91,7 +93,8 @@ def _missed_notes(row):
     """안 올라간 마켓과 거절 글 {마켓: 글} — 마켓별 결과가 없는 전부 실패는 {"": 글}. row = 기본 줄 또는 정밀 dict."""
     fine = isinstance(row, dict)
     done, notes = (row["sent_markets"], row["market_notes"]) if fine else (_market_dict(_json(row["sent_markets"])), _market_notes(_json(row["market_notes"])))
-    left = {m: notes.get(m, "") for m, ok in done.items() if not ok}
+    rest = "" if notes else row["note"] if fine else row["send_note"]              # 마켓별 글이 하나도 없으면 상품에 적힌 글이 까닭이다
+    left = {m: notes.get(m) or rest for m, ok in done.items() if not ok}
     return left or ({"": row["note"] if fine else row["send_note"]} if row["send_state"] == "failed" else {})
 
 
@@ -101,14 +104,23 @@ def send_fit(row):
 
 
 def send_missed(rows):
-    """안 올라간 것 한눈에(기본 줄 + 정밀 dict) — {count, ids·fine(바로 보낼 만한 기본·정밀 상품번호), stuck:{ids, fine}(먼저 풀어야 하는 것), lack(필수값이 빈 것), markets:[{market, n, stuck, whys:[{code, label, n, text}]}]}. 많이 빠진 마켓부터."""
+    """안 올라간 것 한눈에(기본 줄 + 정밀 dict) — {count, ids·fine(바로 보낼 만한 기본·정밀 상품번호), stuck:{ids, fine}(먼저 풀어야 하는 것), lack(필수값이 빈 것), whys:[{code, label, n, markets, word?, old?, swap?}]}. 까닭마다 한 줄, 많은 것부터.
+    n = 상품 수 · word = 마켓이 알려 준 제한 단어 · old = 이름에서 그 말이 든 낱말(없으면 이름 밖의 말이다) · swap = 바꿀 말로 권하는 것."""
     labels, by = {c: label for c, label, _ in SEND_CODES}, {}
     for r in rows:
+        name = r["after_title"] or ""
         for m, note in _missed_notes(r).items():
-            hit = by.setdefault(m, {}).setdefault(send_code(note), [0, re.sub(r"^limit_full\s*", "", _no_private(note)).strip()[:80]])
-            hit[0] += 1
-    out = [{"market": m, "n": sum(h[0] for h in whys.values()), "stuck": all(c in SEND_STUCK for c in whys),
-            "whys": [{"code": c, "label": labels.get(c, ""), "n": n, "text": text} for c, (n, text) in sorted(whys.items(), key=lambda x: -x[1][0])]} for m, whys in by.items()]
+            words = send_words(note)
+            words = [w for w in words if w.lower() in name.lower()] or words[:1]
+            for w in words or [""]:
+                code = "fixed" if note == WORD_FIXED else send_code(note)
+                hit = by.setdefault((code, w), {"nos": set(), "markets": set(), "old": ""})
+                hit["nos"].add(r["item_no"])
+                hit["markets"].add(m)
+                hit["old"] = hit["old"] or w and _word_old(name, w)
+    order = [""] + list(CURATION_MARKETS)
+    out = [{"code": c, "label": WORD_FIXED if c == "fixed" else labels.get(c, ""), "n": len(h["nos"]), "markets": sorted(h["markets"], key=order.index), **({"word": w, "old": h["old"], "swap": word_swap(h["old"], w)} if w else {})}
+           for (c, w), h in by.items()]
     lack = [int(r["id"]) for r in rows if not isinstance(r, dict) and send_missing(r)]
     go, stuck = {"ids": [], "fine": []}, {"ids": [], "fine": []}
     for r in rows:
@@ -118,7 +130,7 @@ def send_missed(rows):
                 to["fine"].append(r["item_no"])
         elif int(r["id"]) not in lack:
             to["ids"].append(int(r["id"]))
-    return {"count": len(rows), **go, "stuck": stuck, "lack": lack, "markets": sorted(out, key=lambda x: -x["n"])}
+    return {"count": len(rows), **go, "stuck": stuck, "lack": lack, "whys": sorted(out, key=lambda x: (not x.get("word"), -x["n"]))}
 
 
 def _market_list(raw):
@@ -532,9 +544,62 @@ def curation_state(item, auto):
     return "done" if item["sent"] else "wait"
 
 
+def _basic_state(r, auto, gift_look):
+    return curation_state({"send_state": r["send_state"], "sent": r["sent"], "missing": send_missing(r), "look": gift_look and not r["send_state"] and gift_needs_check(r)}, auto)
+
+
+def _today_basic(conn, x_user):
+    """오늘 끝난 기본 세트마다 한 줄 — schedule_progress 의 today_made_sets 와 같은 기록(끝났고 0개가 아닌 실행)에서.
+    items 는 끝 보고의 상품 수(null = 안 보낸 옛 보고). 상품은 그 세트가 «done»으로 보고한 번호의 가공 기록 — 같은 상품을 또 만들었으면 늦은 세트의 것이다."""
+    runs = conn.execute("SELECT started_at, ended_at, done_items, supplier, nos, results FROM schedule_runs WHERE x_user=? AND ymd=? AND ended_at>0 AND done_items<>0"
+                        " ORDER BY ended_at, rowid", (x_user, workday_kst())).fetchall()
+    if not runs:
+        return []
+    logs, auto, gift_look, taken, out = {}, _send_auto(conn, x_user), not _settings_values(_settings_row(conn, x_user))["gift_auto_send"], set(), []
+    for r in conn.execute("SELECT * FROM curation_logs WHERE x_user=? AND archived=0 AND updated_at>=? ORDER BY updated_at DESC, id DESC", (x_user, min(r["started_at"] for r in runs))):
+        logs.setdefault(r["item_no"], r)
+    for run in reversed(runs):
+        told = {no: v for no, v in (_json(run["results"]) or {}).items() if isinstance(v, list) and len(v) > 1}
+        nos = [no for no, v in told.items() if v[0] == "done"] if told else [_text(no, 20) for no in _json(run["nos"]) or []]
+        rows = [logs[no] for no in nos if no in logs and no not in taken and logs[no]["updated_at"] >= run["started_at"]]
+        taken.update(r["item_no"] for r in rows)
+        states, cut = [_basic_state(r, auto, gift_look) for r in rows], {}
+        for v in told.values():
+            if v[0] in ("excluded", "failed"):
+                cut[v[1]] = cut.get(v[1], 0) + 1
+        out.append({"at": run["started_at"], "items": run["done_items"] if run["done_items"] > 0 else None, "supplier": run["supplier"] or next((r["supplier_nick"] for r in rows if r["supplier_nick"]), ""),
+                    "cut": cut, "ids": [r["id"] for r in rows], "wait_ids": [r["id"] for r, s in zip(rows, states) if s == "wait"],
+                    "states": {s: states.count(s) for s in CURATION_STATES if s in states}, "shots": [_img_ver(r["after_image"] or r["before_image"]) for r in rows[:4]]})
+    return out[::-1]
+
+
+def _today_precise(conn, x_user):
+    """오늘 정밀 세트마다 한 줄 — 카드의 today_sets 그대로에 공급사와 가공내역의 상품을 붙인다."""
+    made, out = {r["item_no"]: r for r in precise_rows(conn, x_user)}, []
+    for row, docs in zip(auto_today(conn, x_user)["today_sets"], _auto_sets(conn, x_user)):
+        rows = [made[d["item_no"]] for d in docs if d["item_no"] in made]
+        names = list(dict.fromkeys(d["supplier_name"] for d in docs if d.get("supplier_name")))
+        out.append(dict(row, supplier=" · ".join(names), ids=[r["id"] for r in rows], wait_ids=[r["id"] for r in rows if curation_state(r, False) == "wait"], shots=[r["after_image"] or r["before_image"] for r in rows[:4]]))
+    return out
+
+
+@app.get("/api/today/sets")
+def today_sets():
+    """?kind=basic|precise — «오늘 만든 세트». 상품은 api/curation/list?ids= 로 펼칠 때 읽는다."""
+    x_user = user_key()
+    if not x_user:
+        return jsonify(ok=False, code="NO_USER", error="사용자 식별자가 없습니다."), 400
+    kind = "precise" if request.args.get("kind") == "precise" else "basic"
+    conn = db()
+    try:
+        return jsonify(ok=True, kind=kind, sets=(_today_precise if kind == "precise" else _today_basic)(conn, x_user))
+    finally:
+        conn.close()
+
+
 @app.get("/api/curation/list")
 def curation_list():
-    """?state=wait|check|partial|done · kind=all|basic|precise(처음 basic) · item_no · biz_id · offset · limit · include_sent.
+    """?state=wait|check|partial|done · kind=all|basic|precise(처음 basic) · item_no · biz_id · ids(그 기록들만 — «오늘 만든 세트» 하나) · offset · limit · include_sent.
     counts = 이 거르기의 칸마다 수, kinds = {basic, precise}마다의 counts(오늘 작업 카드가 본다)."""
     x_user = user_key()
     if not x_user:
@@ -575,11 +640,14 @@ def curation_list():
         gift_look = not _settings_values(_settings_row(conn, x_user))["gift_auto_send"]
         auto, kinds, every = _send_auto(conn, x_user), {}, {"basic": [], "precise": []}
         for r in conn.execute("SELECT * FROM curation_logs WHERE " + where + " ORDER BY created_at DESC, id DESC", args):
-            every["basic"].append((curation_state({"send_state": r["send_state"], "sent": r["sent"], "missing": send_missing(r), "look": gift_look and not r["send_state"] and gift_needs_check(r)}, auto), r["created_at"] or 0, r))
+            every["basic"].append((_basic_state(r, auto, gift_look), r["created_at"] or 0, r))
         if not item_no:
             _precise_prune(conn, x_user)
             conn.commit()
             every["precise"] = [(curation_state(p, auto), p["created_at"], p) for p in precise_rows(conn, x_user) if not biz_id or p["biz_id"] == biz_id]
+        if request.args.get("ids") is not None:
+            only = set(_text(request.args.get("ids"), 2000).split(","))
+            every = {key: [x for x in got if str(x[2]["id"]) in only] for key, got in every.items()}
         for key, got in every.items():
             kinds[key] = {s: sum(1 for x in got if x[0] == s) for s in CURATION_STATES}
         seen = every["basic"] + every["precise"] if kind == "all" else every[kind]
@@ -604,7 +672,7 @@ def curation_list():
         missed = None
         if state in ("partial", "check") and not offset:
             missed = send_missed([r for s, _, r in seen if s == state and r["send_state"] in ("partial", "failed")])
-        return jsonify(ok=True, missed=missed, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
+        return jsonify(ok=True, missed=missed, words=_words_doc(conn, x_user)["rules"] if state in ("partial", "check") and not offset else None, biz_id=biz_id or None, total=total, offset=offset, limit=limit,
                        include_sent=include_sent, state=state, kind=kind, counts=counts, kinds=kinds, sent_hidden=sent_hidden,
                        has_more=offset + len(items) < total, items=items)
     finally:

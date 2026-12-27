@@ -7,6 +7,8 @@
     🔴 명령 끝에 --next 를 붙이면 끝낸 뒤 눈으로 볼 것이 없는 다음 일(이름·속성 올리기, 저장, 템플릿 준비, 보내기 예약 …)을 이어서 하고, 볼 것이 나오면 멈춘다. 찍히는 명령을 그대로 쓴다
     kit --item-no A,B,C     상품 두셋을 만들 자료와 만드는 법을 한 번에. 그다음 다섯 명령은 상품번호를 열쇠로 한 JSON 을 받는다(--file 은 글 그대로 · «-» 면 표준입력 · 파일 경로)
     search --file F         네이버 검색 답(줄마다 «번호 답») → 금칙어를 뺀 태그 풀과 카테고리
+    form --file F           스마트스토어 속성 양식 JS 의 답(주소마다 한 줄) → 앱에 두 달 둔다. search 가 필요할 때만 시킨다
+    options --item-no N --set "칸=값" --from "본 곳" | --none      쿠팡 필수 옵션 값을 더해 채운다 | 자료에 없어 이 상품만 쿠팡을 뺀다. 채우기 자체는 send 가 보내기 전에 스스로 한다
     write --file F          이름·태그·속성·추가 이미지 번호·배너 글을 상품별 폴더에 나눠 올린다
     draw --file F | --got D | --own "까닭"      바탕 그림과 연출 컷을 그린다(Flow 면 올릴 사진을 만든다) | Flow 가 내려받은 폴더에서 거둔다 | Flow 가 막혀 자체 AI 로
     photo --file F          바탕 그림에 추가 상품 컷을 붙여 대표이미지를 만든다
@@ -51,6 +53,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -66,6 +69,7 @@ import make_set_intro  # noqa: E402
 import make_thumb_gift as mtg  # noqa: E402
 import precise_how  # noqa: E402
 import login_sets  # noqa: E402
+import market_forms as mf  # noqa: E402
 import naver_shop_parse as nsp  # noqa: E402
 import pair_find  # noqa: E402
 import smartstore_fill as ssf  # noqa: E402
@@ -99,12 +103,15 @@ EXTRA_MIN, EXTRA_SIDE = 600, 1000                  # 추가 이미지 — 옥션
 EXTRA_TRIM = 0.12                                  # 긴 변이 이만큼까지 길면 조금 덜어 정사각으로 채운다
 EDGE_SEE, EDGE_FLAT, EDGE_TELL, EDGE_LIGHT, EDGE_BLUR = 200, 6, 14, 225, 6      # 옆 사진·띠 찾기 — 한 줄에서 보는 점 수 · 띠 안의 색 차이 · 다른 색으로 치는 차이 · 띠의 밝기 · 경계가 흐린 줄 수
 BOX_AT = "https://speedgo.domeggook.com/mybox/mb_saveList.php?pagenum=0&itemNos=%s"      # 그 상품들만 보이는 마이박스
+# 마이박스가 이 묶음의 상품을 보이나 — 세션이 풀리면 도매매 첫 화면으로 보내거나 «로그인후 이용하세요» 껍데기를 준다
+BOX_JS = """(function(n){var b=document.body?document.body.textContent:'';if(location.hostname!=='speedgo.domeggook.com'||b.indexOf('로그인후 이용하세요')>=0)return 'login';return document.querySelectorAll('input[name="item[]"]').length===n?'ok':'none'})(%d)"""
 IDS, NOT_THERE, OPTION_SAID = "ids.json", "목록에 없음", "중복된 옵션값"      # 마켓상품번호와 카테고리를 두는 파일 · 속성값이 마켓의 목록에 없다 · 쿠팡 옵션 거절 글(목록을 못 읽었을 때만 이것으로 안다)
 INTRO_SAID, DRAWN, BOXED = "intro-text.json", "draw.json", "box.jpg"      # 배너에 쓸 글 · 그림마다 무엇을 그리라고 했나 · 네모를 읽을 그림
 AT_ONCE = 3                                        # 한꺼번에 만드는 상품 수
 FILL_BOX = {"smartstore": "fill", "coupang": "fill_cp"}
 FILL_SAY = {"smartstore": "스마트스토어 속성·쇼츠", "coupang": "쿠팡 윙 속성"}
 MATERIALS = ("폴라플리스", "폴리에스테르", "폴리에스터", "폴리우레탄", "폴리프로필렌", "폴리에틸렌", "폴리카보네이트", "네오프렌", "스테인리스", "스테인레스", "알루미늄", "실리콘", "극세사", "스판덱스", "아크릴", "나일론", "래시가드", "라텍스", "멜라민", "트라이탄")
+NO_BOX = mf.NO_BOX
 PIECE = 72 * 1024                                  # 올리는 조각 — base64 로 늘어나도 명령 인자 하나의 한도(128KB) 안
 PRESS_TRIES = 2                                    # 전송 창 대조는 처음부터 한 번만 다시 — 또 틀리면 보내지 않는다
 SOON = ("NETWORK_ERROR", "UPSTREAM_ERROR", "SERVER_ERROR", "BUSY", "RATE_LIMITED")      # 다시 하면 될 수 있는 실패
@@ -130,7 +137,7 @@ def say(text, *act, wait=False) -> Say:
 class Run:
     """앱 호출과 작업 폴더. 상태의 정본은 앱이고, 폴더에는 만든 파일과 «전송 단추를 눌렀나»만 있다."""
 
-    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None, listed=None, gog=None, goods=None, tools=None, nap=time.sleep, live=None, store=None, wing=None, paint=None, film=None, find=None):
+    def __init__(self, app=app_call, root=None, editor=None, client=None, clock=time.time, account=None, mine=None, login=None, listed=None, gog=None, goods=None, tools=None, nap=time.sleep, live=None, store=None, wing=None, paint=None, film=None, find=None, asks=None, options=None):
         self.app, self.root, self.editor, self.client, self.clock = app, root or os.path.join(ROOT, "precise"), editor, client, clock
         self.account = account or (lambda booked="": _set_biz(app, "", booked))      # 금고의 도매매 아이디 = 지금 사업자 — 다르면 저장·전송 전에 멈춘다
         self.mine = mine or (lambda: who.mine(tpl.sap.ApplyClient()))      # 금고 계정의 스피드고 — 전송 직전에 피클 브라우저와 맞대 본다
@@ -146,6 +153,8 @@ class Run:
         self.paint = paint or paint_call                 # 자체 AI 로 그림 한 장
         self.film = film or precise_how.ms.make          # 폴더의 plan.json → 쇼츠
         self.find = find or (lambda: pair_find.command(pair_find.Finder(app), argparse.Namespace(cmd="next", ahead=False, no="", kind="adv", mains=0)))
+        self.asks = asks or mf.coupang                   # 쿠팡에 보낼 때 꼭 채울 칸 {번호: [칸]}
+        self.options = options or mf.fill                # 그 칸을 채워 저장 — coupang_options.ahead
         os.makedirs(self.root, exist_ok=True)
 
     def signed(self, ok=None):
@@ -281,16 +290,18 @@ def biz() -> str:
     return re.sub(r"\W", "", str(login_sets.load()["now"] or login_sets.BASE)) or "base"
 
 
-def drop_live(run, view):
-    """세트권을 쓰기 전에 — 예비 짝의 메인 상품이 이미 올라가 있으면 앱에서 빼고 다시 고른 답을 준다. 없으면 None. 못 읽으면 그대로 간다(보내기 직전에 한 번 더 본다)."""
+def drop_live(run, view, sure=False):
+    """세트권을 쓰기 전에 — 예비 짝의 메인 상품이 이미 올라가 있으면 앱에서 빼고 다시 고른 답을 준다. 없으면 None. sure = 곧 세트권을 쓴다 — 만들던 것이 있어도 본다. 못 읽으면 그대로 간다(보내기 직전에 한 번 더 본다)."""
     path = os.path.join(run.root, "live-%s.json" % biz())
     seen = {n: t for n, t in (read_json(path) or {}).items() if run.clock() - t < LIVE_FOR}
-    nos = [d["item_no"] for d in view["pairs"] if not d.get("go") and d["item_no"] not in seen]
-    if not nos:
+    nos = [d["item_no"] for d in view["pairs"] if not d.get("go") and d["item_no"] not in seen and not (d.get("cant_code") == "LIVE" and run.clock() - d.get("cant", 0) < 86400)]
+    if not nos or not sure and any(d["stage"] == "make" and not (d.get("pay") or {}).get("lost") and not d.get("hold") for d in view["jobs"]):      # 만들던 것이 있으면 그것부터 — 다음 세트를 고를 때 본다
         return None
     try:
         got = run.live(nos)
     except (sme.SpeedgoError, ValueError, OSError) as exc:
+        if getattr(exc, "code", None) == EXIT_AUTH:     # 만들어도 보내지 못한다 — 다 만든 뒤가 아니라 지금 멈춘다
+            raise Halt(EXIT_AUTH, "스피드고 로그인이 안 돼 시작하지 않았습니다 — 세트권은 쓰지 않았습니다: %s\n  도매매 로그인을 고친 뒤 %s todo --next" % (getattr(exc, "message", exc), ME)) from None
         print("스피드고에 이미 올라간 상품인지 미리 보지 못했습니다(%s) — 이어 가고, 보내기 직전에 다시 봅니다." % str(getattr(exc, "message", exc))[:60])
         return None
     if getattr(got, "whole", True):                 # 못 읽은 마켓이 있으면 «없음»으로 적어 두지 않는다
@@ -358,9 +369,9 @@ def todo(run) -> str:
     later = min((i["fill_next"] for i in items if i.get("fill_cp") == "want" and i.get("fill_next")), default=0)      # 쿠팡이 심사 중이라 미룬 것 — 다른 일이 있으면 그것부터
     if (view.get("auto") or {}).get("state") == "run":
         for left in range(9, -1, -1):
-            got = run.call("POST", "api/precise/auto", {})
+            got = drop_live(run, run.view()) or run.call("POST", "api/precise/auto", {})      # 짝을 세기 전에 — 이미 판매 중인 것을 빼야 몇 개를 더 찾을지 안다
             if got["act"] == "make":
-                got = drop_live(run, run.view()) or got
+                got = drop_live(run, run.view(), True) or got
             if got["act"] != "make":
                 break
             made = run.app("POST", "api/precise/make", {"auto": True})
@@ -543,7 +554,7 @@ def make_text(run, job, parts) -> str:
     act = ()
     if made:                                        # 만들고 올리기 전에 끊겼다 — 다시 만들지 않는다
         act = ("put", "--item-no", no, "--part", ",".join(easy)) if easy else ()
-        eyes = {"photo": "photo.jpg 와 photo-look.jpg", "shorts": "shots.jpg 와 cover.jpg", "intro": "intro.jpg"}.get("" if easy else part)
+        eyes = {"photo": "photo.jpg", "shorts": "shots.jpg 와 cover.jpg", "intro": "intro.jpg"}.get("" if easy else part)
         lines.append("  이미 만든 파일이 있습니다: %s" % path + ("\n  아직 안 봤으면 %s 를 크게 열어 원본과 견준 뒤 본 대로 적는다(틀리면 no)" % eyes if eyes else ""))
         lines.append("  %s put --item-no %s --part %s%s --next" % (ME, no, ",".join(easy) or part, checks(job, part)))
     else:
@@ -560,7 +571,9 @@ def batch_text(run, b, view=None) -> str:
         return say(("할 일: 보낸 결과 확인 — %s\n  🔴 전송 단추는 이미 눌렀거나 누르려던 참이었습니다. 다시 누르지 않습니다. 명령이 스피드고 전송 목록을 읽어 적습니다\n"
                     "  %s sent --batch %s --read --next · 목록에 하나도 없다고 나오면 %s sent --batch %s --not-sent · 모르겠으면 멈추고 회원에게 알립니다") % (head, ME, b["id"], ME, b["id"]), wait=True)
     now = login_sets.load()["now"] or login_sets.BASE
-    steps = ["%s 를 연다. 로그인 화면이면 [로그인] → 금고 «%s»·«%s» 로 한 번 → 같은 주소를 다시 연다. 인증번호·보안문자가 나오면 멈추고 회원에게 알린다." % (BOX_AT % ",".join(b["item_nos"]), login_sets.name("DOMEGGOOK_ID", now), login_sets.name("DOMEGGOOK_PW", now)),
+    steps = ["세션 확인 — %s 를 열고 이 JS 를 실행한다(읽기만): %s\n"
+             "     ok → 2로 · login → %s/ 을 한 번 열면 도매매 로그인이 살아 있을 때 저절로 다시 들어간다. 같은 주소를 다시 열어 JS 한 번 더 → 그래도 login 이면 https://domeme.domeggook.com/main/member/mem_formLogin.php 에서 금고 «%s»·«%s» 로 한 번 로그인하고 %s/ → 같은 주소 → JS. 인증번호·보안문자가 나오거나 그래도 login 이면 멈추고 회원에게 알린다. none 이면 다른 계정이거나 저장되지 않은 것이니 %s todo 부터." % (
+                 BOX_AT % ",".join(b["item_nos"]), BOX_JS % len(b["item_nos"]), who.DEFAULT_SPEEDGO, login_sets.name("DOMEGGOOK_ID", now), login_sets.name("DOMEGGOOK_PW", now), who.DEFAULT_SPEEDGO, ME),
              "전체 선택 = #selectAll 이 든 label 안의 span 을 누른다(안 잡히면 상품마다 #chk<번호> 의 label 안 span). «선택상품수»가 %d 인지 보고 [스피드고전송] — 창은 같은 화면 안의 겹친 틀(iframe)로 열린다." % len(b["item_nos"]),
              tpl.picks(tpl.read_group(b["group"])),
              "다 고른 다음에 %s window --batch %s — 계정과 창을 읽을 JS 를 찍는다(5분 동안만 쓰니 미리 찍지 않는다)." % (ME, b["id"])]
@@ -630,7 +643,7 @@ def goods(run, job) -> tuple:
             continue
         try:
             out[key] = run.goods(no)
-            text.append(gp.tell(out[key], name))
+            text.append(gp.tell(out[key], name, key == "gift"))
         except (gp.NoPage, OSError, ValueError) as exc:
             text.append("%s %s: 상세를 읽지 못했습니다(%s) — 도매매 상품 화면에서 직접 봅니다" % (name, no, str(exc)[:60]))
     return out, "\n".join(text)
@@ -644,6 +657,7 @@ def kit(run, nos) -> str:
         raise Halt(EXIT_USAGE, "한 번에 만들 것이 없습니다 — todo 를 다시 보세요.")
     ready(run)
     out, went, stopped = [], [], ""
+    forms = run.asks([job["item_no"] for job, parts in jobs if "attrs" in parts])
     for job, parts in jobs:
         no, paths, again = job["item_no"], {}, []
         try:
@@ -660,7 +674,10 @@ def kit(run, nos) -> str:
         gift, fine = job.get("gift"), fits(got.get("main")) if "extra" in parts else []
         if "extra" in paths and got.get("main"):
             write_json(os.path.join(paths["extra"], SHOWN), {"at": got["main"].get("at")})
+        if no in forms:
+            note_id(run, no, "cp-form", forms[no])
         out.append("\n".join(filter(None, ["━━ 상품 %s — 메인 상품 %d개%s" % (no, job["count"]["n"], " + 추가 상품 " + gift["item_no"] if gift else " · 추가 상품 없음"), told, precise_how.option(job)[0],
+            "  쿠팡 필수 칸(없으면 쿠팡에 못 올린다 — 이름 그대로 적는다): " + cop.ask(forms[no]) if forms.get(no) else "",
             "  추가 이미지(extra)로 고를 수 있는 번호: %s" % " ".join(map(str, fine)) if fine else "", "  회원이 다시 만들어 달라고 한 것: %s — 앞의 것과 다르게." % " · ".join(again) if again else "", *("  " + t for t in lack),
             *("  폴더 %s: %s" % (p, paths[p]) for p in parts), *("  올리기: %s put --item-no %s --part %s%s --next" % (ME, no, p, checks(job, p)) for p in parts if p not in EASY)])))
         went.append((job, parts, paths))
@@ -668,19 +685,19 @@ def kit(run, nos) -> str:
     both = [(job["item_no"], paths["photo"]) for job, ps, paths in went if "photo" in ps and job["photo"].get("style") == "together"]
     names_ = [job["item_no"] for job, _, _ in went]
     return say("\n".join(filter(None, [
-        "시작했습니다 — 상품 %d개(%s)를 겹쳐 만듭니다. 아래 글과 시트가 전부입니다: 상세 화면·지침·코드·예전 폴더를 열지 않습니다. 시트는 한 번씩만, 글자가 작으면 그 번호의 raw/<번호>.jpg 만. 서로 기다리지 않는 것은 한 응답에서 같이 부릅니다." % (len(names_), " ".join(names_)),
+        "시작했습니다 — 상품 %d개(%s)를 겹쳐 만듭니다. 아래 글과 시트가 전부입니다: 상세 화면·지침·코드·예전 폴더를 열지 않습니다. 먼저 피클 스킬 `media-generation` 을 엽니다(draw 의 images 와 shorts 의 speech 가 그 스킬의 명령입니다). 시트는 검색과 속성 칸을 받은 다음에 한 번씩만 봅니다 — 그때 이름·속성 값·추가 이미지·추가 상품 컷·쇼츠 컷을 함께 정하고 다시 열지 않습니다. 서로 기다리지 않는 것은 한 응답에서 같이 부릅니다." % (len(names_), " ".join(names_)),
         *out, stopped, "■ 순서 — 명령마다 상품을 모두 넣는다(열쇠 = 상품번호). 다른 상품의 글이나 번호를 섞지 않는다.",
         precise_how.steps(parts, names_[0], ME, SEARCH_JS, name_prompt(Work(run.root)) if "naming" in parts else "", both, sum("photo" in ps for _, ps, _ in went) > len(both)),
         "배너는 대표이미지를 올리면 명령이 이어서 만듭니다. 만들지 못하면 어림으로 채우지 말고 put … --failed \"회원에게 보일 까닭 한 줄\"."])), wait=True)
 
 
 def fits(main) -> list:
-    """추가 이미지로 쓸 만큼 크고 길쭉하지 않은 조각 번호 — AI 가 못 쓸 것을 고르지 않게 미리 뺀다."""
+    """추가 이미지로 쓸 만큼 크고 길쭉하지 않은 조각 번호 — 실제로 자를 때(square)와 같은 자로 재어, AI 가 못 쓸 것을 고르지 않게 미리 뺀다."""
     out = []
     for n in range(1, (main or {}).get("count", 0) + 1):
         try:
             with Image.open(os.path.join(main["dir"], "raw", "%d.jpg" % n)) as im:
-                if max(im.size) >= EXTRA_MIN and min(im.size) * 2 >= max(im.size):
+                if _body(im)[1]:
                     out.append(n)
         except OSError:
             continue
@@ -722,14 +739,132 @@ def searched(run, text) -> str:
     good = [t for _, t in rows if not t.startswith("BLOCKED")]
     if len(set(good)) < len(good):
         raise Halt(EXIT_USAGE, "두 상품의 답이 똑같습니다 — 상품마다 따로 검색한 답을 붙이세요.")
-    view, out = run.view(), []
+    view, out, cats = run.view(), [], {}
     for no in dict.fromkeys(n for n, _ in rows):
         if any(n == no and t.startswith("BLOCKED") for n, t in rows):
             out.append("%s\n  검색이 막혔습니다 — 더 열지 않고 write 의 이 상품에 \"pool\":{\"supplier\":{…}} 를 넣습니다." % no)
             continue
         mine = [given(t) for n, t in rows if n == no][:2]           # 두 번째 줄은 더 넓은 검색어
         out.append("%s\n%s" % (no, search(run, run.job(no, view), unfold(mine[0]), mine[0].get("q") or "", unfold(mine[1]) if len(mine) > 1 else None)))
-    return "\n".join(out)
+        cats[no] = _ids(run, no).get("cat", "")
+    return "\n".join(out + smart_forms(run, cats, view))
+
+
+# ---- 마켓 속성 양식 ---------------------------------------------------------
+def _ids(run, no) -> dict:
+    return read_json(os.path.join(run.root, no, IDS)) or {}
+
+
+def kept_forms(run, cats) -> dict:
+    """앱에 받아 둔 스마트스토어 양식 {카테고리: 칸들}. 못 읽으면 없는 것으로 본다 — 양식 때문에 만들기를 멈추지 않는다."""
+    cats = [c for c in dict.fromkeys(cats) if c]
+    return (run.app("GET", "api/precise/form?cats=" + ",".join(cats)).get("forms") or {}) if cats else {}
+
+
+def smart_forms(run, cats, view) -> list:
+    """시트를 보기 전에 — 상품마다 스마트스토어 속성 칸을 알리고, 처음 보는 카테고리는 한 번 읽어 오게 한다."""
+    want = {no: c for no, c in cats.items() if c and "attrs" in run.job(no, view)["todo"]}
+    have = kept_forms(run, want.values())
+    out = ["%s %s" % (no, mf.tell(have[c])) for no, c in want.items() if c in have]
+    lack = [c for c in dict.fromkeys(want.values()) if c not in have]
+    if lack:
+        out.append("■ 시트를 보기 전에 — 스마트스토어 속성 칸을 한 번 받아 둔다(카테고리마다 두 달 다시 쓴다). 피클 브라우저로 아래 주소를 열고(판매자센터에 로그인된 채로) JS 를 실행한 답을 주소마다 한 줄씩:\n%s\n%s form --file - <<'END'\n<답>\nEND\n%s\n   login·stop 이 나와도 그대로 붙인다 — 다시 로그인하지 않고 양식 없이 이어 간다." % (
+            "\n".join("   %s  (%s)" % (mf.URL % c, " ".join(n for n, x in want.items() if x == c)) for c in lack), ME, mf.JS))
+    return out
+
+
+def form(run, text) -> str:
+    """양식 JS 의 답들 → 앱에 두고, 무엇을 찾을지 알린다."""
+    if os.path.isfile(text):
+        with open(text, encoding="utf-8") as fh:
+            text = fh.read()
+    out = []
+    for line in filter(None, (v.strip().strip("'") for v in text.splitlines())):
+        try:
+            cat, rows, why = mf.read(line)
+        except (ValueError, KeyError, AttributeError):
+            raise Halt(EXIT_USAGE, "양식 JS 의 답이 아닙니다 — 답 전체를 주소마다 한 줄로 그대로 붙이세요.") from None
+        if rows is None:
+            out.append("%s: 양식을 못 받았습니다(%s) — 다시 하지 않는다. 속성은 상세에 적힌 이름과 값 그대로 적는다." % (cat, "판매자센터 로그인이 풀림" if why == "login" else "화면을 못 읽음"))
+            continue
+        run.call("POST", "api/precise/form", {"cat": cat, "rows": rows})
+        out.append("%s %s" % (cat, mf.tell(rows)))
+    if not out:
+        raise Halt(EXIT_USAGE, "붙인 답이 없습니다.")
+    return say("\n".join(out) + "\n이제 시트를 한 번 보고 값과 본 곳을 같이 적습니다.", wait=True)
+
+
+def fit_attrs(run, no, rows, cat, title="") -> tuple:
+    """적은 속성을 올리기 전에 양식과 견준다 → (남길 것, 알릴 글). 쿠팡 필수 칸이 비면 지금 알린다 — 시트를 다시 열지 않게."""
+    keep, off = mf.fits(kept_forms(run, [cat]).get(cat) if cat else None, rows)
+    said = ["스마트스토어 속성에서 뺀 것: " + " · ".join(off)] if off else []
+    have = {r.get("name"): r.get("value") for r in keep if isinstance(r, dict) and r.get("market") == "coupang"}
+    lack = [c for c in _ids(run, no).get("cp-form") or [] if not cop._said(c["label"], have) and ("수량" not in c["label"] or cop.NUM_RE.search(title))]
+    if lack:
+        said.append(lack_text(no, lack))
+    return keep, "\n".join(said)
+
+
+# ---- 쿠팡 필수 옵션 — 보내기 전에 -------------------------------------------
+def lack_text(no, lack, why="") -> str:
+    return ("%s 쿠팡 필수 칸에 넣을 값이 없습니다: %s%s\n  이미 본 시트·상품정보에 적혀 있거나 사진에서 분명히 보이는 값이면(다시 찾지 않는다): %s options --item-no %s --set \"%s=값\" --from \"본 곳\" --next\n"
+            "  없으면 지어내지 않고 이 상품만 쿠팡을 뺀다(다른 마켓은 그대로 간다): %s options --item-no %s --none --next") % (no, cop.ask(lack) or "모름", " — " + why if why else "", ME, no, lack[0]["label"] if lack else "칸 이름", ME, no)
+
+
+def cp_values(run, job) -> dict:
+    """쿠팡 칸에 넣을 값 — 그림을 볼 때 적어 둔 속성, 그 뒤 options 로 더한 것."""
+    rows = job["attrs"].get("rows") or [] if job["attrs"].get("state") == "ready" else []
+    return {**{r["name"]: r["value"] for r in rows if r["market"] == "coupang"}, **{k: v[0] for k, v in (_ids(run, job["item_no"]).get("cp-say") or {}).items()}}
+
+
+def cp_fill(run, job) -> dict:
+    """이 상품의 쿠팡 필수 옵션을 채워 저장하고 적어 둔다 → coupang_options.ahead 의 답."""
+    no = job["item_no"]
+    try:
+        got = run.options(no, job["count"]["n"], cp_values(run, job), job["title"])
+    except sme.SpeedgoError as exc:
+        raise Halt(EXIT_AUTH, "%s — 보내지 않았습니다. 로그인을 고친 뒤 todo 부터 이어 갑니다." % exc.message) from None
+    note_id(run, no, "cp", {"biz": biz(), "state": got["state"], "put": got["put"], "lack": got["lack"], "why": got["why"]})
+    return got
+
+
+def options_ready(run, items, view) -> str:
+    """보내기 전 — 쿠팡으로 갈 상품마다 필수 옵션을 채운다. 값이 모자란 상품이 있으면 그 글(보내지 않는다), 다 됐으면 ''. 창을 못 읽은 것은 그대로 보낸다 — 거절되면 안전망이 있다."""
+    ask = []
+    for no in items:
+        kept = _ids(run, no).get("cp") or {}
+        if kept.get("state") in ("ok", "none") and kept.get("biz") in (None, biz()):      # 스피드고 계정마다 따로 채운다
+            continue
+        got = cp_fill(run, run.job(no, view))
+        if got["state"] == "lack":
+            ask.append(lack_text(no, got["lack"], got["why"]))
+        elif got["state"] == "unread":
+            print("%s 쿠팡 옵션 창을 읽지 못했습니다(%s) — 채우지 않고 보냅니다." % (no, got["why"]))
+        else:
+            print("%s 쿠팡 필수 옵션: %s" % (no, " · ".join("%s=%s" % kv for kv in got["put"].items()) or "이미 다 차 있음"))
+    return "\n".join(["보내지 않았습니다 — 쿠팡에 꼭 필요한 값부터 정합니다."] + ask) if ask else ""
+
+
+def options(run, no, sets, src, none) -> str:
+    """쿠팡 필수 옵션 값을 더하거나(--set) 이 상품만 쿠팡을 뺀다(--none)."""
+    job = run.job(no)
+    if none:
+        lack = [c["label"] for c in (_ids(run, no).get("cp") or {}).get("lack") or []]
+        run.call("POST", "api/precise/bar", {"item_no": no, "market": "coupang", "why": "쿠팡 필수 옵션%s 값을 상세에서 찾지 못했어요" % (" «%s»" % "·".join(lack) if lack else "")})
+        note_id(run, no, "cp", {"biz": biz(), "state": "none", "put": {}, "lack": [], "why": ""})
+        return "%s 는 쿠팡만 빼고 보냅니다. 다음은 todo." % no
+    said = dict((v.split("=", 1) + [""])[:2] for v in sets)
+    if not said or not all(k.strip() and v.strip() for k, v in said.items()) or not src.strip():
+        raise Halt(EXIT_USAGE, "--set \"칸 이름=값\" 과 --from \"본 곳\" 이 필요합니다. 값이 없으면 --none.")
+    note_id(run, no, "cp-say", {**(_ids(run, no).get("cp-say") or {}), **{k.strip(): [v.strip(), src.strip()[:60]] for k, v in said.items()}})
+    if job["stage"] != "ok":                        # 아직 만드는 중 — 보낼 때 이 값으로 채운다
+        return "적어 두었습니다. 보내기 전에 이 값으로 채웁니다."
+    run.account()                                   # 지금 사업자의 스피드고에만 적는다
+    run.call("POST", "api/precise/bar", {"item_no": no, "market": "coupang", "why": ""})
+    got = cp_fill(run, job)
+    if got["state"] == "lack":
+        raise Halt(EXIT_BAD, lack_text(no, got["lack"], got["why"]))
+    return "쿠팡 필수 옵션을 채웠습니다: %s. 다음은 todo." % (" · ".join("%s=%s" % kv for kv in got["put"].items()) or "이미 다 차 있음") if got["state"] == "ok" else "쿠팡 옵션 창을 읽지 못했습니다(%s) — 그대로 보냅니다. 다음은 todo." % got["why"]
 
 
 def search(run, job, data, query, wide=None) -> str:
@@ -748,6 +883,8 @@ def search(run, job, data, query, wide=None) -> str:
     pool.update(tags=[t for t in pool["tags"] if t["tag"] not in banned], products=[])
     write_json(os.path.join(run.folder(job, "naming"), POOL), pool)
     top = pool["top_category"] or {}
+    if top.get("ids"):
+        note_id(run, job["item_no"], "cat", str(top["ids"][-1]))
     return "\n".join(filter(None, ["  태그 풀(이 안에서만 10개%s): %s" % ("" if not banned else " · 금칙어 %d개는 뺐음" % len(banned), " · ".join("%s %d" % (t["tag"], t["n"]) for t in pool["tags"][:TAGS_SEEN])),
         "  카테고리: %s (%s)" % (top.get("path", "모름"), top.get("ratio", 0)), "  ⚠️ 카테고리를 확정하지 못했습니다(%s). 나온 것: %s — 이 상품에 맞는 것을 write 에 \"category\":{\"path\":\"A>B>C\",\"ids\":[…]} 로." % (
             pool["needs_ai_reason"], " / ".join("%s %s" % (c["path"], json.dumps(c["ids"])) for c in pool["categories"][:4])) if pool["needs_ai"] else "",
@@ -795,15 +932,20 @@ def write(run, data) -> str:
         if "intro" in v:
             intro_check(v["intro"])
             write_json(os.path.join(run.root, no, INTRO_SAID), dict(v["intro"], gift_no=(job.get("gift") or {}).get("item_no", "")))
-        for part, body in (("naming", {k: v[k] for k in ("name", "tags", "category", "pool") if k in v}), ("attrs", v.get("attrs")), ("extra", v.get("extra"))):
-            if body and part in job["todo"]:
+        told = ""
+        if isinstance(v.get("attrs"), list) and "attrs" in job["todo"]:
+            cat = ((v.get("category") or {}).get("ids") or [_ids(run, no).get("cat", "")])[-1]
+            rows, told = fit_attrs(run, no, v["attrs"], str(cat), job["title"])
+            v = dict(v, attrs=rows)
+        for part, body in (("naming", {k: v[k] for k in ("name", "tags", "category", "pool") if k in v} or None), ("attrs", v.get("attrs")), ("extra", v.get("extra") or None)):
+            if body is not None and part in job["todo"]:
                 write_json(os.path.join(run.folder(job, part), PICKED if part == "extra" else FILES[part][0]), body)
                 parts.append(part)
         said = ["%s → %s" % (job["title"], v["name"].get("final_product_name"))] if isinstance(v.get("name"), dict) else []
         if not parts:
             return say("배너 글을 적어 두었습니다." if "intro" in v else "지금 올릴 것이 없습니다.")
         got = put_many(run, no, parts, argparse.Namespace(count=None, shape=None, size=None, failed="", gift="", look=""))
-        return say("\n".join(said + [got]), wait=got.wait)
+        return say("\n".join(filter(None, said + [got, told])), wait=getattr(got, "wait", False))
     return each(begun_jobs(run, data), one)
 
 
@@ -1012,7 +1154,7 @@ def photo(run, data) -> str:
             raise Halt(EXIT_USAGE, "바탕 그림(base.jpg)이 아직 없습니다 — draw 부터.")
         if "piece" in v:
             gift_cut(run, job, v["piece"], src)
-        drop(out, os.path.join(path, "photo-look.jpg"))
+        drop(out)
         px = {}
         for key, file in (("main", base), ("gift", src)):
             box = v.get(key)
@@ -1024,8 +1166,8 @@ def photo(run, data) -> str:
             mtg.compose(base, src, out, goods=mtg._part(base, px["main"]), gift_box=px["gift"])
         except mtg.ThumbError as exc:
             raise Halt(EXIT_USAGE, "%s — gift 네모를 넓히거나 \"piece\":다른 번호로" % exc) from None
-        return "%s · %s\n  원본 %s" % (out, os.path.join(path, "photo-look.jpg"), os.path.join(path, "%s.jpg" % no))
-    return say("%s\n두 그림을 상품마다 따로 크게 열어 원본과 견준 뒤(count·shape·size·gift) 상품마다 put." % each(begun_jobs(run, data, "photo"), one), wait=True)
+        return out
+    return say("%s\nphoto.jpg 만 상품마다 크게 열어 box.jpg 에서 본 원본과 견준 뒤(count·shape·size·gift) 상품마다 put." % each(begun_jobs(run, data, "photo"), one), wait=True)
 
 
 def shorts(run, data) -> str:
@@ -1078,7 +1220,7 @@ def begin(run, job, part, view) -> tuple:
     path = run.folder(job, part)
     again = os.path.exists(os.path.join(path, SENT))
     if again:                                       # 앞서 올린 것을 회원이 다시 만들어 달라고 했다 — 옛 결과를 또 올리지 않게 치운다
-        for f in FILES[part] + (SENT, PICKED, "look.json", "plan.json", "photo-look.jpg", "photo-gift.jpg", "gift-src.jpg", "base.jpg", os.path.join("pics", "hook1.jpg")):
+        for f in FILES[part] + (SENT, PICKED, "look.json", "plan.json", "photo-gift.jpg", "gift-src.jpg", "base.jpg", os.path.join("pics", "hook1.jpg")):
             if os.path.exists(os.path.join(path, f)):
                 os.remove(os.path.join(path, f))
     if part == "shorts":
@@ -1131,13 +1273,19 @@ def _strips(im, wide) -> tuple:
     return lo, hi
 
 
+def _body(im) -> tuple:
+    """딸려 온 옆 사진과 띠를 뺀 네모 → ((왼쪽,위,오른쪽,아래), 마켓에 올릴 만한 크기와 비율인가)."""
+    (top, end), (left, right) = _strips(im, True), _strips(im, False)
+    w, h = right - left, end - top
+    return (left, top, right, end), max(w, h) >= EXTRA_MIN and min(w, h) * 2 >= max(w, h)
+
+
 def square(path) -> str:
     """추가 이미지 — 마켓이 받는 정사각 1000px 로 맞춘다. 딸려 온 옆 사진과 띠를 먼저 잘라 내고, 거의 정사각이면 긴 쪽을 조금 덜어 채우고, 아니면 흰 바탕에 앉힌다. 너무 작으면 키워도 흐려 올리지 않는다."""
     with Image.open(path) as im:
-        (top, end), (left, right) = _strips(im, True), _strips(im, False)
-        cut = (left, top, right, end)
-        w, h = right - left, end - top
-        if max(w, h) < EXTRA_MIN or min(w, h) * 2 < max(w, h):
+        cut, fine = _body(im)
+        left, top, w, h = cut[0], cut[1], cut[2] - cut[0], cut[3] - cut[1]
+        if not fine:
             raise Halt(EXIT_USAGE, "%s 에서 사진 하나는 %d×%d 입니다 — 긴 변이 %dpx 넘고 짧은 변이 그 절반보다 긴 사진 하나로 다시 자르세요. 그런 컷이 없으면 그 장은 빼세요." % (os.path.basename(path), w, h, EXTRA_MIN))
         if im.size == (EXTRA_SIDE, EXTRA_SIDE) == (w, h) and im.format == "JPEG":
             return path
@@ -1405,6 +1553,12 @@ def rule(run, job, biz) -> None:
         "gift_opt_count": gift.get("opt_count") or 0})
 
 
+def raw_name(item) -> str:
+    """names.json 에 적힌 상품명 그대로."""
+    name = item.get("name") if isinstance(item, dict) else None
+    return str(name.get("final_product_name") or "") if isinstance(name, dict) else ""
+
+
 def names(run, job, item) -> dict:
     """이름·태그·카테고리 한 건을 기본과 같은 검사로 — 회원이 보는 이름과 저장하는 이름이 같게, 만들 때와 저장할 때 같은 검사를 쓴다."""
     no = job["item_no"]
@@ -1415,8 +1569,17 @@ def names(run, job, item) -> dict:
     pool = os.path.join(run.folder(job, "naming"), POOL)
     if not item.get("pool") and os.path.isfile(pool):
         item = dict(item, pool=pool)
+    naming, mine = job.get("naming") or {}, raw_name(item)
+    was = _ids(run, no).get("named") or {}
+    if naming.get("reworded") and mine and was.get("name") != naming["name"]:      # 회원이 고친 이름을 처음 쓴다 — 그때의 names.json 을 짝지어 둔다
+        was = {"name": naming["name"], "raw": mine}
+        note_id(run, no, "named", was)
+    if naming.get("reworded") and mine and was["raw"] == mine:      # 그 뒤에 names.json 을 고쳤으면(막혀서) 그쪽을 쓴다
+        item = dict(item, name=dict(item["name"], final_product_name=naming["name"]))
+    else:
+        naming = {}
     try:
-        return sba.check({"item_no": no}, dict(item, item_no=no), run.client or sba.NyangamoClient(), argparse.Namespace(name_bytes=sba.NAME_BYTES_DEF))
+        return sba.check({"item_no": no}, dict(item, item_no=no), run.client or sba.NyangamoClient(), argparse.Namespace(name_bytes=sba.NAME_BYTES_DEF, words=sba.ask_words(run.app), reworded=bool(naming.get("reworded"))))
     except sba.ItemFail as exc:
         raise Halt(EXIT_BAD, "%s: %s%s" % (exc.stage, exc.reason, "\n  고쳐서 한 번만 더, 또 막히면 %s hold --item-no %s --why \"까닭\"" % (ME, no) if job.get("auto") else "")) from None
 
@@ -1431,7 +1594,9 @@ def save(run, no, item, apply) -> str:
     if apply and view["lock"].get("save"):
         raise Halt(EXIT_WAIT, "스피드고 저장은 아직 잠겨 있습니다 — %s" % view["lock"]["save"])
     job = run.job(no, view)
-    plan = names(run, job, item or read_json(os.path.join(run.folder(job, "naming"), "names.json")))
+    item = item or read_json(os.path.join(run.folder(job, "naming"), "names.json"))
+    item = item[0] if isinstance(item, list) and len(item) == 1 else item
+    plan = names(run, job, item)
     biz = run.account()
     if apply:
         rule(run, job, biz)
@@ -1471,7 +1636,9 @@ def save(run, no, item, apply) -> str:
         if job.get("auto"):
             run.call("POST", "api/precise/auto", {"stop": "도매매 로그인이 풀려 보내지 못했어요. 로그인을 고친 뒤 가공내역에서 다시 보내 주세요"})
         raise Halt(EXIT_AUTH, "%s\n  만든 것은 앱에 그대로 있고 세트권을 또 쓰지 않습니다. 로그인을 고친 뒤 todo 부터 이어 갑니다." % exc.message) from None
-    run.call("POST", "api/precise/saved", {"item_no": no, "name": plan["final"]})
+    run.call("POST", "api/precise/saved", {"item_no": no, "name": plan["final"], "of": (job.get("naming") or {}).get("name") or ""})
+    if (_ids(run, no).get("cp") or {}).get("state") != "none":      # 새로 저장했으니 쿠팡 필수 옵션도 보내기 전에 다시 채운다
+        note_id(run, no, "cp", {})
     return "저장했습니다(추가 이미지 %d장%s). 다음은 todo." % (len(pics), (" · " + note if note else "") + ("" if plan["category"] else " · 이름·태그는 네이버 검색 확인 못 함"))
 
 
@@ -1494,17 +1661,33 @@ def _known(run) -> tuple:
     return path, read_json(path) or {}
 
 
+def _nothing(run, no, market) -> bool:
+    """보냈는데 그 마켓에는 할 일이 없나 — 거기 올라가지 않았거나 넣을 것이 없다. 아직 보내지 않은 상품은 여기서 가리지 않는다(앱이 까닭을 말한다)."""
+    return any(i["item_no"] == no and i["state"] in ("sent", "partial", "failed") and not i.get(FILL_BOX[market]) for g in run.view().get("groups") or [] for i in g["items"])
+
+
+def _sent_with(run, no) -> list:
+    """전송에 실어 보낸 쿠팡 속성(필수 옵션) — 윙에서 다시 찾지 않는다."""
+    cp = _ids(run, no).get("cp") or {}
+    return list(cp.get("put") or {}) if cp.get("state") == "ok" else []
+
+
 def fill(run, no, market="smartstore") -> str:
+    if _nothing(run, no, market):
+        return "%s: 그 마켓에 올라가지 않았거나 넣을 것이 없습니다 — 적지 않아도 됩니다. 다음은 todo." % FILL_SAY[market]
     got = run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "start": True})
     film = os.path.abspath(fetch(run, {"item_no": no}, "shorts", got["shorts"])) if got["shorts"] else ""
-    cp, shop, cat = market == "coupang", _shop_no(run, no, market), (read_json(os.path.join(run.root, no, IDS)) or {}).get("category", "")
-    seen = _known(run)[1]
+    cp, shop, cat = market == "coupang", _shop_no(run, no, market), _ids(run, no).get("category", "")
+    seen, sent_ = _known(run)[1], [cop._flat(n) for n in _sent_with(run, no)] if cp else []
+    boxes = kept_forms(run, [cat]).get(cat) if cat and not cp else None
     note_id(run, no, "asked-" + market, [[r["name"], r["value"]] for r in got["attrs"]])
-    lack = [r["name"] for r in got["attrs"] if cat and "|".join((market, cat, r["name"], r["value"])) in seen]      # 이 카테고리의 목록에 없다고 앞서 확인한 값
-    want = [r for r in got["attrs"] if r["name"] not in lack]
+    went = [r["name"] for r in got["attrs"] if cop._flat(r["name"]) in sent_]
+    fit = [r["name"] for r in mf.fits(boxes, got["attrs"])[0]]      # 양식을 알면 없는 칸·없는 값은 화면에서 찾지 않는다
+    lack = [r["name"] for r in got["attrs"] if r["name"] not in went and (r["name"] not in fit or cat and "|".join((market, cat, r["name"], r["value"])) in seen)]      # 이 카테고리의 목록에 없다고 앞서 확인한 값
+    want = [r for r in got["attrs"] if r["name"] not in lack + went]
     if not want and not film and shop:              # 넣을 것이 하나도 없다 — 판매자센터를 열지 않는다
-        run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "product_no": shop, "attrs": [], "skip": {n: NOT_THERE for n in lack}, "shorts": False})
-        return "%s: 넣을 것이 없어 적기만 했습니다(%s — 이 카테고리 %s)." % (FILL_SAY[market], " · ".join(lack), NOT_THERE)
+        run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "product_no": shop, "attrs": went, "skip": {n: NO_BOX if boxes == [] else NOT_THERE for n in lack}, "shorts": False})
+        return "%s: 판매자센터를 열지 않고 적었습니다(%s)." % (FILL_SAY[market], " / ".join(filter(None, ["전송에 실어 보냄: " + " · ".join(went) if went else "", (NO_BOX if boxes == [] else NOT_THERE) + ": " + " · ".join(lack) if lack else ""])))
     skip = "".join(' --skip "%s=%s"' % (n, NOT_THERE) for n in lack)
     done = "%s filled --item-no %s%s" % (ME, no, " --market coupang" if cp else "")
     if not cp:
@@ -1539,7 +1722,7 @@ def fill_store(run, no, shop, want, film, name, done, skip) -> str:
                  ssf.product_url(shop), relogin("smartstore"), ssf.product_js(mine, run.clock, no))]
     if want:
         steps.append("속성 — 답의 edit 주소를 열고 이 JS 를 실행한다(읽기만).\n%s\n"
-             "     wait → 3초 뒤 다시(다섯 번까지, 그래도면 --failed) · popup → [닫기]·[나중에]만 누르고 다시(KC·인증·동의 창의 확인은 누르지 않는다. 닫을 수 없으면 --failed) · more → «속성 더 입력하기»를 누르고 다시\n"
+             "     wait → 3초 뒤 다시(세 번까지, 그래도면 --failed) · popup → [닫기]·[나중에]만 누르고 다시(KC·인증·동의 창의 확인은 누르지 않는다. 닫을 수 없으면 --failed) · more → «속성 더 입력하기»를 누르고 다시\n"
              "     s 에서 pick 인 이름만 아래 값으로 브라우저 도구에서 한 번에 이어서 고른다. 비슷한 값으로 바꾸지 않는다. «직접 적는 칸»은 아래 값의 단위와 형식이 분명히 맞을 때만 그대로 적는다. ready 면 고를 것이 없다. box 가 true 면 그 속성 창의 [저장](폼에 넣기만 한다)을 누르고 다음으로%s" % (ssf.form_js(want), "".join("\n     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in want)))
     else:
         steps.append("넣을 속성은 없다 — 답의 edit 주소만 연다. 공지 팝업은 [닫기]·[나중에]만.")
@@ -1570,9 +1753,16 @@ def filled(run, a) -> str:
         except ValueError as exc:
             raise Halt(EXIT_USAGE, "%s — more 면 «속성 더 입력하기»를 누르고, 아니면 새로고침한 화면에서 속성 JS 를 다시 읽어 붙이세요." % exc) from None
         put_, skip = put_ + more, {**why, **skip}
+    if _nothing(run, a.item_no, a.market):
+        return "%s: 그 마켓에 올라가지 않았거나 적을 것이 없습니다. 다음은 todo." % FILL_SAY[a.market]
     lack = {n for n, why in skip.items() if NOT_THERE in why}
-    noted = read_json(os.path.join(run.root, a.item_no, IDS)) or {}
+    noted = _ids(run, a.item_no)
     rows, cat = [r for r in noted.get("asked-" + a.market) or [] if r[0] in lack], noted.get("category")
+    if a.market == "coupang":
+        sent_ = [cop._flat(n) for n in _sent_with(run, a.item_no)]
+        put_ += [r[0] for r in noted.get("asked-coupang") or [] if cop._flat(r[0]) in sent_ and r[0] not in put_]
+    elif cat and any(why == NO_BOX for why in skip.values()) and not kept_forms(run, [cat]).get(cat):      # 화면이 «칸이 없는 카테고리»라고 했다 — 다음 상품부터 찾지 않는다
+        run.app("POST", "api/precise/form", {"cat": cat, "rows": []})
     body = {"item_no": a.item_no, "market": a.market, **({"why": a.failed} if a.failed else {"later": True} if a.later else {
         "product_no": a.product_no or "", "attrs": put_, "skip": skip, "shorts": a.shorts})}
     got = run.call("POST", "api/precise/fill", body)
@@ -1621,14 +1811,18 @@ def proven(run, rows) -> str:
         keep_ids(run, m, seen[m])
     for no, v in said.get("coupang", []):
         refused = no in seen["coupang"].get("options", {}) if "coupang" in seen else OPTION_SAID in str(v.get("note") or "")
-        if v.get("ok") is not True and refused and not v.get("fixed") and not cop.tried(no):
+        if v.get("ok") is not True and refused and not v.get("fixed") and not cop.tried(no) and (_ids(run, no).get("cp") or {}).get("state") != "ok":
             raise Halt(EXIT_BAD, option_text(run, no) + "\n  → 쿠팡 결과만 고쳐 같은 sent 를 다시. 채울 수 없다고 하면(종료코드 5) 결과의 coupang 에 \"fixed\":true 를 넣고 다시 적습니다.")
     unread = [m for m in unread if any(v.get("ok") is True for _, v in said[m])]
     return " %s 는 전송 목록을 읽지 못해 맞춰 보지 못했습니다." % "·".join(unread) if unread else ""
 
 
 def option_text(run, no) -> str:
-    return ("아직 적지 않았습니다 — 쿠팡 옵션 거절은 채워서 한 번 다시 보냅니다: %s\n  python3 scripts/coupang_options.py --item-no %s --count %d --apply → 찍는 순서대로 한 번 재전송" % (no, no, run.job(no)["count"]["n"]))
+    job = run.job(no)
+    said = cp_values(run, job)
+    sets = "".join(" --set " + shlex.quote("%s=%s" % kv) for kv in said.items())
+    count = "" if cop.NUM_RE.search(job["title"]) and not any("수량" in k for k in said) else " --count %d" % job["count"]["n"]      # 이름에 개수가 있으면 하나로 치지 않고 «수량» 값을 묻게 한다
+    return ("아직 적지 않았습니다 — 쿠팡 옵션 거절은 채워서 한 번 다시 보냅니다: %s\n  python3 scripts/coupang_options.py --item-no %s%s%s --apply → 찍는 순서대로 한 번 재전송" % (no, no, count, sets))
 
 
 def keep_ids(run, market, seen) -> None:
@@ -1669,7 +1863,7 @@ def read_sent(run, b, why) -> list:
                 if n in seen["live"]:
                     got[n][m] = {"ok": True}
                 elif n in seen["failed"] and not stale:
-                    if m == "coupang" and n in seen.get("options", {}) and not cop.tried(n) and m not in why:
+                    if m == "coupang" and n in seen.get("options", {}) and not cop.tried(n) and m not in why and (_ids(run, n).get("cp") or {}).get("state") != "ok":      # 다 채워 보냈는데도 거절된 것은 같은 값을 또 보내지 않는다
                         raise Halt(EXIT_BAD, option_text(run, n) + " → 이 명령(%s sent --batch %s --read --next)을 다시. 채울 수 없다고 하면(종료코드 5) --why \"coupang=거절된 까닭\" 을 붙입니다." % (ME, b["id"]))
                     got[n][m] = {"ok": False, "note": seen.get("notes", {}).get(n) or why.get(m) or "까닭을 못 읽음"}
                 elif m in why and late():
@@ -1760,6 +1954,12 @@ def send(run, gid, only=None, without=None) -> str:
         note = "\n".join(filter(None, [note, "스피드고에 이미 올라가 있어 보내지 않은 상품(다시 보내면 두 번 올라갑니다): " + " · ".join("%s(%s)" % (n, ",".join(m)) for n, m in twice.items())]))
         if not only:
             raise Halt(EXIT_BAD, note)
+    if "coupang" not in without:
+        view = run.view()
+        ask = options_ready(run, [i["item_no"] for g in view["groups"] if g["id"] == gid and any(m["market"] == "coupang" for m in g["markets"]) for i in g["items"]
+                                  if i["ask"] and i["saved"] and "coupang" not in i["skip"] and "coupang" in (i.get("only") or ["coupang"]) and (not only or i["item_no"] in only) and not any(m["market"] == "coupang" and m["ok"] for m in i["markets"])], view)
+        if ask:
+            return say("\n".join(filter(None, [note, ask])), wait=True)
     got = run.call("POST", "api/precise/send", {"id": gid, **({"item_nos": only} if only else {}), **({"without": without} if without else {})})
     stamp = "%d" % (run.clock() * 1000)
     for i, b in enumerate(got["batches"], 1):
@@ -1779,6 +1979,13 @@ def window(run, b, pick) -> str:
     b["who"], group = who.ticket(run.clock), tpl.read_group(b["group"])
     run.keep(b)
     return "%s\n바로 %s press --batch %s --who <답> --who <답> --window '<창에서 읽은 답 그대로>'" % (tpl.window_steps(group, b["who"], pick), ME, b["id"])
+
+
+def relog_text(bid) -> str:
+    """브라우저의 스피드고가 다른 계정일 때 — 문서를 찾지 않고 이 글만 보고 맞춘다."""
+    now = login_sets.load()["now"] or login_sets.BASE
+    return ("전송 단추를 누르지 말고 차례로:\n  1) 전송 창을 닫고 %s/ 와 https://domeme.domeggook.com/ 에서 [로그아웃]\n  2) https://domeme.domeggook.com/main/member/mem_formLogin.php 에서 금고 «%s»·«%s» 로 한 번 로그인(브라우저가 채운 옛 아이디를 쓰지 않는다. 인증번호·보안문자면 회원에게)\n"
+            "  3) %s/ 를 한 번 연 뒤 %s todo → 찍히는 대로 전송 창을 처음부터") % (who.DEFAULT_SPEEDGO, login_sets.name("DOMEGGOOK_ID", now), login_sets.name("DOMEGGOOK_PW", now), who.DEFAULT_SPEEDGO, ME)
 
 
 def press(run, bid, window_, said=()) -> str:
@@ -1805,7 +2012,7 @@ def press(run, bid, window_, said=()) -> str:
         b["blind"] = b.get("blind", 0) + 1
         raise Halt(EXIT_BAD, "아직 누르지 마세요 — 계정 확인이 오래됐거나 덜 읽혔습니다. 고른 템플릿은 그대로 두고 아래만 다시 한다(확인은 5분 동안만 쓴다).\n%s" % window(run, b, False))
     if reason:                                      # 묶음은 그대로 둔다 — 로그인을 맞춘 뒤 이어서 보낸다
-        raise Halt(EXIT_AUTH, "%s. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], who.HOW, ME, bid))
+        raise Halt(EXIT_AUTH, "%s. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], relog_text(b["id"]), ME, bid))
     state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]}
     if any(state.get(n) != "sending" for n in b["item_nos"]):       # 너무 오래 걸렸거나 다른 채팅이 끝냈다
         raise Halt(EXIT_USAGE, "앱이 이 묶음을 더는 «보내는 중»으로 보지 않습니다 — 누르지 말고 %s sent --batch %s --not-sent 뒤 다시 보내세요." % (ME, bid))
@@ -1875,7 +2082,12 @@ def _parser():
     p = sub.add_parser("store")
     p.add_argument("--state", choices=ssf.STATES, default="")
     sub.add_parser("spent")
-    for name in ("search", "write", "photo", "shorts"):
+    p = sub.add_parser("options")
+    p.add_argument("--item-no", required=True)
+    p.add_argument("--set", action="append", default=[])
+    p.add_argument("--from", dest="src", default="")
+    p.add_argument("--none", action="store_true")
+    for name in ("search", "form", "write", "photo", "shorts"):
         sub.add_parser(name).add_argument("--file", required=True)
     p = sub.add_parser("draw")
     g = p.add_mutually_exclusive_group(required=True)
@@ -1983,8 +2195,10 @@ def command(run, a) -> str:
         return store(run, a.state)
     if a.cmd == "spent":
         return spent(run)
-    if a.cmd == "search":
-        return searched(run, sys.stdin.read() if a.file == "-" else a.file)
+    if a.cmd in ("search", "form"):
+        return {"search": searched, "form": form}[a.cmd](run, sys.stdin.read() if a.file == "-" else a.file)
+    if a.cmd == "options":
+        return options(run, a.item_no, a.set, a.src, a.none)
     if a.cmd in ("write", "photo", "shorts"):
         return {"write": write, "photo": photo, "shorts": shorts}[a.cmd](run, _load(a.file))
     if a.cmd == "draw":

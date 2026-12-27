@@ -27,7 +27,7 @@ from naver_shop_parse import check_tags  # noqa: E402
 from nyangamo_api_client import NyangamoClient, NyangamoError  # noqa: E402
 from install_config import app_id  # noqa: E402
 from live_signal import Live  # noqa: E402
-from nyangamo_set import synced, warn_outside  # noqa: E402
+from nyangamo_set import app_call, synced, warn_outside  # noqa: E402
 from speedgo_mybox_add import run as add_run  # noqa: E402
 from speedgo_mybox_delete import run_cmd, unwrap_mini_app  # noqa: E402
 from speedgo_mybox_edit import (  # noqa: E402
@@ -76,8 +76,25 @@ def validate_name(name, max_bytes: int = NAME_BYTES_DEF) -> list[str]:
     if not MIN_WORDS <= words <= MAX_WORDS:
         errors.append(f"어절 {words}개(허용 {MIN_WORDS}~{MAX_WORDS})")
     if euc_bytes(final) > max_bytes:
-        errors.append(f"{euc_bytes(final)}byte(상한 {max_bytes})")
+        errors.append(f"{euc_bytes(final)}byte(상한 {max_bytes} — 한글은 한 글자가 2, 띄어쓰기도 1. {euc_bytes(final) - max_bytes}byte 를 줄인다)")
     return errors
+
+
+def reword(name, ask) -> tuple:
+    """회원이 기억시킨 제한 단어를 이름에 댄다 → (이름 4필드, 고칠 것). ask(이름) = 앱의 답 {name, left} — 앱에 묻지 못하면 그대로 둔다."""
+    final = name.get("final_product_name") if isinstance(name, dict) else None
+    got = ask(final) if ask and isinstance(final, str) and final.strip() else None
+    if not got:
+        return name, []
+    return dict(name, final_product_name=got["name"]), ["마켓이 막는 말 «%s»가 «%s»에 들어 있습니다 — 다른 말로 바꾸세요" % (x["word"], x["old"]) for x in got.get("left") or []]
+
+
+def ask_words(call):
+    """제한 단어를 앱에 묻는 함수 — call(method, path, body) 는 앱 호출."""
+    def ask(final):
+        got = call("POST", "api/words/check", {"names": [final]})
+        return got["names"][0] if got.get("ok") and got.get("names") else None
+    return ask
 
 
 def _load_pool(pool) -> dict:
@@ -112,6 +129,9 @@ def check_item_tags(pool: dict, tags, final_name: str) -> list[str]:
                   and t["tag"] not in words]
         if len(usable) < MAX_KEYWORDS:
             problems.append(f"pool_short — 쓸 수 있는 풀 태그 {len(usable)}개, --merge 로 넓혀라")
+        else:                                              # 다시 고를 때 풀을 또 읽지 않게
+            left = [t for t in usable if t not in res["allowed"]][:12]
+            problems.append(f"맞는 것 {len([t for t in res['allowed'] if t not in words])}개 · 바꿔 넣을 수 있는 것: " + ", ".join(left))
         raise ItemFail("tags", " / ".join(problems))
     return res["allowed"]
 
@@ -226,15 +246,32 @@ def check(row: dict, item: dict, client, args) -> dict:
     """스피드고를 부르지 않는 검사(상품명·태그·금칙어·카테고리) → 저장할 값."""
     if not row["item_no"].isdigit():
         raise ItemFail("input", "item_no 가 숫자가 아닙니다")
-    name = item.get("name")
+    name, fails, tags, pool, supplier = item.get("name"), [], [], {}, None      # 틀린 것을 한 번에 모두 알린다 — 하나 고치고 또 막히지 않게
+    name, left = reword(name, getattr(args, "words", None))
     problems = validate_name(name, args.name_bytes)
+    if getattr(args, "reworded", False):                 # 회원이 고른 대로 고친 이름 — 낱말이 줄었다고 막지 않는다
+        problems = [p for p in problems if not p.startswith("어절 ")]
+    problems += left
     if problems:
-        raise ItemFail("name", " / ".join(problems))
-    final = name["final_product_name"].strip()
-    pool = _load_pool(item.get("pool"))
-    supplier = pool.get("supplier")
-    tags = supplier_tags(supplier, item.get("tags"), final) if isinstance(supplier, dict) else check_item_tags(pool, item.get("tags"), final)
-    ban_check(client, [final] + tags, item.get("biz_id"))
+        fails.append(ItemFail("name", " / ".join(problems)))
+    final = str((name if isinstance(name, dict) else {}).get("final_product_name") or "").strip()
+    beside = "" if getattr(args, "reworded", False) else final      # 바꾼 말이 태그와 겹친다고 막지 않는다
+    try:
+        pool = _load_pool(item.get("pool"))
+        supplier = pool.get("supplier")
+        tags = supplier_tags(supplier, item.get("tags"), beside) if isinstance(supplier, dict) else check_item_tags(pool, item.get("tags"), beside)
+    except ItemFail as exc:
+        fails.append(exc)
+    given = item.get("tags") if isinstance(item.get("tags"), list) else []
+    seen = [t for t in [final] + (tags or [t for t in given if isinstance(t, str)]) if t]
+    if seen:
+        try:
+            ban_check(client, seen, item.get("biz_id"))
+        except ItemFail as exc:
+            if not fails or exc.reason.startswith("금칙어: "):
+                fails.append(exc)
+    if fails:
+        raise ItemFail(fails[0].stage, "\n  ".join(([fails[0].reason] if len(fails) == 1 else [f"{e.stage}: {e.reason}" for e in fails])))
     if isinstance(supplier, dict) and not item.get("category"):      # 카테고리는 스피드고에 이미 들어 있는 공급사 것을 그대로 둔다
         row["unchecked"] = True
         return {"final": final, "tags": tags, "category": None}
@@ -293,7 +330,7 @@ def tell_live(live, item: dict, row: dict) -> None:
         live.item("image", row["item_no"], after_title=str((item.get("name") or {}).get("final_product_name") or "").strip())
 
 
-def main(argv=None, client=None, live=None) -> int:
+def main(argv=None, client=None, live=None, words=None) -> int:
     ap = argparse.ArgumentParser(description="가공 결과 여러 건 검사 → 스피드고 수정 저장(기본 미리보기)")
     ap.add_argument("--input", required=True, help="items JSON 파일, - 는 stdin")
     ap.add_argument("--apply", action="store_true", help="실제로 저장한다(없으면 미리보기)")
@@ -334,7 +371,7 @@ def main(argv=None, client=None, live=None) -> int:
     editor = Editor(speedgo_base=args.speedgo_base, login_base=args.login_base,
                     session_cache=None if args.no_session_cache else args.session_cache,
                     js_login_url=args.js_login_url)
-    client = client or NyangamoClient()
+    client, args.words = client or NyangamoClient(), words or ask_words(app_call)
     live = live or (Live() if args.apply else None)       # 미리보기는 화면에 신호를 보내지 않는다
     rows = [new_row(item) for item in items]
     jobs = [attempt(row, check, item, client, args) for row, item in zip(rows, items)]
