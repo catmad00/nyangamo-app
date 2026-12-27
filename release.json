@@ -1,5 +1,5 @@
 {
- "build": "dca600da9a9e",
+ "build": "31f32dea2947",
  "files": {
   "app/app.py": "8861ef6529e46b34b7abdf094fc60de80c669d760a7a4640b17d1d74c3ca0be1",
   "app/assets/nyangamo/badge-100.png": "a7e046c90c82eb657ea40cb76a0e79426c82538cc04969965138f802a516226a",
@@ -11,10 +11,10 @@
   "app/assets/nyangamo/logo.png": "8679cbbecf6f8243db38af9277b3475df70597697d90add4a7617f8a80974832",
   "app/fonts-OFL.txt": "459b16edcaf754c9e7efd91cc816ffa2e7f7e4e7e7a615a70c5a91fc897cb75e",
   "app/fonts-preview.css": "f63e9b59d94db6a48aae0636f15d02df5dfe7d1ef64a4f306bf0eba783b63cea",
-  "app/index.html": "6a7859f75dca8ad304011ff0af13e8ead1e0cf9075755058f3ba8839400c975f",
+  "app/index.html": "7cf409ebb0ab7439b0d37af97890e1d7bdb82dc5e8e82f3e01fa7b3a4cc10536",
   "app/nyangamo-logo.png": "39e4a65195b4c6d5ab130b62db9a5c4f9f7e2eafe8494f7e5991504a77a03910",
   "app/nyangamo_biz.py": "0be7e5c5155be21b19687cfb9a95f7e4d314bed1473ef4bce10e9d15e16f75dd",
-  "app/nyangamo_core.py": "04511fc89e2e4eed8d853f82da8a40a04a006d91ab8e532eee5d31e09c60c981",
+  "app/nyangamo_core.py": "5cecfe0d5f31e2e57a13b5a32bcb68483673a49eca8aa35ccdc6d0d411c90357",
   "app/nyangamo_curation.py": "aab18ae106697fe6a82878e40fce1d3caec455ff9cbb0d105584a13fa1d7f185",
   "app/nyangamo_gift.py": "b5f1e6c584a04f0dbf0702c2456bc1a86be96b417c3d895761432214ff2458c4",
   "app/nyangamo_hub.py": "68c47f06c7ca556a04b9bcad770366807d0a3e4d3e90d69ca235ea14609c983d",
@@ -54,7 +54,7 @@
   "scripts/pair_check.py": "2327880885c9df422e895b280c7548fe2a5f99094ad0d59b9d4cc101002a4a48",
   "scripts/pair_find.py": "912e23f54dade54cb377572bf95a4b48fe84c3603d337d05a456c82d6a7cdcb3",
   "scripts/precise_how.py": "3e9a4266f0153d6da800814aa13819ab2f602ab4869f8f6e417c3e8b51511163",
-  "scripts/precise_run.py": "f1774f8c3949fb12475c2f4135dc3e89974ff79e9c25644746f0bee18969e0c0",
+  "scripts/precise_run.py": "eddd8db7c378be23f9a63018cb105a55ec4560575a4d34c7ccad50fa035a9ac9",
   "scripts/presend.py": "aa705791be203280fe0148ec21fb4059e705c86d1e30572fb3f0e64ba4ec877b",
   "scripts/smartstore_fill.py": "491862676d05fdb8f6d9c15cf6ef0fb74ddb0862b8e7c311dbaf815cdfc4c7c3",
   "scripts/speedgo_batch_apply.py": "1923370f60d11cb76a4eaa3ceeea4725d7d7a94cb6688a5b1c8041f8b5b1d2b1",
