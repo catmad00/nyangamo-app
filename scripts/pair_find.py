@@ -590,7 +590,7 @@ def recheck(app, done, now):
 
 def dry(f) -> str:
     """표시도 세트권도 쓰지 않고 — 지금 시작하면 어느 메인 상품이 냥허브에서 받아질 자리인지 읽기만 한다."""
-    mains = f.adv_mains(6)
+    mains = f.adv_mains(*f.spread(6))        # 실제 시작과 같은 길 — 회원이 고른 공급사만
     return "\n".join(["마른 실행 — 만들 수 있는 메인 상품 %d개(아무것도 표시하거나 쓰지 않았습니다)" % len(mains)] + ["  대기열 %s %s | %s | %s" % (m["queue_id"], m["supplier_name"], m["item_no"], m["title"][:30]) for m in mains])
 
 

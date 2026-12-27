@@ -110,13 +110,13 @@ def _pair_held(conn, x_user, deep=()):
             memo["nos"].setdefault(q, []).extend(_item_no(r.get("item_no")) for r in rows if r.get("cell_no") in memo["part"][q])
             page = page + 1 if rows and page * PAIR_ITEMS_PAGE < (_int_or_none(message["res"].get("total")) or 0) else 0
             memo["page"][q] = page
-    _precise_note(conn, x_user, "held", json.dumps(memo))
+    _precise_note(conn, x_user, "cells", json.dumps(memo))
     return memo
 
 
 def _pair_held_memo(conn, x_user):
     """앞서 읽은 것 {at, whole: [통째로 못 쓰는 항목], part: {항목: [칸]}, nos: {항목: [상품번호]}, page: {항목: 이어서 받을 쪽(0 = 다 받음)}} — 오래됐으면 {}."""
-    memo = _json(_precise_note(conn, x_user, "held")) or {}
+    memo = _json(_precise_note(conn, x_user, "cells")) or {}
     return memo if now() - memo.get("at", 0) < PAIR_HELD_KEEP else {}
 
 

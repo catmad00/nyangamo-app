@@ -73,7 +73,7 @@ def _pay_refuse(conn, x_user, by, no, title, r, nope):
     if by == "booked" and no:
         _pay_doc(conn, x_user, no, booked=False, cant=now(), cant_code=code, cant_say=said)
         if code == "IN_SET":                              # 적어 둔 «멈춘 칸»이 낡았다 — 다음에 고를 때 새로 읽는다
-            _precise_note(conn, x_user, "held", "")
+            _precise_note(conn, x_user, "cells", "")
             conn.commit()
         return _pay_fail({"code": "PICK_AGAIN", "error": said, "refused": nope}, title)
     return _pay_fail({"code": code, "error": said + " 빼고 다시 눌러 주세요.", "refused": nope}, title)

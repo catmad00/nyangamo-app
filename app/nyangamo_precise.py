@@ -386,7 +386,7 @@ def _precise_run(conn, x_user, docs=None, prefs=None):
     todo, basic = [d for s, d in jobs if s in ("make", "cands")], _precise_basic(conn, x_user)
     seen = conn.execute("SELECT MAX(updated_at) FROM precise_jobs WHERE x_user=?", (x_user,)).fetchone()[0] or 0
     ended = conn.execute("SELECT MAX(ended_at) FROM schedule_runs WHERE x_user=?", (x_user,)).fetchone()[0] or 0
-    held = int(_precise_note(conn, x_user, "held") or 0)      # 마지막으로 기다린 때 — 기다리던 시간은 «멈춤»으로 세지 않는다
+    held = _int_or_none(_precise_note(conn, x_user, "held")) or 0      # 마지막으로 기다린 때 — 기다리던 시간은 «멈춤»으로 세지 않는다
     if todo and basic and now() - held > 60:
         _precise_note(conn, x_user, "held", str(now()))
     runs = _pay_runs(conn, x_user)
