@@ -8,6 +8,7 @@ PAIR_KINDS = ("basic", "adv")
 PAIR_FEATURE = ("supplier_scan",)
 PAIR_CHECK = 10                                # 한 번에 확인할 짝 — 상세 20개까지가 응답 시간(8초) 안
 PAIR_KEEP = 3                                  # 메인 상품마다 남기는 짝(어울리는 순)
+PAIR_RULE = 2                                  # 짝 기준의 판 — 기준을 바꾸면 올린다. 앞 기준으로 «짝 없음»이라 적은 상품을 다시 찾는다(정한 짝은 그대로)
 PAIR_MAINS = 30                                # 한 번에 여는 메인 상품
 PAIR_ASK = 20                                  # 출고지를 한 번에 묻는 상품
 PAIR_AREA_KEEP, PAIR_OFF_KEEP = 30 * 86400, 86400      # 초 — 출고지는 잘 안 바뀌고 품절은 금방 풀린다
@@ -27,23 +28,23 @@ def _pair_cap(conn, x_user, kind):
 
 
 def _pair_limits(conn, x_user, kind, biz_id):
-    """상품 값·번호 → {cap, floor} | 실패 dict. 하한은 «너무 싸서 덤에 가까운 것»을 거른다."""
+    """상품 값·번호 → {cap, floor} | 실패 dict. 하한은 기본과 정밀이 같다."""
     cap = _pair_cap(conn, x_user, kind)
     if kind == "adv":
-        return lambda price, no: {"cap": cap(price, no), "floor": int(max(PRECISE_SUB_MIN[0], price * PRECISE_SUB_MIN[1]))}
+        return lambda price, no: {"cap": cap(price, no), "floor": PAIR_WON_MIN}
     settings = _gift_settings(conn, x_user, biz_id)
     if not settings or settings.get("ok") is False:
         return settings or {"ok": False, "feature_pending": True, "error": "상품결합 설정은 서버 배포 대기 중입니다."}
-    return lambda price, no: {"cap": cap(price, no), "floor": PRECISE_SUB_MIN[0]}
+    return lambda price, no: {"cap": cap(price, no), "floor": PAIR_WON_MIN}
 
 
 def _pair_mark_ok(look, mark, main):
-    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 정해 둔 짝이 아직 최소 마진을 남긴다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘었으면 다시 찾는다)."""
+    """매겨 둔 결과를 그대로 써도 되나 — 이름·값이 그때와 같고, 정해 둔 짝이 아직 최소 마진을 남긴다(하나도 안 남거나, 못 찾은 뒤에 한도가 늘거나 기준이 바뀌었으면 다시 찾는다)."""
     if not mark or (mark.get("title"), mark.get("price")) != (main["title"], main["price"]):
         return None
     room = pair_room(look, main["price"], main["item_no"])
     picks = [p for p in mark.get("picks") or [] if main["floor"] <= p["price"] and gift_cost(look, main["item_no"], p["item_no"], p["price"]) <= room]
-    return dict(mark, picks=picks) if picks or not mark.get("picks") and main["cap"] <= mark.get("cap", main["cap"]) else None
+    return dict(mark, picks=picks) if picks or not mark.get("picks") and mark.get("rule") == PAIR_RULE and main["cap"] <= mark.get("cap", main["cap"]) else None
 
 
 def _pair_drop(conn, x_user, kind, item_no, gift_no):
@@ -240,7 +241,7 @@ def pairs_save():
             picks = [dict(c, name=_label(p.get("name"), 40), opt_count=_set_count(p.get("opt_count")) or 0) for p in (raw.get("picks") if isinstance(raw.get("picks"), list) else [])
                      for c in [_precise_cand(p)] if c and c["why"] and c["fit"] and c["item_no"] != main["item_no"]]
             picks.sort(key=lambda p: (-p["fit"], p["price"]))        # 어울림 먼저, 같으면 남는 돈이 많은 것(= 싼 추가 상품)
-            doc = {"title": main["title"], "price": main["price"], "cap": cap(main["price"], main["item_no"]), "seen": _set_count(raw.get("seen")) or 0, "queue_id": _int_or_none(raw.get("queue_id")), "picks": picks[:PAIR_KEEP], "at": now()}
+            doc = {"title": main["title"], "price": main["price"], "cap": cap(main["price"], main["item_no"]), "seen": _set_count(raw.get("seen")) or 0, "queue_id": _int_or_none(raw.get("queue_id")), "picks": picks[:PAIR_KEEP], "rule": PAIR_RULE, "at": now()}
             conn.execute("INSERT OR REPLACE INTO pair_marks(x_user, kind, item_no, doc, at) VALUES(?,?,?,?,?)", (x_user, kind, main["item_no"], json.dumps(doc, ensure_ascii=False), now()))
             saved.append(main["item_no"])
         return jsonify(ok=True, saved=saved)

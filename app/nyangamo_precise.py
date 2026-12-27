@@ -6,7 +6,7 @@ import hashlib
 
 PRECISE_PLAN = {"items": 3, "sets": 1}         # 상품 3개에 세트권 1장 — 바꿀 곳은 여기 하나
 PRECISE_LOCK = {"save": "", "market": ""}      # 까닭을 적으면 그 단계가 잠긴다 · 마켓 전송은 냥허브 스위치도 켜져 있어야 한다(precise_send_open)
-PRECISE_SUB_MIN = (300, 0.05)                  # 이보다 싼 추가 상품은 추천하지 않는다 — 같이 사는 것이 아니라 덤에 가깝다(원 · 메인 상품 값의 몫)
+PAIR_WON_MIN = 300                             # 원 — 이보다 싼 추가 상품은 고르지 않는다(기본·정밀 같이)
 PRECISE_PAIRS = 24                             # 화면에 보내는 추천 짝 수 — 추가 상품 후보까지 실어 응답 상한(192KB) 안
 PRECISE_PICS = 12                              # 크게 보기에 이어 붙이는 상세 사진 수
 PRECISE_BYTES = 110 * 1024                     # 추천 짝에 쓸 응답 크기 — 넘으면 뒤 짝부터 뺀다(만드는 상품까지 합쳐 192KB 안)
@@ -213,7 +213,7 @@ def _precise_won(look, doc):
 
 def _precise_worth(look, main, sub):
     """추천할 만한 짝인가 — 최소 마진이 남고 · 너무 싸지 않다."""
-    return max(PRECISE_SUB_MIN[0], main["price"] * PRECISE_SUB_MIN[1]) <= sub["price"] and _precise_fits(look, main, sub)
+    return PAIR_WON_MIN <= sub["price"] and _precise_fits(look, main, sub)
 
 
 def _precise_fits(look, main, sub):
