@@ -41,7 +41,7 @@ f=[].find.call(document.querySelectorAll('iframe'),function(x){return /\\/produc
 var A=function(q,p){return [].slice.call((p||D).querySelectorAll(q))},X=function(l){return l.map(function(e){return t(e.textContent)}).filter(Boolean)},Q='.modal-dialog,[role=dialog],[class*=layer_popup],[class*=popup_wrap]',
 o=A(Q,document).concat(A(Q)).filter(see),b=o.filter(function(m){return m.querySelector(K)}),p=o.filter(function(m){return b.indexOf(m)<0})[0];if(p)return J('popup',{why:t(p.innerText).slice(0,80)});
 var R=A(K+' tr'),M=!b[0]&&A('button').some(function(e){return see(e)&&/속성 더 입력하기/.test(e.innerText)}),s={},n=0,
-g=function(r,v){var x=A('select',r)[0],z=x&&x.selectize,c,w,L=A('label',r);if(!x&&A('input,textarea',r).some(function(e){return !/checkbox|radio|hidden/.test(e.type)}))return '직접 적는 칸';
+g=function(r,v){var x=A('select',r)[0],z=x&&x.selectize,c,w,L=A('label',r);var T=x?[]:A('input,textarea',r).filter(function(e){return !/checkbox|radio|hidden/.test(e.type)});if(T[0])return T.some(function(e){return t(e.value)===v})?'ok':T.some(function(e){return t(e.value)})?'이미 다른 값':'직접 적는 칸';
 if(x){c=z?Object.keys(z.options).map(function(k){var q=z.options[k];return t(q.text||q.attributeValueText||q.name)}):X(A('option',x));w=X(A('.selectize-input .item',r));if(!w[0]&&x.value)w=X([x.options[x.selectedIndex]])}
 else{c=X(L);w=X(L.filter(function(l){var i=l.querySelector('input');return i&&i.checked}))}
 return w.indexOf(v)>=0?'ok':!c[0]?'late':c.indexOf(v)<0?'목록에 없음':w[0]?'이미 다른 값':'pick'};
