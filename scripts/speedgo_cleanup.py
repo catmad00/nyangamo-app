@@ -345,11 +345,41 @@ def _only(sg: Cleaner, status: str, market: str, nos: list) -> tuple:
 OPTION_RE = re.compile(r"editCoupangItem\(\s*'?(\d+)'?\s*,\s*'([^']*)'")      # 쿠팡 «옵션정보수정» 링크 — 옵션 때문에 거절된 줄에만 붙는다
 
 
+ROW_RE = re.compile(r"""<input(?=[^>]*\bname=["']item\[\]["'])[^>]*?\bvalue=["'](\d+)["']""", re.I)
+GO_RE = re.compile(r"""\b(?:smartstoreGo\(\s*'([^']*)'\s*,|(?:coupangGoAction|elevenstGo|lotteonGo|iacGo|gmktGo)\()\s*'?([A-Z]{0,3}\d{5,})'?\s*\)""")
+LOG_PATH, LOG_CODE = "/popup_market/popup_logList.php", {"smartstore": "ss", "coupang": "cp", "elevenst": "es", "lotteon": "lo", "iac": "iac", "gmkt": "gmkt"}
+LOG_RE = re.compile(r"<p>\s*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[^<]*<span[^>]*>\s*실패\s*</span>\s*</p>\s*<div[^>]*>(.*?)</div>", re.S)
+LOG_MOST = 5                                                                 # 한 번에 까닭을 찾아볼 상품 수
+
+
+def market_ids(html: str) -> tuple:
+    """전송 목록 → ({상품번호: 마켓상품번호}, {상품번호: 스마트스토어 주소 이름}). 칸의 글에는 도매매 번호가 숨어 붙어 있어(12-27) 글이 아니라 상품을 여는 단추의 값에서 읽는다."""
+    ids, shops, cut = {}, {}, list(ROW_RE.finditer(html))
+    for m, after in zip(cut, [*cut[1:], None]):
+        go = GO_RE.search(html, m.end(), after.start() if after else len(html))
+        if go:
+            ids[m[1]] = go[2]
+            if go[1]:
+                shops[m[1]] = go[1].lower()
+    return ids, shops
+
+
+def why_failed(sg: Cleaner, market: str, no: str) -> str:
+    """전송로그에서 마지막 실패의 까닭(읽기만) — 목록에 «전송실패»라고만 있을 때. 못 읽으면 ''."""
+    try:
+        r = sg._get(sg.speedgo + LOG_PATH, params={"itemNo": no, "market": LOG_CODE[market]})
+        r.encoding = "utf-8"
+        rows = LOG_RE.findall(r.text) if r.status_code == 200 else []
+    except (SpeedgoError, OSError):
+        return ""
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", max(rows)[1])).split())[:200] if rows else ""
+
+
 def results(sg: Cleaner, market: str, nos: list) -> dict:
-    """이 상품들이 그 마켓에 올라갔나(읽기만) → {live 올라간 번호, failed 실패 줄만 있는 번호, notes {번호: 거절 글}, options {번호: 쿠팡 옵션 링크 값}, ids {번호: 마켓상품번호}}."""
+    """이 상품들이 그 마켓에 올라갔나(읽기만) → {live 올라간 번호, failed 실패 줄만 있는 번호, notes {번호: 거절 글}, options {번호: 쿠팡 옵션 링크 값}, ids {번호: 마켓상품번호}, shops {번호: 스마트스토어 주소 이름}}."""
     html, live = _only(sg, "SUCCESS", market, nos)
-    ids = {no: m[0] for no, cells in table_rows(html, "마켓상품번호") if (m := re.search(r"\d{5,}", cells["마켓상품번호"]))}
-    out = {"live": [n for n in nos if n in live], "failed": [], "notes": {}, "options": {}, "ids": ids}
+    ids, shops = market_ids(html)
+    out = {"live": [n for n in nos if n in live], "failed": [], "notes": {}, "options": {}, "ids": ids, "shops": shops}
     if len(out["live"]) == len(nos):
         return out
     html, bad = _only(sg, "ERROR", market, nos)
@@ -357,6 +387,8 @@ def results(sg: Cleaner, market: str, nos: list) -> dict:
     out["failed"] = [n for n in nos if n in bad and n not in live]
     out["notes"] = {n: note for n in out["failed"] if (note := re.sub(r"쿠팡옵션정보수정\s*>?", "", said.get(n, "")).strip())}
     out["options"] = {n: unescape(link) for n, link in OPTION_RE.findall(html) if n in out["failed"]}
+    for n in [n for n in out["failed"] if out["notes"].get(n, "전송실패") == "전송실패" and n not in out["options"]][:LOG_MOST]:
+        out["notes"][n] = why_failed(sg, market, n) or out["notes"].get(n, "")
     return out
 
 

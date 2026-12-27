@@ -3,7 +3,6 @@
 """정밀에서 하나를 만드는 법 — precise_run.py kit·start 가 그때 찍는다. 스크립트가 바뀌면 만드는 법도 여기서 같이 바꾼다."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -14,9 +13,9 @@ ANY_COLOR = False      # 추가 상품을 재고 있는 색으로 발주할 수 
 INTRO_FROM = (("base.jpg", "main.jpg"), ("photo-gift.jpg", "gift.jpg"))      # 대표이미지를 만들 때 둔 컷 → 배너에 쓸 이름
 
 WRITE = {      # 글로 적는 것 — 규칙의 정본은 지침이고, 여기는 파일 모양과 자료에서 어디를 보는지만
-    "naming": '{"name","tags","pool"} 한 건. 지침 §1~§3 대로 메인 상품만 보고 짓는다. 네이버 검색(msearch 한 화면)은 상품당 한 번, naver_shop_parse.py 로 pool 을 만든다. 막히면 §0 «검색이 막힘».',
+    "naming": '{"name","tags","pool"} 한 건. 지침 §1~§3 대로 메인 상품만 보고 짓는다. 네이버 검색은 상품당 한 번: 아래 search 명령이 주소와 JS 를 찍고, 답을 넣으면 금칙어를 뺀 태그 풀과 카테고리를 준다 — pool 은 적지 않아도 된다. 막히면 §0 «검색이 막힘».',
     "attrs": '[{"market","name","value","from"}] — smartstore 와 coupang 을 같이. 위 글(옵션·상품정보)과 시트의 글자에 적힌 것만, from 은 본 곳(상품정보 · 상세 7번). 치수와 소재는 흐리면 raw 를 열어 한 글자씩 본다. 옵션마다 다른 값은 뺀다.',
-    "extra": '메인 상품 시트의 조각 번호 네다섯 개 [3,7,{"pic":9,"crop":[0,0,1,0.8]}] — 상품만 보이는 사진으로. 글자·연락처·다른 상품은 crop([왼쪽,위,오른쪽,아래] 0~1)으로 빼고, 못 빼면 다른 번호. 크기와 정사각은 명령이 맞추고 작은 것은 뺀다(그래서 하나 더 적는다).',
+    "extra": '메인 상품 시트의 조각 번호 네다섯 개 [3,7,{"pic":9,"crop":[0,0,1,0.8]}] — 상품만 보이는 사진으로. 글자·연락처·다른 상품은 crop([왼쪽,위,오른쪽,아래] 0~1)으로 빼고, 못 빼면 다른 번호. 크기와 정사각은 명령이 맞춘다. 작거나 길쭉한 조각은 아래에 미리 뺐다.',
 }
 
 CIRCLE = """만드는 법(사은품으로 붙이기) — 메인 상품은 기본 모드처럼 문구 없는 새 대표이미지, 그 위에 추가 상품 하나.
@@ -42,28 +41,6 @@ SHORTS = """만드는 법 — 색·글꼴·목소리는 look.json 에 있다(고
 INTRO = """만드는 법 — 상세 맨 위에 붙일 배너 한 장(본품 + 사은품). 공급사 상세가 바로 아래 있으니 다른 글이나 사진은 더하지 않는다. 폴더에 앞서 만든 컷: {have}. 없는 것만 글자 없는 사진으로 잘라 둔다.
 1. {path}/intro.json — 모양은 make_set_intro.py 맨 위 설명. title 은 상품을 사야 할 까닭 1~2줄, 상세에 적힌 것만(후기·순위·없는 수치는 쓰지 않는다).{note}
 2. python3 scripts/make_set_intro.py --dir {path} → intro.jpg 를 열어 글자가 잘리지 않았는지 · 상세에 없는 말이 없는지 · 사진 가장자리에 띠가 없고 물건이 잘리지 않았는지 본 뒤 put(다시는 두 번까지)."""
-
-ATTR_JS = """(async function(ID,CODE,WANT){
-var H={Accept:'application/json','Content-Type':'application/json'},ask=async function(u,b){var r=await fetch(u,{method:b?'POST':'GET',credentials:'include',headers:H,body:b?JSON.stringify(b):undefined});
-if(r.status===401||r.status===403)throw Error('LOGIN');if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
-try{if(location.hostname!=='sell.smartstore.naver.com')throw Error('PAGE');
-var s=await ask('/api/products/list/search',{searchKeywordType:'CHANNEL_PRODUCT_NO',searchKeyword:ID,productName:'',modelName:'',manufacturerName:'',brandName:'',searchDynamicPricingType:'ALL',searchPeriodType:'PROD_REG_DAY',deliveryAttributeType:'',productKindType:'',etcCondition:'',subscriptionType:'',logisticsCompanyNo:'',deliveryCompanyId:'',useDeliveryCompany:true,evaluateSkuStatusType:'',dynamicPricingAvailabilityType:null,unitPriceObligationType:null,useSizeType:'',groupProductSearchType:'',searchOrderType:'REG_DATE',productStatusTypes:[],channelServiceTypes:['STOREFARM','WINDOW'],page:0,size:10,sort:[]});
-var row=(s.content||[]).find(function(r){return String(r.storefarmChannelProductNo)===ID});if(!row)throw Error('NOT_FOUND');
-var p=(await ask('/api/products/'+row.id)).product,d=p.detailAttribute||{},code=String((d.sellerCodeInfo||{}).sellerManagementCode||''),on={};
-(d.productAttributes||[]).forEach(function(a){var v=a.attributeValue||(a.id&&a.id.attributeValueId)||a;(on[v.attributeSeq]=on[v.attributeSeq]||[]).push(String(v.attributeValueSeq))});
-var defs=WANT.length?await ask('/api/category-attribute/attribute-group?leafCategoryId='+p.category.id):[],t=function(v){return String(v==null?'':v).trim()},put=[],skip=[],pick=[];
-if(WANT.length&&!(Array.isArray(defs)&&defs.some(function(x){return x&&x.attribute&&t(x.attribute.attributeName)&&Array.isArray(x.attribute.attributeValues)})))throw Error('SHAPE');
-WANT.forEach(function(w){var a=(defs.find(function(x){return x&&x.attribute&&t(x.attribute.attributeName)===w[0]})||{}).attribute;if(!a)return skip.push([w[0],'목록에 없음']);
-var v=(a.attributeValues||[]).find(function(x){return t(x.attributeValueText)===w[1]&&x.valid!==false}),one=(a.attributeValues||[])[0]||{},had=on[a.attributeSeq||one.attributeSeq||(a.id&&a.id.attributeSeq)||a.id]||[];
-if(!v)skip.push([w[0],'목록에 없음']);else if(had.indexOf(String(v.attributeValueSeq))>=0)put.push(w[0]);else if(had.length)skip.push([w[0],'이미 다른 값']);else pick.push(w)});
-return {ok:true,mine:code===CODE||code.indexOf(CODE+'||')===0,code:code,name:p.name,edit:'https://sell.smartstore.naver.com/#/products/edit/'+row.id,pick:pick,told:(put.length?'--attrs "'+put.join(',')+'"':'')+skip.concat(pick.map(function(w){return [w[0],'넣지 못함']})).map(function(w){return ' --skip "'+w[0]+'='+w[1]+'"'}).join('')}
-}catch(e){return {ok:false,why:String(e.message||e)}}})(%s)"""
-
-
-def attr_js(shop, no, rows) -> str:
-    """스마트스토어센터에서 상품 하나를 읽는 JS(읽기만) — 고를 수 있는 값과 이미 고른 값을 한 번에 견주어, 넣을 것(pick)과 적을 것(told)을 준다."""
-    return ATTR_JS % ",".join(json.dumps(v, ensure_ascii=False) for v in (str(shop), str(no), [[r["name"], r["value"]] for r in rows]))
-
 
 def big(url):
     """도매매 사진 주소를 큰 원본(760px)으로 — 목록용 330px 을 키우면 흐리다."""

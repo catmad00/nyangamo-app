@@ -24,6 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import goods_page as gp
 import nyangamo_set as ns
+from speedgo_check import on_sale
+from speedgo_mybox_delete import SpeedgoError
 from nyangamo_set import Halt, app_call, read_json, write_json
 
 ME = "python3 scripts/pair_find.py"
@@ -91,9 +93,10 @@ def brief(title: str, size: int = BRIEF) -> str:
 
 
 class Finder:
-    def __init__(self, app=app_call, root=None, clock=time.time, photo=None, goods=None):
+    def __init__(self, app=app_call, root=None, clock=time.time, photo=None, goods=None, live=None):
         self.app, self.root, self.clock = app, root or os.path.join(ns.ROOT, "pairs"), clock
         self.photo, self.goods = photo, goods or gp.gather
+        self.live = live or on_sale                      # 이미 판매 중인 번호 — 정밀 메인 상품에서 뺀다
         os.makedirs(self.root, exist_ok=True)
 
     def path(self, name):
@@ -163,12 +166,28 @@ class Finder:
             if left:
                 room.append((rows - len(left), len(room), left))
         room = sorted(room)[:most]
-        while len(picked) < want and any(left for *_, left in room):
-            for *_, left in room:
-                if left and len(picked) < want:
-                    picked.append(left.pop(0))
+        for turn in range(3):                            # 이미 팔고 있는 상품을 빼고 모자란 만큼 다시 채운다
+            fresh = []
+            while len(picked) + len(fresh) < want and any(left for *_, left in room):
+                for *_, left in room:
+                    if left and len(picked) + len(fresh) < want:
+                        fresh.append(left.pop(0))
+            sold = self.sold([m["item_no"] for m in fresh])
+            picked += [m for m in fresh if m["item_no"] not in sold]
+            if not sold:
+                break
         names = {s["queue_id"]: s for s in shops}
         return [dict(m, supplier_id=names[m["queue_id"]]["supplier_id"], supplier_name=names[m["queue_id"]]["supplier_name"]) for m in picked]
+
+    def sold(self, nos):
+        """이미 어느 마켓에든 올라가 있는 번호. 못 읽으면 빈 것으로 두고 간다 — 만들기 직전과 보내기 직전에 또 본다."""
+        try:
+            got = self.live(nos) if nos else {}
+        except (SpeedgoError, ValueError, OSError):
+            return set()
+        if got:
+            print("이미 판매 중이라 뺀 메인 상품: %s" % " ".join(got))
+        return set(got)
 
     def one_main(self, no):
         """회원이 정밀모드에서 직접 고른 메인 상품 하나."""

@@ -33,6 +33,7 @@ from speedgo_cleanup import SEND_LIST_PATH, Cleaner, _ItemGoForm, results  # noq
 from speedgo_mybox_delete import EXIT_AUTH, EXIT_NETWORK, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE, SpeedgoError, account_key, looks_logged_out  # noqa: E402
 
 EXIT_DONE = 10
+VALUE_SAID = "허용되지 않는 구매옵션"            # 옵션 이름이 겹친 거절과 달리 고치는 칸이 생기지 않는다
 POPUP = "/popup_market/popup_editCoupangItem.php"
 ONCE = 86400
 NAME_RE = re.compile(r"\[(\d+(?:_\d+)*)\]\s*</span>\s*([^<]+)")
@@ -211,7 +212,9 @@ def fix(sg: Cleaner, no: str, count: int, apply: bool, own=None) -> tuple:
     if tried(no):
         return EXIT_DONE, "오늘 이미 한 번 채웠습니다 — 되풀이하지 않습니다. 재전송을 눌렀으면 그 결과를, 누르지 않았거나 모르겠으면 거절된 그대로 적으세요."
     if no not in state["options"]:
-        return EXIT_PARTIAL, "옵션 때문에 거절된 줄이 아닙니다(«쿠팡옵션정보수정» 링크 없음) — 거절된 그대로 적으세요."
+        why = state["notes"].get(no, "")
+        return EXIT_PARTIAL, ("쿠팡이 이 카테고리에서 옵션 값을 받지 않았습니다: %s\n  고치는 칸(«쿠팡옵션정보수정» 링크)이 없는 거절이라 이 명령으로 채울 수 없습니다. 값을 바꿔 가며 다시 보내지 말고 이 까닭 그대로 적으세요 — 회원에게는 «쿠팡은 이 까닭으로 빠졌고, 올라간 다른 마켓은 그대로 팔립니다»." % why
+                              if VALUE_SAID in why else "옵션 때문에 거절된 줄이 아닙니다(«쿠팡옵션정보수정» 링크 없음)%s — 거절된 그대로 적으세요." % (": " + why if why else ""))
     params = {"itemNo": no, "errorDetail": state["options"][no]}
     try:
         fields, rows = read_popup(_popup(sg, params))

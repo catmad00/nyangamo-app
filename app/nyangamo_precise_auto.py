@@ -171,7 +171,7 @@ def _auto_stop(conn, x_user, a, why):
 
 @app.post("/api/precise/auto")
 def precise_auto_step():
-    """피클만. {begin:true, lots?} 예약 시각 — 오늘 것을 연다(lots = 이번에는 이만큼만) · {} 다음 할 일 · {hold, why} 이 상품은 보내지 않고 보류 · {stop: 까닭} 그만둔다.
+    """피클만. {begin:true, lots?} 예약 시각 — 오늘 것을 연다(lots = 이번에는 이만큼만) · {} 다음 할 일 · {hold, why} 이 상품은 보내지 않고 보류 · {live:[번호]} 스피드고에 이미 있는 메인 상품은 하루 동안 고르지 않는다 · {stop: 까닭} 그만둔다.
     → {act: todo(만들던 것 이어서) · scan(짝 찾기) · rest(세트 사이 쉬는 중 — next_at 까지) · make(고른 짝 만들기) · done · ''(도는 예약 없음), auto}"""
     def write(conn, x_user, via_token, data):
         if not via_token:
@@ -213,6 +213,9 @@ def precise_auto_step():
             if d["photo"]["state"] == "ok":
                 d["photo"]["state"] = "ready"              # 확인 단계로 되돌린다
             _precise_put(conn, x_user, d)
+        for d in _precise_docs(conn, x_user) if isinstance(data.get("live"), list) else []:      # 스피드고에 이미 올라가 있는 메인 상품 — 세트권을 쓰기 전에 뺀다
+            if d["item_no"] in {_item_no(n) for n in data["live"][:200]} and not d["go"]:
+                _precise_put(conn, x_user, dict(d, booked=False, cant=now()))
         if not a or a["state"] != "run":
             return answer("")
         biz, why = send_biz(conn, x_user)

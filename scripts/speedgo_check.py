@@ -104,6 +104,23 @@ def ask(sg: Cleaner, nos: list, control: str = "", workers: int = WORKERS) -> di
     return {"asked": nos, "complete": not failed, "control_ok": seen, "rows": rows, "failed": failed}
 
 
+class Found(dict):
+    whole = True                                     # 모든 마켓을 다 읽었나 — 아니면 «없음»을 믿고 적어 두지 않는다
+
+
+def on_sale(nos) -> Found:
+    """이 번호들 가운데 스피드고 전송 목록에 이미 있는 것 {번호: [마켓]} (읽기만, 20개 5~9초). 판매중지·품절도 목록에 남아 있으면 있는 것이다. 정밀이 세트권을 쓰기 전에 묻는다."""
+    sg = Cleaner(delay=DELAY, deadline=Deadline(60))
+    sg.ensure_login()
+    sg.require_own()
+    got = ask(sg, nos)
+    if got["failed"] and not got["rows"]:
+        raise SpeedgoError(EXIT_NETWORK, "전송 목록을 읽지 못함")
+    out = Found((r["no"], r["markets"]) for r in got["rows"])
+    out.whole = got["complete"]
+    return out
+
+
 def open_speedgo(account: str, deadline: Deadline, **kw) -> Cleaner:
     """지금 사업자의 도매매 아이디로 로그인된 스피드고 — 다른 계정이면 요청하기 전에 멈춘다."""
     if not account:
