@@ -34,6 +34,22 @@ def _clean(text) -> str:
     return re.sub(r"[^\x21-\x7e]", "", str(text or ""))
 
 
+def one_line(js: str) -> str:
+    """찍을 JS 한 줄 — 피클은 글로 옮겨 적는다. 줄이 나뉘거나 백슬래시가 있으면 옮기다 깨져 코드를 다시 읽는다(0.1.24 에서 여섯 번).
+    그래서 우리 JS 는 정규식에도 백슬래시를 쓰지 않는다: 빈칸 = [^!-~¡-￮] · 점 = [.] · 빗금 = [/]. test_browser_js.py 가 지킨다."""
+    return " ".join(js.split("\n"))
+
+
+def lit(value) -> str:
+    """값 → JS 에 넣을 글. 큰따옴표가 든 글(15")은 작은따옴표로 감싸 백슬래시를 만들지 않는다."""
+    if isinstance(value, dict):
+        return "{%s}" % ",".join("%s:%s" % (lit(k), lit(v)) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return "[%s]" % ",".join(map(lit, value))
+    out = json.dumps(value, ensure_ascii=False)
+    return "'%s'" % value if isinstance(value, str) and '"' in value and not re.search(r"['\\\x00-\x1f]", value) else out
+
+
 def digest(nonce: str, text: str) -> str:
     """브라우저의 H 와 같은 셈(cyrb53) — 전송 창 안에서 기다림 없이 끝나야 해서 crypto.subtle 을 쓰지 않는다."""
     a, b, mask = 0xDEADBEEF, 0x41C6CE57, 0xFFFFFFFF
@@ -57,12 +73,12 @@ return ('0000000'+(b>>>0).toString(16)).slice(-8)+('0000000'+(a>>>0).toString(16
 
 def read_js(nonce: str) -> str:
     """PAGES 의 두 화면에서 하나씩 돌린다(같은 JS) — 화면에 이미 있는 것만 읽어 «id.표.셈값» 이나 «shop.표.셈값» 을 준다. 못 읽으면 빈 글. 원문은 내보내지 않는다."""
-    return """(function(N,S){var c=function(t){return String(t||'').replace(/[^\\x21-\\x7e]/g,'')},%s,
-b=document.body?document.body.textContent:'',m=/gettingMemberInfo\\s*\\(\\s*(\\{[\\s\\S]*\\})\\s*\\)/.exec(b),v;
+    return one_line("""(function(N,S){var c=function(t){return String(t||'').replace(/[^!-~]/g,'')},%s,
+b=document.body?document.body.textContent:'',m=/gettingMemberInfo[^!-￮]*[(][^!-￮]*([{][^]*[}])[^!-￮]*[)]/.exec(b),v;
 if(m){try{m=JSON.parse(m[1])}catch(e){return ''}return m.logged&&c(m.id)?'id.'+N.slice(0,8)+'.'+H(c(m.id).toLowerCase()):''}
 if(b.indexOf('로그인후 이용하세요')>=0)return '';
 v=S.map(function(n){var e=document.querySelector('input[name="'+n+'"]');return e?c(e.getAttribute('value')):''});
-return v.join('')?'shop.'+N.slice(0,8)+'.'+H(v.join('|')):''})(%s,%s)""" % (HASH_JS, json.dumps(nonce), json.dumps(SLOTS))
+return v.join('')?'shop.'+N.slice(0,8)+'.'+H(v.join('|')):''})(%s,%s)""" % (HASH_JS, lit(nonce), lit(SLOTS)))
 
 
 def steps(nonce: str) -> str:

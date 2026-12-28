@@ -12,8 +12,6 @@
 """
 from __future__ import annotations
 
-import json
-
 import speedgo_who as who
 
 LOGIN = "https://accounts.commerce.naver.com/login?url=https%3A%2F%2Fsell.smartstore.naver.com%2F%23%2Flogin-callback"
@@ -23,21 +21,21 @@ WING_EDIT = WING + "tenants/seller-web/vendor-inventory/modify?vendorInventoryId
 CENTER = "https://sell.smartstore.naver.com"
 HOME = CENTER + "/#/home/dashboard"
 STATES = ("ok", "login", "cert", "other", "later")      # later = 판매자 번호로만 알 수 있어 상품을 넣기 전에 본다
-SHOPS = """shops=[].map.call(document.querySelectorAll('a[href]'),function(e){var m=/^https:\\/\\/(?:m\\.)?(?:smartstore|brand)\\.naver\\.com\\/([\\w.-]+)\\/?$/.exec(e.href);return m?m[1].toLowerCase():''}).filter(function(v,i,a){return v&&a.indexOf(v)===i})"""
+SHOPS = """shops=[].map.call(document.querySelectorAll('a[href]'),function(e){var m=/^https:[/][/](?:m[.])?(?:smartstore|brand)[.]naver[.]com[/]([A-Za-z0-9_.-]+)[/]?$/.exec(e.href);return m?m[1].toLowerCase():''}).filter(function(v,i,a){return v&&a.indexOf(v)===i})"""
 
 STORE_JS = """(function(C){var N=C.nonce,%s,%s;
-return JSON.stringify({state:location.hostname!=='sell.smartstore.naver.com'||/^\\/home\\/?$/.test(location.pathname)?'login':shops.length!==1?'wait':!C.slug?'later':H(shops[0])===C.slug?'ok':'other'})})(%%s)""" % (who.HASH_JS, SHOPS)
+return JSON.stringify({state:location.hostname!=='sell.smartstore.naver.com'||/^[/]home[/]?$/.test(location.pathname)?'login':shops.length!==1?'wait':!C.slug?'later':H(shops[0])===C.slug?'ok':'other'})})(%%s)""" % (who.HASH_JS, SHOPS)
 
 PRODUCT_JS = """(function(C){var N=C.nonce,%s,j=null,end=function(s,o){return JSON.stringify(Object.assign({state:s},o))};
-try{j=JSON.parse(document.body.textContent)}catch(e){return end(/(^|\\.)accounts\\./.test(location.hostname)||/\\/home/.test(location.pathname)?'login':'stop',{why:'상품 정보 화면이 아님'})}
+try{j=JSON.parse(document.body.textContent)}catch(e){return end(/(^|[.])accounts[.]/.test(location.hostname)||/[/]home/.test(location.pathname)?'login':'stop',{why:'상품 정보 화면이 아님'})}
 var c=j.singleChannelProduct,a=j.simpleAccountInfo||{},p=(c||{}).product||{};if(!c||!c.productNo)return end(/AUTH|LOGIN|SESSION/i.test(String(j.code))?'login':'stop',{why:'이 스토어에 그 상품번호가 없음'});
-var own=(a.ownerChannelInfoList||[]).map(function(x){return String(x.fullUrl||x.url||'').replace(/\\/+$/,'').split('/').pop().toLowerCase()});
+var own=(a.ownerChannelInfoList||[]).map(function(x){return String(x.fullUrl||x.url||'').replace(/[/]+$/,'').split('/').pop().toLowerCase()});
 if(C.slug?own.map(H).indexOf(C.slug)<0:C.ids.indexOf(H(String(a.accountId)))<0)return end('other');
 var code=String(((p.detailAttribute||{}).sellerCodeInfo||{}).sellerManagementCode||'');if(code!==C.no&&code.indexOf(C.no+'||')!==0)return end('stop',{why:'다른 상품임(판매자상품코드 '+code.slice(0,20)+')'});
 return end('ok',{edit:'%s/#/products/edit/'+c.productNo,film:!!((c.videos||[]).length||c.videoRegisterYn||(p.videos||[]).length||p.videoRegisterYn)})})(%%s)""" % (who.HASH_JS, CENTER)
 
-FORM_JS = """(function(W){var t=function(v){return String(v==null?'':v).replace(/\\s+/g,' ').trim()},see=function(e){return e.getClientRects().length},J=function(s,o){return JSON.stringify(Object.assign({state:s},o))},K='ncp-product-attribute-table',
-f=[].find.call(document.querySelectorAll('iframe'),function(x){return /\\/products\\/edit\\//.test(x.src)}),D=f&&f.contentDocument;if(!D||!D.body)return J('wait');
+FORM_JS = """(function(W){var t=function(v){return String(v==null?'':v).replace(/[^!-~¡-￮]+/g,' ').trim()},see=function(e){return e.getClientRects().length},J=function(s,o){return JSON.stringify(Object.assign({state:s},o))},K='ncp-product-attribute-table',
+f=[].find.call(document.querySelectorAll('iframe'),function(x){return /[/]products[/]edit[/]/.test(x.src)}),D=f&&f.contentDocument;if(!D||!D.body)return J('wait');
 var A=function(q,p){return [].slice.call((p||D).querySelectorAll(q))},X=function(l){return l.map(function(e){return t(e.textContent)}).filter(Boolean)},Q='.modal-dialog,[role=dialog],[class*=layer_popup],[class*=popup_wrap]',
 o=A(Q,document).concat(A(Q)).filter(see),b=o.filter(function(m){return m.querySelector(K)}),p=o.filter(function(m){return b.indexOf(m)<0})[0];if(p)return J('popup',{why:t(p.innerText).slice(0,80)});
 if(W[0]&&A('*').some(function(e){return !e.children.length&&/입력할 상품속성이 없습니다/.test(e.textContent)&&see(e)})){var z={};W.forEach(function(w){z[w[0]]='이 카테고리에는 속성 칸이 없음'});return J('ready',{s:z,box:!!b[0],fold:false})}
@@ -51,12 +49,12 @@ s[w[0]]=['ok','late','pick','이미 다른 값','목록에 없음','직접 적�
 var is=function(k){return Object.keys(s).some(function(n){return s[n]===k})};
 return is('late')||W[0]&&!R[0]&&!M?J('wait'):J(is('pick')?'pick':is('lack')&&M?'more':'ready',{s:s,box:!!b[0],fold:is('lack')&&M})})(%s)"""
 
-WING_JS = """(function(C){var N=C.nonce,%s,c=(document.documentElement.outerHTML.match(/\\bA0\\d{7}\\b/g)||[]).filter(function(v,i,a){return a.indexOf(v)===i});
-return JSON.stringify({state:!/^wing\\./.test(location.hostname)?'login':!c[0]?'unread':c.some(function(v){return C.ids.indexOf(H(v))>=0})?'ok':'other'})})(%%s)""" % who.HASH_JS
+WING_JS = """(function(C){var N=C.nonce,%s,c=(document.documentElement.outerHTML.match(/(?:^|[^A-Za-z0-9_])A0[0-9]{7}(?![A-Za-z0-9_])/g)||[]).map(function(v){return v.slice(-9)}).filter(function(v,i,a){return a.indexOf(v)===i});
+return JSON.stringify({state:!/^wing[.]/.test(location.hostname)?'login':!c[0]?'unread':c.some(function(v){return C.ids.indexOf(H(v))>=0})?'ok':'other'})})(%%s)""" % who.HASH_JS
 
 
 def _fill(js: str, want) -> str:
-    return js.replace("%s", json.dumps(want, ensure_ascii=False))
+    return who.one_line(js.replace("%s", who.lit(want)))
 
 
 def product_url(shop: str) -> str:

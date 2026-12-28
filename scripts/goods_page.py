@@ -160,6 +160,7 @@ def gather(no: str, root: str | None = None, get=None, clock=time.time) -> dict:
     for name in ("pics", "raw"):
         os.makedirs(os.path.join(part, name))
     pieces, lost = ms.pieces(got["pics"])
+    pieces = [ms.trimmed(im) if min(im.size) > 60 else im for im in pieces]      # 가장자리 띠는 번호 시트를 만들기 전에 — 시트에서 본 그대로 쇼츠와 추가 이미지에 나간다
     for n, im in enumerate(pieces, 1):
         im.save(os.path.join(part, "raw", "%d.jpg" % n), quality=93)
         ms.square(im).save(os.path.join(part, "pics", "%d.jpg" % n), quality=92)

@@ -12,14 +12,15 @@ import re
 
 import coupang_options as cop
 from smartstore_fill import CENTER
+from speedgo_who import one_line
 
 URL = CENTER + "/api/category-attribute/attribute-group?leafCategoryId=%s"
 NO_BOX = "이 카테고리에는 속성 칸이 없음"
 SHOWN = 14                     # 한 칸에서 AI 에게 보일 값의 수 — 넘으면 «외 n» 으로 알리고, 적은 값은 전체와 견준다
 
 # 피클이 답을 손으로 옮겨 적는다 — 이름·고르는 방식·값만, 4천 자 안쪽으로 줄이고 뺀 수를 같이 준다
-JS = """(function(){var j,c=new URLSearchParams(location.search).get('leafCategoryId')||'',end=function(s){return JSON.stringify({c:c,state:s})},t=function(v){return String(v==null?'':v).replace(/\\s+/g,' ').trim()};
-if(!/^sell\\.smartstore\\./.test(location.hostname))return end('login');
+JS = one_line("""(function(){var j,c=new URLSearchParams(location.search).get('leafCategoryId')||'',end=function(s){return JSON.stringify({c:c,state:s})},t=function(v){return String(v==null?'':v).replace(/[^!-~¡-￮]+/g,' ').trim()};
+if(!/^sell[.]smartstore[.]/.test(location.hostname))return end('login');
 try{j=JSON.parse(document.body.textContent)}catch(e){return end('login')}
 if(!Array.isArray(j))return j&&j.productAttributeUsable===false?JSON.stringify({c:c,a:[]}):end(/AUTH|LOGIN|SESSION/i.test(String((j||{}).code))?'login':'stop');
 var by=function(x,y){return (+x.exposureOrder||0)-(+y.exposureOrder||0)},K={SINGLE_SELECT:'one',MULTI_SELECT:'many',RANGE:'range'},
@@ -27,7 +28,7 @@ L=j.filter(function(d){return d&&d.attribute&&K[d.attribute.attributeClassificat
 if(j.length&&!L.length)return j.every(function(d){return d&&(d.productAttributeUsable===false||(d.attribute||{}).productAttributeUsable===false)})?JSON.stringify({c:c,a:[]}):end('stop');
 var cut=function(n){return JSON.stringify({c:c,a:L.map(function(d){var v=(d.attribute.attributeValues||[]).filter(function(x){return x&&x.valid!==false&&x.attributeValueText}).sort(by).map(function(x){return t(x.attributeValueText).slice(0,40)});
 return [t(d.attribute.attributeName),K[d.attribute.attributeClassificationType],v.slice(0,n),Math.max(0,v.length-n)]})})};
-var n=60,s=cut(n);while(s.length>4000&&n>5){n-=5;s=cut(n)}return s})()"""
+var n=60,s=cut(n);while(s.length>4000&&n>5){n-=5;s=cut(n)}return s})()""")
 
 
 def read(line: str) -> tuple:

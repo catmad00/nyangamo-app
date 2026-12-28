@@ -406,7 +406,7 @@ def run_add(supplier: str, call=app_call) -> int:
 
 
 BOOK_SAY = {"basic": "냥아모 남은 세트 이어서 돌려 줘 — scripts/nyangamo_set.py start --scheduled 로 시작하고 출력대로",
-            "precise": "냥아모 정밀 예약 — scripts/precise_run.py auto 로 시작하고 출력대로"}
+            "precise": "냥아모 정밀 예약 — scripts/precise_run.py brief --begin 출력대로"}
 
 
 def run_booking(args, call=app_call) -> int:
@@ -432,7 +432,7 @@ def run_booking(args, call=app_call) -> int:
     if not want:
         show("예약 맞추기", ["피클 예약을 새로 만들지 않는다."], "앱에 켜진 예약이 없어요. 앱의 «오늘 작업»에서 예약을 켜 주세요.", again=False)
         return EXIT_OK
-    show("예약 맞추기", ["피클에 이미 있는 예약을 먼저 본다. 할 말이 아래와 같은 일을 시키는 것(`nyangamo_set.py start` · `precise_run.py auto`)이 있으면 시각만 고친다. 같은 것이 둘이면 하나만 남긴다.",
+    show("예약 맞추기", ["피클에 이미 있는 예약을 먼저 본다. 할 말이 아래와 같은 일을 시키는 것(`nyangamo_set.py start` · `precise_run.py auto` 나 `brief`)이 있으면 시각과 할 말을 아래대로 고친다. 같은 것이 둘이면 하나만 남긴다.",
                         *(f"{names[k]}: 매일 {at}(한국 시각)에 되풀이 — 할 말 «{BOOK_SAY[k]}»." for k, at in want.items()),
                         "예약 목록을 다시 읽어 시각과 할 말이 맞는 것을 본 뒤에만 알린다: `" + ME + " booking done " + " ".join(f"--{k} {at}" for k, at in want.items()) + "`. 보지 않고 알리지 않는다.",
                         "만들지 못했으면 `" + ME + " booking fail \"까닭 한 줄\"`."], "", again=False)

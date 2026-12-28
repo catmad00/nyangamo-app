@@ -46,6 +46,12 @@ COLOR_RE = re.compile(r"블랙|화이트|그레이|네이비|베이지|브라운
 QTY_RE = re.compile(r"(\d+)\s*(개입|개|입|P|박스|세트)(?![가-힣A-Za-z])", re.I)
 QTY_UNIT = {"개입": "개", "입": "개", "P": "개"}
 NUM_RE = re.compile(r"\d+\s*(?:개(?!월)|입|매|장(?![가-힣])|켤레|족|쌍|팩|롤|봉|병|캔|포(?![가-힣])|자루|묶음|박스|세트|pcs|P(?![A-Za-z0-9]))", re.I)      # 개수로 보이는 글 — QTY_RE 가 못 읽는 꼴(5개입·10매)이면 하나로 치지 않고 묻는다
+MEASURE_RE = re.compile(r"(?<![\w.,])(\d+(?:\.\d+)?)(ml|cc|l|kg|mg|g)(?![A-Za-z0-9])", re.I)      # 숫자에 붙은 단위만 — «13L»은 사이즈가 아니라 용량이다(12-28 13L(블랙)). 대문자 G 는 무게로 읽지 않는다(5G)
+PIECES_RE = re.compile(r"(?:[x*×]\s*)?(\d+)\s*(?:개입|개|입|매|장|팩|세트|P)(?![가-힣A-Za-z0-9])", re.I)
+FILLER_RE = re.compile(r"리뉴얼|신형|구형|신상(?:품)?|new|색상|컬러|colou?r", re.I)      # 값을 바꾸지 않는 말
+SHADE_RE = re.compile(r"(?:연|진|다크|라이트|딥|소프트)?\s*(?:%s)(?:색|칼라|컬러)?" % COLOR_RE.pattern, re.I)
+CUT_RE = re.compile(r"[/,|·()\[\]]")
+ASIDE_RE = re.compile(r"([^()\[\]/]+?)\s*[(\[]([^()\[\]/]+)[)\]]")
 
 
 class No(Exception):
@@ -88,8 +94,32 @@ def _color(part: str) -> str:
     return inside[0] if len(inside) == 1 else part
 
 
+def measured(name: str) -> dict:
+    """옵션 이름의 용량·무게 → {kind: 용량·중량, value, pieces, color}. 숫자와 말이 모두 설명될 때만 — 하나라도 모르면 빈 것(쿠팡 창구의 가르기 표와 같은 기준)."""
+    found = MEASURE_RE.findall(name)
+    if len(found) != 1 or found[0][1] == "G" or re.search(r"\d,\d{3}", name):
+        return {}
+    rest = MEASURE_RE.sub(" / ", name)
+    pieces = PIECES_RE.findall(rest)
+    words = [w.strip() for w in CUT_RE.split(FILLER_RE.sub(" ", PIECES_RE.sub(" / ", rest))) if w.strip()]
+    if len(pieces) > 1 or len(words) > 1 or not all(SHADE_RE.fullmatch(w) for w in words):
+        return {}
+    number, unit = found[0]
+    return {"kind": "용량" if unit.lower() in ("ml", "cc", "l") else "중량", "value": number + ("L" if unit in "lL" else unit.lower()), "pieces": int(pieces[0]) if pieces else 1, **({"color": words[0]} if words else {})}
+
+
+def only_colors(names: list) -> bool:
+    """옵션이 색만 다른가 — 그럴 때만 자료의 한 값을 모든 옵션에 쓸 수 있다."""
+    return all(SHADE_RE.fullmatch(n.strip()) for n in names)
+
+
 def split_name(name: str) -> dict:
     """옵션 이름 → {size, color}. 어느 쪽인지 확실하지 않은 것은 넣지 않는다."""
+    if (got := measured(name)):                     # 숫자+L 을 사이즈 칸에 적는 것은 용량 칸이 없을 때뿐이다(_value)
+        return {**({"size": got["value"]} if got["value"].endswith("L") and got["pieces"] == 1 else {}), **({"color": got["color"]} if "color" in got else {})}
+    aside = ASIDE_RE.fullmatch(name.strip())        # «화이트 [M]» · «XL(블랙)» — 하나는 사이즈, 하나는 색일 때만 가른다
+    if aside and any(SIZE_RE.match(a) and SHADE_RE.fullmatch(b) for a, b in (aside.groups(), aside.groups()[::-1])):
+        name = "/".join(aside.groups())
     parts = [p.strip() for p in name.split("/") if p.strip()]
     sizes, rest = [p for p in parts if SIZE_RE.match(p)], [p for p in parts if not SIZE_RE.match(p)]
     out = {}
@@ -130,10 +160,11 @@ def _fit(cell: dict, value: str) -> tuple:
     if cell["units"]:
         m = re.fullmatch(r"(\d[\d,]*(?:\.\d+)?)\s*(\D*)", value)
         unit = (m[2].strip() or (cell["units"][0] if len(cell["units"]) == 1 else "")) if m else ""
-        unit = unit if unit in cell["units"] else QTY_UNIT.get(unit.upper(), "")
+        unit = unit if unit in cell["units"] else QTY_UNIT.get(unit.upper(), "") or next((u for u in cell["units"] if u.lower() == {"cc": "ml"}.get(unit.lower(), unit.lower())), "")
         if not m or unit not in cell["units"]:
             raise No("«%s» 칸에 «%s» 는 맞지 않습니다(숫자와 단위 %s)" % (cell["label"], value, "·".join(cell["units"])))
         return m[1].replace(",", ""), unit
+    value = next((p for p in cell["picks"] or () if _flat(p) == _flat(value)), value)      # «다크그레이»와 목록의 «다크 그레이»는 같은 값
     if cell["picks"] is not None and value not in cell["picks"]:
         raise No("«%s» 목록에 «%s»가 없습니다" % (cell["label"], value))
     return value, ""
@@ -143,6 +174,13 @@ def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple
     """빈 칸 하나 → (값, 단위, 적힌 값인가). 옵션 이름에 있으면 그것(옵션마다 다르다), 없으면 자료에 적어 둔 값. 어디에도 없으면 No."""
     got, said = split_name(row["name"]), _said(cell["label"], values)
     own = got.get("size", "") if "사이즈" in cell["label"] else got.get("color", "") if "색상" in cell["label"] else ""
+    kind = "용량" if "용량" in cell["label"] else "중량" if re.search("중량|무게", cell["label"]) else ""
+    if "사이즈" in cell["label"] and re.fullmatch(r"\d+(?:\.\d+)?L", own, re.I) and any("용량" in c["label"] for c in row["cells"]):
+        own = ""
+    if kind:
+        size = measured(row["name"])
+        if size.get("kind") == kind and (size["pieces"] == 1 or "개당" in cell["label"]):
+            own = size["value"]
     if cell["label"] == "수량" or not said and "수량" in cell["label"]:
         if said and row.get("many") and NUM_RE.search(row["name"]) and not QTY_RE.search(row["name"]):
             raise No("«%s»의 개수를 확실히 읽지 못했습니다 — 옵션마다 개수가 달라 한 값으로 채울 수 없습니다" % row["name"])
@@ -152,6 +190,8 @@ def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple
             raise No("상품 이름에 개수가 있습니다 — 보내는 낱개가 모두 몇 개인지 «수량» 값이 필요합니다")
         else:
             own = _quantity(row["name"], count)
+    if not own and row.get("many") and not row.get("plain"):      # 무엇이 옵션마다 다를지 칸 이름으로는 모른다(길이·재질도) — 한 값으로 모두 채우지 않는다(12-28 «용량=13L»을 다른 용량에도 넣을 뻔했다)
+        raise No("«%s»에서 «%s» 값을 확실히 읽지 못했습니다 — 옵션마다 다를 수 있어 한 값으로 채울 수 없습니다" % (row["name"], cell["label"]))
     value = own or said
     if not value:
         raise No("«%s»에서 «%s» 값을 확실히 읽지 못했습니다" % (row["name"] or "이 상품", cell["label"]))
@@ -172,7 +212,7 @@ def plan(rows: list, count: int = 0, values: dict | None = None, title: str = ""
             good = []
             for c in cells:
                 try:
-                    good.append((c, _value(dict(r, many=len(rows) > 1), c, count, values or {}, title)))
+                    good.append((c, _value(dict(r, many=len(rows) > 1, plain=only_colors([x["name"] for x in rows])), c, count, values or {}, title)))
                 except No as exc:
                     why = why or str(exc)
             if not good:
@@ -273,14 +313,14 @@ def _popup(sg: Cleaner, params: dict) -> str:
     return r.text
 
 
-ROW_JS = """(function(N){var box=document.querySelectorAll('input[name="item[]"]');
+ROW_JS = who.one_line("""(function(N){var box=document.querySelectorAll('input[name="item[]"]');
 if(!/status=ERROR/.test(location.search)||!/types=coupang/.test(location.search))return 'page';
 if(box.length!==1||box[0].value!==N)return 'rows';
-if(![].some.call(document.querySelectorAll('[onclick],a[href]'),function(e){return ((e.getAttribute('onclick')||'')+(e.getAttribute('href')||'')).replace(/[\\s']/g,'').indexOf('editCoupangItem('+N+',')>=0}))return 'link';
-return 'ok'})(%s)"""
-POPUP_JS = """(function(N){var box=document.querySelectorAll('input[name="item[]"]'),pop=document.querySelector('#pup_pup_update1'),cur=pop?pop.querySelectorAll('.layer10_btn a.cur'):[],cnt=pop&&pop.querySelector('.itemCnt');
+if(![].some.call(document.querySelectorAll('[onclick],a[href]'),function(e){return ((e.getAttribute('onclick')||'')+(e.getAttribute('href')||'')).replace(/[^!-&(-~¡-￮]/g,'').indexOf('editCoupangItem('+N+',')>=0}))return 'link';
+return 'ok'})(%s)""")
+POPUP_JS = who.one_line("""(function(N){var box=document.querySelectorAll('input[name="item[]"]'),pop=document.querySelector('#pup_pup_update1'),cur=pop?pop.querySelectorAll('.layer10_btn a.cur'):[],cnt=pop&&pop.querySelector('.itemCnt');
 if(box.length!==1||box[0].value!==N||!box[0].checked)return 'rows';
-return pop&&pop.getClientRects().length&&cur.length===1&&cur[0].getAttribute('data-update-scope')==='current'&&cnt&&cnt.textContent.trim()==='1'&&pop.querySelectorAll('.pup_update').length===1?'ok':'popup'})(%s)"""
+return pop&&pop.getClientRects().length&&cur.length===1&&cur[0].getAttribute('data-update-scope')==='current'&&cnt&&cnt.textContent.trim()==='1'&&pop.querySelectorAll('.pup_update').length===1?'ok':'popup'})(%s)""")
 
 
 def _press_file(no: str) -> str:

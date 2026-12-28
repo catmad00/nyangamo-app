@@ -324,6 +324,7 @@ def _send_state(send):
 # ---------- 전송 뒤 — 스피드고로 못 보내는 것: 스마트스토어 속성·상품 영상, 쿠팡 윙 속성 ----------
 FILL_BOX = {"smartstore": "fill", "coupang": "fill_cp"}      # 상품의 전송 기록에서 마켓마다 적는 칸
 FILL_TRIES = 3                 # 끊기거나 쿠팡 심사를 기다리느라 저절로 다시 하는 횟수 — 넘으면 «확인 필요»
+FILL_LONG = 3600               # 초 — 쿠팡 창구가 심사 중이라고 하는 상품을 이만큼 지켜본다(횟수로 세지 않는다)
 FILL_WAIT = 30 * 60            # 초 — 쿠팡이 아직 심사 중이라 못 고칠 때 다시 보기까지
 
 
@@ -353,8 +354,8 @@ def _fill_all(send):
 
 @app.route("/api/precise/fill", methods=["GET", "POST"])
 def precise_fill():
-    """그 마켓에 실제로 간 우리 상품에만. market = smartstore(처음 값)·coupang. GET → {items:[{item_no, name, market, state}]} · POST {item_no, market, start:true} → 넣을 값 · {item_no, market, product_no, attrs:[넣은 이름], skip:{이름: 까닭}, shorts:bool} 다시 읽어 확인한 결과
-    · {item_no, market, later:true} 마켓이 아직 심사 중이라 나중에 · {item_no, market, why} 못 넣음(피클만) · {item_no, again:true} 회원이 [다시 넣기] — 확인이 필요한 마켓 모두."""
+    """그 마켓에 실제로 간 우리 상품에만. market = smartstore(처음 값)·coupang. GET → {items:[{item_no, name, market, state}]} · POST {item_no, market, start:true, resume?} → 넣을 값(gate = 쿠팡 창구를 아는 앱 · resume = 넣다 끊긴 쿠팡을 이어서) · {item_no, market, product_no, attrs:[넣은 이름], skip:{이름: 까닭}, shorts:bool} 다시 읽어 확인한 결과
+    · {item_no, market, later:true, wait:초} 마켓이 아직 심사 중이라 나중에(wait 가 없으면 30분) · {item_no, market, why} 못 넣음(피클만) · {item_no, again:true} 회원이 [다시 넣기] — 확인이 필요한 마켓 모두."""
     def write(conn, x_user, via_token, data):
         biz = send_biz(conn, x_user)[0]
         docs = {d["item_no"]: d for d in _precise_docs(conn, x_user) if _fill_all(_send_of(d, biz))[0]}
@@ -367,7 +368,7 @@ def precise_fill():
             if not stuck:
                 return _precise_bad("다시 넣을 것이 없어요.", "NOT_NOW", 409)
             for m in stuck:
-                _send_of(doc, biz)[FILL_BOX[m]].update(state="want", why="", next=0, tries=0)
+                _send_of(doc, biz)[FILL_BOX[m]].update(state="want", why="", next=0, tries=0, since=0)
             _precise_put(conn, x_user, doc)
             return jsonify(ok=True, item_no=doc["item_no"], state="want", name=name(doc))
         if not via_token:
@@ -377,14 +378,21 @@ def precise_fill():
             return _precise_bad("그 마켓에 보낸 상품이 아니거나 넣을 것이 없습니다.", "NOT_NOW", 409)
         fill, state = _send_of(doc, biz)[FILL_BOX[market]], _fill_state(_send_of(doc, biz), market)
         if data.get("start") is True:
-            if state != "want":
+            if state == "doing" and market == "coupang" and data.get("resume") is True:      # 넣다가 끊긴 것을 이어서 — 쿠팡은 먼저 읽고 빈칸만 넣으므로 다시 해도 같다. 시각은 그대로 — 되풀이해 끊기면 SEND_LOST 뒤 횟수를 세어 끝난다
+                pass
+            elif state != "want":
                 return _precise_bad("지금 넣을 차례가 아닙니다.", "NOT_NOW", 409)
-            fill.update(state="doing", at=now(), why="", tries=fill.get("tries", 0) + 1)
+            else:
+                fill.update(state="doing", at=now(), why="", tries=fill.get("tries", 0) + 1)
         elif state != "doing":
             return _precise_bad("start 를 먼저 부르세요.", "NOT_NOW", 409)
         elif data.get("later") is True:
-            over = fill.get("tries", 0) >= FILL_TRIES
-            fill.update(state="check" if over else "want", next=now() + FILL_WAIT, why="심사가 길어져 속성을 넣지 못했어요" if over else "")
+            wait, over = FILL_WAIT, fill.get("tries", 0) >= FILL_TRIES
+            if type(data.get("wait")) is int and 60 <= data["wait"] <= FILL_WAIT:      # 쿠팡 창구가 알려 준 만큼 — 길어질수록 뜸하게
+                since = fill.get("since") or now()
+                fill.update(since=since, tries=max(0, fill.get("tries", 1) - 1))
+                wait, over = min(FILL_WAIT, max(data["wait"], now() - since)), now() - since >= FILL_LONG
+            fill.update(state="check" if over else "want", next=now() + wait, why="심사가 길어져 속성이 들어갔는지 확인하지 못했어요" if over else "")
         elif data.get("why"):
             fill.update(state="check", why=_label(_no_private(data["why"]), 80) or "넣지 못했어요")
         else:
@@ -396,7 +404,7 @@ def precise_fill():
             fill.update(state="done" if ok else "check", why="" if ok else "쇼츠를 넣지 못했어요", product_no=str(data["product_no"]), attrs=[n for n in put if isinstance(n, str)][:60],
                         skip={_label(k, 40): _label(v, 60) for k, v in list(skip.items())[:60]}, shorts=bool(what["shorts"]) and ok)
         _precise_put(conn, x_user, doc)
-        return jsonify(ok=True, item_no=doc["item_no"], state=fill["state"], name=name(doc), **(what if data.get("start") is True else {}))
+        return jsonify(ok=True, item_no=doc["item_no"], state=fill["state"], name=name(doc), **(dict(what, gate=market == "coupang") if data.get("start") is True else {}))
     return _precise_open(write)
 
 
@@ -469,7 +477,7 @@ def _send_groups(conn, x_user, docs=None):
         g = out.setdefault(gid, {"id": gid, "kind": gid.split("-")[0], **{k: tpl[k] for k in ("title", "rate", "add_price", "discount")}, "items": []})
         g["items"].append({"skip": got["skip"], "only": d.get("only") or [], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
                            "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
-                           "fill": _fill_state(send), "fill_cp": _fill_state(send, "coupang"), "fill_next": (((send or {}).get("fill_cp") or {}).get("next") or 0) if _fill_state(send, "coupang") == "want" else 0, "why": got["why"] or (send or {}).get("why", "")})
+                           "auto": d.get("auto") or 0, "fill": _fill_state(send), "fill_cp": _fill_state(send, "coupang"), "fill_next": (((send or {}).get("fill_cp") or {}).get("next") or 0) if _fill_state(send, "coupang") == "want" else 0, "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
         g["markets"], g["held"], g["why"] = _send_split(report, _send_markets(report, g["id"]), shops, g["id"])
         if g["id"] == "none":

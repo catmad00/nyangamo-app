@@ -3,6 +3,7 @@
 """정밀모드 진행 — 앱에 적힌 상태를 보고 «다음 할 일 하나»를 말하고, 만든 것을 올리고, 저장·전송을 두 번 하지 않게 지킨다.
 만드는 법은 guides/playbooks/precise.md, 전송 창에서 고르는 법은 guides/playbooks/speedgo-send.md.
 
+    brief [--begin | --leg make|send]      새 실행에 그대로 넘길 글 — 첫 명령·읽을 스킬·지금 상태·지킬 것. 한 세트는 실행 둘(1 만들기와 저장 · 2 전송과 속성)로 나눠 돈다. --begin = 예약·[지금 시작]
     auto                    예약 시각 — 짝 고르기부터 전송까지 확인 없이. 이것으로 시작하고 그다음은 todo
     🔴 명령 끝에 --next 를 붙이면 끝낸 뒤 눈으로 볼 것이 없는 다음 일(이름·속성 올리기, 저장, 템플릿 준비, 보내기 예약 …)을 이어서 하고, 볼 것이 나오면 멈춘다. 찍히는 명령을 그대로 쓴다
     kit --item-no A,B,C     상품 두셋을 만들 자료와 만드는 법을 한 번에. 그다음 다섯 명령은 상품번호를 열쇠로 한 JSON 을 받는다(--file 은 글 그대로 · «-» 면 표준입력 · 파일 경로)
@@ -19,12 +20,12 @@
     spent                   마지막 시작 뒤의 명령 수·시간과 눈 검수 기록
     hold --item-no N --why "까닭"   아직 안 보낸 상품을 보내지 않고 회원에게 남긴다(이름·저장이 두 번 막혔거나 하나만 먼저 보낼 때)
                             auto --sets 1 = 이번에는 1세트만(하루 세트 수를 넘기지는 못한다)
-                            --without gmkt,iac 를 auto·todo 에 붙이면 하루 동안 모든 보내기에서 그 마켓을 뺀다
-    todo                    다음 할 일 하나. 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
+                            --without gmkt,iac 를 brief·auto·todo 에 붙이면 하루 동안 모든 보내기에서 그 마켓을 뺀다
+    todo [--leg make|send]  다음 할 일 하나(--leg = 새 실행의 첫 명령 — 그 몫이 끝나면 다음 실행을 여는 한 줄을 찍고 멈춘다). 끊겼다 다시 시작해도 이 명령부터 — 이미 한 일은 다시 시키지 않는다
     start --item-no N --part P        P(cands·naming·photo·attrs·extra·shorts·intro)를 시작한다고 알리고 결과를 둘 폴더를 찍는다
     put --item-no N --part P[,P…] [--count ok --shape ok --size ok --gift ok | --look ok] [--failed "까닭"]
                             그 폴더의 파일을 올린다(--look = 쇼츠·배너를 열어 봤나). 끊긴 큰 파일은 빠진 조각만 다시 올린다
-    pairs --file F [--count J] [--done]     J = 메인 상품 개수·크기({"번호":{"n":1,"from":"상품명","spec":"…"}}) · 지은 짝 올리기(F = {"items":[…]} 또는 배열)
+    pairs --file F [--count J] [--done]     J = 메인 상품 개수·크기({"번호":{"n":1,"from":"상품명","spec":"…"}}) · 지은 짝 올리기(F = {"items":[…]} 또는 배열) · --file 없이 --count 만이면 앱에 있는 짝의 개수를 채운다
     save --item-no N [--apply]
                             확인을 마친 상품을 스피드고 마이박스에 저장(기본 미리보기). 이름은 naming 때 올린 names.json 을 쓴다(다른 파일이면 --file)
     send --id 묶음          앱에 «이 묶음을 보낸다»고 적고 상품 목록과 전송 창에서 고를 템플릿을 받는다
@@ -63,6 +64,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
+import coupang_attrs  # noqa: E402
 import coupang_options as cop  # noqa: E402
 import goods_page as gp  # noqa: E402
 import make_set_intro  # noqa: E402
@@ -84,6 +86,7 @@ from nyangamo_set import FLOW_COPY, FLOW_FILE, ROOT, Halt, Work, _os_lock, _os_u
 
 ME = "python3 scripts/precise_run.py"
 EXIT_OK, EXIT_USAGE, EXIT_NETWORK, EXIT_AUTH, EXIT_BAD, EXIT_WAIT, EXIT_AGAIN = 0, 2, 3, 4, 5, 10, 14
+FLOW_OFF, FLOW_ASKS = 3 * 3600, 10                 # 초 — Flow 가 한 번 막히면 이만큼은 열지 않고 바로 자체 AI(세트에 한 번만 열어 본다) · 그린 것을 기다리며 물어보는 횟수
 PARTS = {"cands": "추가 상품 후보 고르기", "naming": "상품명", "photo": "대표이미지", "attrs": "속성", "extra": "추가 이미지", "shorts": "쇼츠", "intro": "세트 소개"}
 FILES = {"cands": ("cands.json",), "naming": ("names.json",), "photo": ("photo.jpg",), "attrs": ("attrs.json",), "extra": ("extra1.jpg", "extra2.jpg", "extra3.jpg", "extra4.jpg"),
          "shorts": ("shorts.mp4", "cover.jpg", "shorts.json", "small.mp4"), "intro": ("intro.jpg",)}
@@ -94,6 +97,9 @@ POOL, TAGS_SEEN = "pool.json", 60                   # 검색에서 만든 태그
 EXTRA_LOOK, SHOWN = "extra-look.jpg", ".goods"      # 자른 추가 이미지 모음 · 번호를 고른 시트가 언제 것인가
 KIT = ("naming", "attrs", "extra", "photo", "shorts")      # 한 번에 시작하는 것 — 배너는 대표이미지가 나온 뒤
 LIVE_FOR, STORE_FOR = 3600, 20 * 3600             # 초 — «안 올라가 있음»과 «스토어 확인함»을 다시 묻지 않는 시간
+CAN = {"can": ["count"]}                            # 이 스크립트가 아는 답 — 앱이 앞 판 스크립트에 모르는 일을 시키지 않게
+LEGS = {"make": "만들기", "send": "전송과 속성"}      # 한 세트를 도는 두 실행 — 하나로 이으면 피클의 단계 상한(512)에 걸려 보내던 중에 끊긴다(0.1.24)
+LEG_FOR, LEG_KEEP, LEG_GAP = 4200, 6 * 3600, 1200      # 초 — 실행 하나는 이만큼까지(분당 많아야 7단계라 상한 앞에서 스스로 끊는다) · 이보다 오래된 표시는 쓰지 않는다 · 심사를 기다리려고 새 실행을 여는 사이
 NEXT_FOR = 150                                     # 초 — 이만큼 지났으면 이어 하지 않고 다음 명령을 찍는다(명령 하나는 300초까지)
 READ_TIMES, READ_GAP, STALE = 5, 20, 240           # 전송 목록을 기다리며 다시 읽는 횟수·간격(초) · 앞서 실패한 줄이 이번 결과로 바뀌기를 기다리는 시간(초)
 BEGUN = ".begun"                                   # 이 폴더의 일은 만드는 법을 찍어 주었다
@@ -146,7 +152,7 @@ class Run:
         self.gog = gog or drive_call
         self.goods = goods or gp.gather                # 상품 화면 → 글과 번호 시트
         self.tools = tools or (lambda: tpl.go(app, tpl.sap.ApplyClient(apply=True), tpl.NyangamoClient(base_url=tpl.API_BASE_DEFAULT, timeout=25)))
-        self.nap = nap
+        self.nap, self.napped = nap, 0
         self.live = live or speedgo_check.on_sale                      # 이 번호들 가운데 어느 마켓에든 이미 올라가 있는 것
         self.store = store or my_store                   # 지금 사업자의 스마트스토어 {slug, ids}
         self.wing = wing or my_wing                      # 지금 사업자의 쿠팡 업체코드들
@@ -309,7 +315,7 @@ def drop_live(run, view, sure=False):
     if not got:
         return None
     print("이미 판매 중이라 뺀 메인 상품(세트권은 쓰지 않았습니다): " + " · ".join("%s(%s)" % (n, ",".join(m)) for n, m in got.items()))
-    return run.call("POST", "api/precise/auto", {"live": list(got)})
+    return run.call("POST", "api/precise/auto", {"live": list(got), **CAN})
 
 
 def ready(run) -> None:
@@ -346,34 +352,108 @@ def only_one(run):
         fh.close()
 
 
+# ---- 실행 나누기 -----------------------------------------------------------
+def leg(run, start="") -> dict:
+    """지금 실행이 맡은 몫 {at, now: make·send·over, made, said} — start 를 주면 새로 시작한다. 표시가 없으면 나누지 않는다."""
+    path = os.path.join(run.root, "leg.json")
+    if start:
+        write_json(path, {"at": int(run.clock()), "now": start})
+    got = read_json(path) or {}
+    return got if run.clock() - got.get("at", 0) < LEG_KEEP else {}
+
+
+def leg_note(run, **more) -> None:
+    write_json(os.path.join(run.root, "leg.json"), {**leg(run), **more})
+
+
+def hand(run, to, why, at=0) -> Halt:
+    """이 실행은 여기까지 — 다음 실행을 여는 한 줄. 전송을 시작하고 결과를 읽기 전에는 부르지 않는다. at = 그때부터 열 수 있다."""
+    line = "%s brief --leg %s 를 한 번 실행하고, 나온 글을 덧붙이거나 줄이지 말고 그대로 새 실행에 넘긴다" % (ME, to)
+    when = "바로 연다" if not at else "%s(한국 시각)에 한 번만 도는 예약을 걸어 그때 연다. 예약을 걸 수 없으면 대화창이 그 시각에 연다" % time.strftime("%H:%M", time.gmtime(at + 9 * 3600 + 59))
+    said = "이 실행은 여기까지입니다 — %s. 더 하지 말고 아래 줄을 보고에 그대로 넣고 끝냅니다. 정밀 예약은 아직 끝나지 않았습니다(회원에게 끝났다고 전하거나 이어 할지 묻지 않습니다).\n다음 실행: %s. %s." % (why, line, when)
+    leg_note(run, now="over", said=said)
+    return Halt(EXIT_WAIT, said)
+
+
+def standing(run) -> list:
+    """새 실행이 다시 조회하지 않게 — 지금 사업자·세트권·뺄 마켓·공간 확보. 못 읽은 것은 적지 않는다."""
+    sets, clean, now = run.app("GET", "api/sets"), run.app("GET", "api/load").get("cleanup"), login_sets.load()["now"] or login_sets.BASE
+    out = kept_out(run)
+    return ["도매매 로그인 세트 %s(명령 앞의 이름표가 맞춰 준다 — 떼지 않는다)" % now, "보낼 때 빼는 마켓 %s" % (" · ".join(out) or "없음"),
+            *(["세트권 %d장" % sets["free_sets"]] if isinstance(sets.get("free_sets"), int) else []),
+            *(["공간 확보 %s" % ("켜짐" if clean.get("on") else "꺼짐 — 올라간 상품을 지우지 않는다")] if isinstance(clean, dict) else [])]
+
+
+def brief(run, begin=False, to="", sets=0) -> str:
+    """새 실행에 넘길 글 전부. 대화창이 스스로 지어 넘기면 «지침을 확인하라»가 붙어 첫 명령 앞에서 마흔 번을 뒤진다(0.1.24)."""
+    if not to:                                      # 이어서 — 만들 것이 남았으면 만들기부터
+        view = run.view()
+        busy = run.batches() or any(i["ask"] and i["saved"] and i["state"] in ("wait", "failed", "partial", "sending", "unknown") or i.get("fill") in ("want", "doing") or i.get("fill_cp") in ("want", "doing") for g in view["groups"] for i in g["items"])
+        to = "send" if busy and not begin and not any(d["stage"] == "make" and d["go"] for d in view["jobs"]) else "make"
+    first = "auto%s --next" % (" --sets %d" % sets if sets else "") if begin else "todo --leg %s --next" % to
+    skills = ("mini-app", "browser", "media-generation") if to == "make" else ("mini-app", "browser", "vault")
+    return "\n".join((
+        "아래 줄부터 끝까지를 새 실행에 그대로 넘깁니다(지금이 예약이 막 연 새 실행이면 넘기지 않고 여기서 바로 합니다). 덧붙이거나 줄이거나 미리 조사하지 않습니다. 그 실행의 보고에 «다음 실행:» 줄이 있으면 회원에게 묻지 않고 그 줄대로 합니다.",
+        "────────",
+        "냥아모 정밀 — %s(한 세트의 두 실행 가운데 %s). 회원이 켠 예약이거나 직접 누른 것이라 도중에 묻지 않는다." % (LEGS[to], "첫째" if to == "make" else "둘째"),
+        "1. 피클 스킬 %s 를 한 응답에서 한 번 연다(안 열면 명령이 거절된다)." % " · ".join(skills),
+        "2. %s 폴더에서 첫 명령: %s %s" % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/"), ME, first),
+        "3. 그다음은 명령이 찍는 것만 그대로 한다. 만드는 법·값·주소·읽을 JS·다음 명령을 명령이 그때 모두 찍는다.",
+        "지금 상태(확인한 것이다 — 다시 조회하지 않는다): %s" % " / ".join(standing(run)),
+        "지킬 것",
+        "- 지침·코드·예전 작업 폴더·지난 기록·앱 창구를 열지 않는다(명령이 «이 파일을 읽는다»고 짚은 것만 연다). 찍힌 대로 해서 안 되면 뒤지지 말고 그 글을 그대로 보고하고 멈춘다.",
+        "- 종료코드: 0 됨 · 3 같은 명령을 다시 · 2·5 찍힌 까닭을 고쳐서 다시 · 4 찍힌 대로 로그인을 한 번 맞추고 다시 · 10 글에 «N분 뒤 다시»가 있으면 그만큼 기다려 그 명령을 다시, 없으면 여기서 멈추고 찍힌 글을 보고 · 14 다른 채팅이 도는 중이라 멈춤.",
+        "- 🔴 확인하는 명령(press · store · filled)에는 화면에서 읽은 답만 그대로 붙인다. 거절되면 답의 글자를 고치거나 셈해서 넣지 않는다 — 찍힌 대로 화면을 다시 읽거나 로그인을 한 번 맞춘 것 말고는 하지 않고, 그래도 거절되면 멈추고 찍힌 글을 그대로 알린다.",
+        "- 그림은 볼 것을 한 응답에서 여러 장 함께 연다. 브라우저 도구는 한 응답에 하나씩, 차례대로.",
+        *(("- 눈 검수(대표이미지 넷 · 추가 이미지 · 쇼츠 컷 · 표지 · 배너)는 그림을 실제로 크게 연 뒤에만 ok, 못 믿겠으면 no.",) if to == "make" else
+          ("- 전송 단추는 press 가 종료코드 0 으로 끝난 바로 다음에 한 번만. 누른 뒤 결과를 읽기 전에는 다른 일을 하지 않는다.", "- 팝업은 닫기만 한다. 동의·인증·KC 확인은 누르지 않고, 2단계 인증과 보안문자는 넘지 않는다.")),
+        "보고: 마지막에 찍힌 글 그대로(«다음 실행:» 줄이 있으면 그 줄도 그대로) + 만들거나 보낸 상품과 막힌 것 한 줄씩."))
+
+
 # ---- 다음 할 일 ------------------------------------------------------------
 def todo(run) -> str:
     view = run.view()
     for b in run.batches():                         # 보내던 것이 남았으면 그것부터 — 다른 일을 끼우지 않는다
         return batch_text(run, b, view)
-    state = view["run"]
+    state, mine = view["run"], leg(run)
+    if mine.get("now") == "over":                   # 이 실행의 몫은 끝났다 — 새 실행은 --leg 로 시작한다
+        raise Halt(EXIT_WAIT, mine["said"])
     lost = [i for g in view["groups"] for i in g["items"] if i["state"] in ("sending", "unknown")]
     if lost:
         return lost_text(lost)
     if state["busy"] and not state["lost"]:
         raise Halt(EXIT_WAIT, "기본이 도는 중입니다 — 끝나면 이 명령을 다시 실행하세요. 정밀을 먼저 시작하지 않습니다.")
+    mine = mine.get("now") and mine                 # 나누지 않는 실행이면 빈 것
+    if mine and run.clock() - mine["at"] > LEG_FOR:
+        raise hand(run, mine["now"], "한 실행이 돌 만큼 돌았습니다(만든 것과 보낸 것은 그대로 있습니다)")
     items = [i for g in view["groups"] for i in g["items"]]
-    busy = [d for d in view["jobs"] if d["stage"] == "make" and not (d.get("pay") or {}).get("lost")] or [i for i in items if i["ask"] and i["state"] == "wait"]
+    busy = [d for d in view["jobs"] if d["stage"] == "make" and not (d.get("pay") or {}).get("lost")] or [
+        i for g in view["groups"] for i in g["items"] if i["ask"] and i["state"] == "wait" and not view["lock"].get("market") and (g["ready"] if i["saved"] else not view["lock"].get("save"))]      # 지금 보낼 수 있는 것만 — 막힌 묶음 때문에 이미 보낸 상품의 속성이 멈추지 않게
+    auto_ = view.get("auto") or {}
+    if auto_.get("state") == "run":                 # 예약이 도는 동안 기다려 줄 것은 이 예약의 상품뿐 — 다른 상품 때문에 속성을 빼놓고 «끝났습니다»가 되지 않게
+        busy = [i for i in busy if i.get("auto", auto_.get("at")) == auto_.get("at")]
     for market, box in FILL_BOX.items():
-        for i in items if market == "smartstore" or not busy else ():      # 보낸 바로 뒤에 이어 한다. 만들고 보낼 것이 남아 있으면 그것부터
+        for i in items if not busy else ():         # 묶음을 모두 보낸 다음에 몰아서 — 스피드고와 판매자센터를 오가면 그때마다 로그인과 계정 확인이 다시 든다
             if i.get(box) not in ("want", "doing") or market == "coupang" and i.get("fill_next", 0) > run.clock():
                 continue
+            if mine and mine["now"] == "make":      # 앞서 보낸 것의 속성 — 보내는 실행의 몫이다
+                raise hand(run, "send", "앞서 보낸 상품에 속성을 넣을 차례입니다")
             opt = "" if market == "smartstore" else " --market " + market
+            if i[box] == "doing" and market == "coupang":
+                return say("할 일: %s 이어서 — %s %s\n  넣던 중이다. 윙에서 이미 저장했으면 찍혀 있던 filled 줄로 적고, 명령이 끊겼거나 모르면 처음부터(빈칸만 넣는다): %s fill --item-no %s%s --resume --next" % (FILL_SAY[market], i["item_no"], i["title"], ME, i["item_no"], opt))
             return say("할 일: %s 넣기 — %s %s\n  %s" % (FILL_SAY[market], i["item_no"], i["title"], "%s fill --item-no %s%s --next" % (ME, i["item_no"], opt) if i[box] == "want" else
                    "넣던 중입니다. 판매자센터에서 그 상품을 열어 들어간 것을 보고 %s filled --item-no %s%s … --next" % (ME, i["item_no"], opt)), *(("fill", "--item-no", i["item_no"], "--market", market) if i[box] == "want" else ()))
     later = min((i["fill_next"] for i in items if i.get("fill_cp") == "want" and i.get("fill_next")), default=0)      # 쿠팡이 심사 중이라 미룬 것 — 다른 일이 있으면 그것부터
+    later = later and max(later, int(run.clock()) + LEG_GAP) if mine else later      # 볼 때마다 실행을 새로 여니 자주 보지 않는다
     if (view.get("auto") or {}).get("state") == "run":
         for left in range(9, -1, -1):
-            got = drop_live(run, run.view()) or run.call("POST", "api/precise/auto", {})      # 짝을 세기 전에 — 이미 판매 중인 것을 빼야 몇 개를 더 찾을지 안다
+            got = drop_live(run, run.view()) or run.call("POST", "api/precise/auto", CAN)      # 짝을 세기 전에 — 이미 판매 중인 것을 빼야 몇 개를 더 찾을지 안다
             if got["act"] == "make":
                 got = drop_live(run, run.view(), True) or got
             if got["act"] != "make":
                 break
+            if mine and (mine["now"] == "send" or mine.get("made")):
+                raise hand(run, "make", "이 세트가 끝나 다음 세트를 만들 차례입니다")
             made = run.app("POST", "api/precise/make", {"auto": True})
             for r in made.get("refused") or []:                # 냥허브가 한 말 그대로 — 까닭을 잃지 않게
                 print("냥허브가 받지 않음: %s — %s(%s)" % (r.get("no"), r.get("message"), r.get("code")))
@@ -385,15 +465,27 @@ def todo(run) -> str:
                 if made.get("feature_pending") or made.get("code") in SOON:      # 잠깐 못 닿은 것으로 오늘 예약을 접지 않는다
                     raise Halt(EXIT_NETWORK, "냥허브에 닿지 못했습니다 — 같은 명령을 다시 실행하세요.")
                 got = run.call("POST", "api/precise/auto", {"stop": str(made.get("error") or made.get("code"))[:140] + " (%s)" % made.get("code")})
+            elif mine:
+                leg_note(run, made=True)            # 한 실행은 한 세트만 만든다
             break
+        if mine and (mine["now"] == "send" or mine.get("made")) and got["act"] in ("count", "scan"):
+            raise hand(run, "make", "이 세트가 끝나 다음 세트의 짝을 고를 차례입니다")
+        if got["act"] == "count":
+            return count_text(got["items"])
+        if got["act"] == "done" and later and mine:
+            raise hand(run, "send", "세트는 끝났고 쿠팡이 심사 중이라 미룬 속성이 남았습니다", later)
         if got["act"] == "done":
             raise Halt(EXIT_WAIT, auto_text(got["auto"]) + (later_text(run, later) if later else ""))
+        if got["act"] == "rest" and mine:
+            raise hand(run, "make", "이 세트가 끝나 다음 세트까지 쉬는 중입니다", got["next_at"])
         if got["act"] == "rest":
             left = max(1, -(-(got["next_at"] - got["now"]) // 60))
             raise Halt(EXIT_WAIT, "세트 사이 쉬는 중입니다 — %d분 뒤 다시 todo 를 실행하세요. 예약은 아직 끝나지 않았습니다(회원에게 끝났다고 전하지 않는다)." % left)
         view = run.view()
     left = [(job, parts) for job in view["jobs"] + view["pairs"] if (parts := [p for p in job["todo"] if p in PARTS and not (job.get("pay") or {}).get("lost")])]      # 냥허브가 더 못 만들게 한 상품은 회원이 앱에서 뺀다
     if left:
+        if mine and mine["now"] == "send":
+            raise hand(run, "make", "만들 것이 남아 있습니다")
         return making(run, left)
     if view["scan"]:
         return find_text(view)
@@ -412,6 +504,8 @@ def todo(run) -> str:
     if fresh:
         if view["lock"].get("market"):
             raise Halt(EXIT_WAIT, "보낼 준비까지 끝났습니다. 마켓 전송은 아직 잠겨 있습니다 — %s" % view["lock"]["market"])
+        if mine and mine["now"] == "make":
+            raise hand(run, "send", "만들고 저장까지 끝났습니다. 마켓에 보내는 것은 다음 실행의 몫입니다")
         good = next((g for g in fresh if g["ready"]), None)
         if good:
             return say("할 일: 보내기 — %s · %d개\n  %s send --id %s --next" % (good["title"], sum(i in ready for i in good["items"]), ME, good["id"]), "send", "--id", good["id"])
@@ -423,6 +517,8 @@ def todo(run) -> str:
         raise Halt(EXIT_WAIT, "%d개가 다 됐습니다 — 회원이 앱에서 확인할 차례입니다. 대신 확인하지 않습니다." % len(look))
     if state["next"] and not state["state"]:
         return say("할 일: 정밀이 끝났고 회원이 기본을 이어서 해 달라고 했습니다\n  python3 scripts/nyangamo_set.py start")
+    if later and mine:
+        raise hand(run, "send", "쿠팡이 심사 중이라 미룬 속성이 남았습니다", later)
     if later:
         raise Halt(EXIT_WAIT, "지금 할 일이 없습니다." + later_text(run, later))
     rest = sum(not i["ask"] and i["state"] in ("wait", "failed", "partial") for g in view["groups"] for i in g["items"])
@@ -431,6 +527,13 @@ def todo(run) -> str:
 
 def later_text(run, at) -> str:
     return "\n  아직 남은 일: 쿠팡이 심사 중이라 미룬 속성 — %d분 뒤 다시 todo 를 실행하세요." % max(1, -(-(at - int(run.clock())) // 60))
+
+
+def count_text(rows) -> str:
+    """찾아 둔 짝인데 메인 상품 개수만 비었다 — 새 짝을 찾기 전에 이것부터."""
+    nos = [r["item_no"] for r in rows]
+    return say("%s\n%s\n상세를 봐야 하면 python3 scripts/goods_page.py %s\n위 상품을 모두 적어서 %s pairs --count '{\"%s\":{\"n\":1,\"from\":\"상품명\"}}' --next" % (
+        pair_find.HOW_COUNT, "\n".join("  %s %s" % (r["item_no"], r["title"]) for r in rows), " ".join("--no " + n for n in nos), ME, nos[0]))
 
 
 def find_text(view) -> str:
@@ -447,9 +550,12 @@ def auto_text(a) -> str:
 
 def auto(run, sets=0) -> str:
     """예약 시각 — 오늘 것을 열고 첫 할 일을 말한다."""
+    mine = leg(run)
+    if mine.get("now") != "send" or run.clock() - mine["at"] > LEG_FOR:      # 보내는 실행이 도는 중에 예약이 또 열렸으면 그 표시를 덮지 않는다 — 보낼 것을 마친 뒤 만들기로 넘긴다
+        leg(run, "make")
     run.account("precise")                # 예약마다 사업자가 다를 수 있다 — 상품을 고르기 전에 맞춘다
     ready(run)
-    got = run.call("POST", "api/precise/auto", {"begin": True, **({"lots": sets} if sets else {})})
+    got = run.call("POST", "api/precise/auto", {"begin": True, **CAN, **({"lots": sets} if sets else {})})
     if got["act"] == "done":
         raise Halt(EXIT_WAIT, auto_text(got["auto"]))
     now, most = got["auto"]["sets"]
@@ -679,13 +785,13 @@ def kit(run, nos) -> str:
         out.append("\n".join(filter(None, ["━━ 상품 %s — 메인 상품 %d개%s" % (no, job["count"]["n"], " + 추가 상품 " + gift["item_no"] if gift else " · 추가 상품 없음"), told, precise_how.option(job)[0],
             "  쿠팡 필수 칸(없으면 쿠팡에 못 올린다 — 이름 그대로 적는다): " + cop.ask(forms[no]) if forms.get(no) else "",
             "  추가 이미지(extra)로 고를 수 있는 번호: %s" % " ".join(map(str, fine)) if fine else "", "  회원이 다시 만들어 달라고 한 것: %s — 앞의 것과 다르게." % " · ".join(again) if again else "", *("  " + t for t in lack),
-            *("  폴더 %s: %s" % (p, paths[p]) for p in parts), *("  올리기: %s put --item-no %s --part %s%s --next" % (ME, no, p, checks(job, p)) for p in parts if p not in EASY)])))
+            *("  폴더 %s: %s" % (p, paths[p]) for p in parts)])))
         went.append((job, parts, paths))
     parts = [p for p in KIT if any(p in ps for _, ps, _ in went)]
     both = [(job["item_no"], paths["photo"]) for job, ps, paths in went if "photo" in ps and job["photo"].get("style") == "together"]
     names_ = [job["item_no"] for job, _, _ in went]
     return say("\n".join(filter(None, [
-        "시작했습니다 — 상품 %d개(%s)를 겹쳐 만듭니다. 아래 글과 시트가 전부입니다: 상세 화면·지침·코드·예전 폴더를 열지 않습니다. 먼저 피클 스킬 `media-generation` 을 엽니다(draw 의 images 와 shorts 의 speech 가 그 스킬의 명령입니다). 시트는 검색과 속성 칸을 받은 다음에 한 번씩만 봅니다 — 그때 이름·속성 값·추가 이미지·추가 상품 컷·쇼츠 컷을 함께 정하고 다시 열지 않습니다. 서로 기다리지 않는 것은 한 응답에서 같이 부릅니다." % (len(names_), " ".join(names_)),
+        "시작했습니다 — 상품 %d개(%s)를 겹쳐 만듭니다. 아래 글과 시트가 전부입니다: 상세 화면·지침·코드·예전 폴더를 열지 않습니다. 피클 스킬 `media-generation` 을 아직 안 열었으면 엽니다(draw 의 images 와 shorts 의 speech 가 그 스킬의 명령입니다). 시트는 검색과 속성 칸을 받은 다음에 한 번씩만 봅니다 — 그때 이름·속성 값·추가 이미지·추가 상품 컷·쇼츠 컷을 함께 정하고 다시 열지 않습니다. 서로 기다리지 않는 것은 한 응답에서 같이 부릅니다." % (len(names_), " ".join(names_)),
         *out, stopped, "■ 순서 — 명령마다 상품을 모두 넣는다(열쇠 = 상품번호). 다른 상품의 글이나 번호를 섞지 않는다.",
         precise_how.steps(parts, names_[0], ME, SEARCH_JS, name_prompt(Work(run.root)) if "naming" in parts else "", both, sum("photo" in ps for _, ps, _ in went) > len(both)),
         "배너는 대표이미지를 올리면 명령이 이어서 만듭니다. 만들지 못하면 어림으로 채우지 말고 put … --failed \"회원에게 보일 까닭 한 줄\"."])), wait=True)
@@ -705,12 +811,12 @@ def fits(main) -> list:
 
 
 # 상품마다 하나씩이 아니라 셈한 것만 준다 — 피클은 답을 손으로 옮겨 적는다
-SEARCH_JS = """(function(){var s=document.getElementById('__NEXT_DATA__'),L=[],T={},C={},c=[],seen={};if(!s)return 'BLOCKED';
+SEARCH_JS = who.one_line("""(function(){var s=document.getElementById('__NEXT_DATA__'),L=[],T={},C={},c=[],seen={};if(!s)return 'BLOCKED';
 (function w(o){if(!o||typeof o!=='object')return;var k=o.nvMid||o.id||o.productId;if(o.category1Name&&(o.productName||o.productTitle)&&!o.adId&&!o.adcrUrl&&!seen[k]){seen[k]=1;L.push(o)}Object.keys(o).forEach(function(k){w(o[k])})})(JSON.parse(s.textContent));
 L=L.sort(function(a,b){return (+a.rank||999)-(+b.rank||999)}).slice(0,40);
 L.forEach(function(o){var n=[1,2,3,4].filter(function(i){return o['category'+i+'Name']}),p=n.map(function(i){return o['category'+i+'Name']}).join('>');if(!C[p])c.push(C[p]=[p,n.map(function(i){return o['category'+i+'Id']}).join('>'),0]);C[p][2]++;
-String(o.manuTag||'').split(/[,\\n]/).map(function(t){return t.trim()}).filter(function(t,i,a){return t&&a.indexOf(t)===i}).forEach(function(t){T[t]=(T[t]||0)+1})});
-return JSON.stringify({q:new URLSearchParams(location.search).get('query'),n:L.length,c:c,t:Object.keys(T).map(function(t){return [t,T[t]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,80)})})()"""
+String(o.manuTag||'').split(/[^ -+--~¡-￮]/).map(function(t){return t.trim()}).filter(function(t,i,a){return t&&a.indexOf(t)===i}).forEach(function(t){T[t]=(T[t]||0)+1})});
+return JSON.stringify({q:new URLSearchParams(location.search).get('query'),n:L.length,c:c,t:Object.keys(T).map(function(t){return [t,T[t]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,80)})})()""")
 
 
 def unfold(got) -> list:
@@ -924,9 +1030,11 @@ def each(jobs, one) -> str:
 
 def write(run, data) -> str:
     """한 번에 적은 글을 상품별 폴더로 나눠 올린다."""
+    jobs, films = begun_jobs(run, data), {n: v["shorts"] for n, v in data.items() if v.get("shorts")}
+
     def one(job, v):
         no, parts, said = job["item_no"], [], []
-        odd = set(v) - {"name", "tags", "category", "pool", "attrs", "extra", "intro"}
+        odd = set(v) - {"name", "tags", "category", "pool", "attrs", "extra", "intro", "shorts"}
         if odd:
             raise Halt(EXIT_USAGE, "모르는 열쇠: %s" % " ".join(sorted(odd)))
         if "intro" in v:
@@ -943,10 +1051,23 @@ def write(run, data) -> str:
                 parts.append(part)
         said = ["%s → %s" % (job["title"], v["name"].get("final_product_name"))] if isinstance(v.get("name"), dict) else []
         if not parts:
-            return say("배너 글을 적어 두었습니다." if "intro" in v else "지금 올릴 것이 없습니다.")
+            return say("배너 글을 적어 두었습니다." if "intro" in v else "" if v.get("shorts") else "지금 올릴 것이 없습니다.")
         got = put_many(run, no, parts, argparse.Namespace(count=None, shape=None, size=None, failed="", gift="", look=""))
         return say("\n".join(filter(None, said + [got, told])), wait=getattr(got, "wait", False))
-    return each(begun_jobs(run, data), one)
+    if not films:
+        return each(jobs, one)
+    said, bad, code = [], 0, (EXIT_USAGE, EXIT_BAD)
+    for do in (lambda: each(jobs, one), lambda: shorts(run, films)):      # 한쪽이 막혀도 다른 쪽은 한다 — 고칠 것을 한꺼번에 알린다
+        try:
+            said.append(str(do()))
+        except Halt as exc:
+            if exc.code not in code:
+                raise
+            bad = exc.code
+            said.append(str(exc))
+    if bad:
+        raise Halt(bad, "\n".join(said))
+    return say("\n".join(said) + "\n■ 위 그림(extra-look · shots · cover)을 한 응답에서 모두 열어 본 뒤, 다 맞으면 한 번에: %s put --item-no %s --part extra,shorts --look ok --next(아닌 상품은 빼고, 그 상품만 고쳐 write 를 다시)" % (ME, ",".join(data)), wait=True)
 
 
 def intro_check(v) -> dict:
@@ -990,9 +1111,9 @@ def intro(run, data, nos=()) -> str:
             make_set_intro.make(path)
         except (make_set_intro.Stop, OSError) as exc:
             raise Halt(EXIT_USAGE, "%s (폴더 %s)" % (exc, path)) from None
-        return say("%s\n  맞으면 %s put --item-no %s --part intro --look ok --next" % (os.path.join(path, "intro.jpg"), ME, no), wait=True)
+        return say(os.path.join(path, "intro.jpg"), wait=True)
     got = each(jobs, one)
-    return say("배너를 만들었습니다. %s 글을 고치려면 intro --file '{\"번호\":{…}}'(두 번까지).\n%s" % (precise_how.LOOK_INTRO, got), wait=True)
+    return say("배너를 만들었습니다. %s 글을 고치려면 intro --file '{\"번호\":{…}}'(두 번까지).\n%s\n  맞으면 한 번에: %s put --item-no %s --part intro --look ok --next(아닌 상품은 뺀다)" % (precise_how.LOOK_INTRO, got, ME, ",".join(job["item_no"] for job, _ in jobs)), wait=True)
 
 
 def squared(path) -> None:
@@ -1031,7 +1152,11 @@ def draw(run, data=None, got="", own="") -> str:
     if got:
         return harvest(run, jobs, got)
     settings = run.app("GET", "api/settings").get("settings") or {}
-    tool = flow_tool_url(run.app) if settings.get("use_flow") and not own else ""
+    stuck = os.path.join(run.root, "flow-off.json")
+    if own:
+        write_json(stuck, {"at": int(run.clock()), "why": own[:100]})
+    shut = run.clock() - (read_json(stuck) or {}).get("at", 0) < FLOW_OFF
+    tool = flow_tool_url(run.app) if settings.get("use_flow") and not shut else ""
     todo_, flow = [], os.path.join(run.root, "flow-%d" % run.clock())
 
     def one(job, v):
@@ -1077,9 +1202,10 @@ def draw(run, data=None, got="", own="") -> str:
             squared(to)
         out.append("  %s %s: %s" % (no, name, to if not why else "못 그렸습니다(%s) — %s" % (why, "draw 를 한 번 더, 그래도 안 되면 put --part photo --failed" if name == "바탕 그림" else "대본에 \"hook_missed\":\"까닭\"")))
     if tool and bases:
-        out.append("바탕 그림은 Flow 로 그립니다(앱 설정). 도구 %s 를 피클 브라우저로 열고 새로고침 → [사진 올리기]로 %s 의 사진을 전부 한 번에. 장당 30초~2분, 다 되면 내려받기 폴더에 스스로 받습니다.\n"
+        drop(os.path.join(run.root, "flow-asks.json"))      # 기다린 횟수는 이번에 올리는 것부터 센다
+        out.append("바탕 그림은 Flow 로 그립니다(앱 설정). 도구 %s 를 피클 브라우저로 한 번 열어(이미 열려 있으면 새로고침 한 번) 1분 안에 [사진 올리기]가 안 보이면 새로고침·새 탭을 되풀이하지 말고 바로 아래 --own(이 세트의 남은 그림도 모두 자체 AI 로 가고 Flow 를 다시 열지 않는다). 보이면 → [사진 올리기]로 %s 의 사진을 전부 한 번에. 장당 30초~2분, 다 되면 내려받기 폴더에 스스로 받습니다.\n"
                    "  기다리는 동안 네이버 검색(새 탭)·write·shorts 를 합니다. Flow 탭은 옮기거나 새로고침하지 않고 몇 분마다 글 스냅샷 한 번.\n"
-                   "  %s draw --got <내려받기 폴더>  → 도착한 것을 상품별로 거둬 별 표시를 지웁니다. Flow 가 막혔다고 뜨면(파일 창이 안 열린 것은 아니다) %s draw --own \"Flow 가 띄운 문구\"" % (tool, flow, ME, ME))
+                   "  %s draw --got <내려받기 폴더>  → 도착한 것을 상품별로 거둬 별 표시를 지웁니다. Flow 가 안 열리거나 막혔다고 뜨면(파일 창이 안 열린 것은 아니다) %s draw --own \"Flow 가 띄운 문구 또는 화면이 안 열림\"" % (tool, flow, ME, ME))
     elif bases:
         out.append(boxes(run, jobs))
     return say("\n".join(["그렸습니다." if todo_ else "준비했습니다."] + out), wait=True)
@@ -1110,7 +1236,10 @@ def harvest(run, jobs, folder) -> str:
         if not src or not whole_image(base):
             left.append(no + (" 별 표시를 지우지 못함(%s)" % src if src else ""))
     if left:
-        out.append("아직 없는 것: %s — 30초 뒤 같은 명령을 다시." % " · ".join(left))
+        path = os.path.join(run.root, "flow-asks.json")
+        asked = (read_json(path) or 0) + 1
+        write_json(path, asked)
+        out.append("아직 없는 것: %s — %s" % (" · ".join(left), "30초 뒤 같은 명령을 다시." if asked < FLOW_ASKS else "더 기다리지 않는다. 남은 것은 자체 AI 로: %s draw --own \"Flow 그림이 오지 않음\"" % ME))
     done = [(job, v) for job, v in jobs if os.path.isfile(os.path.join(run.folder(job, "photo"), "base.jpg"))]
     return say("\n".join(out + ([boxes(run, done)] if done else [])), wait=True)
 
@@ -1167,7 +1296,8 @@ def photo(run, data) -> str:
         except mtg.ThumbError as exc:
             raise Halt(EXIT_USAGE, "%s — gift 네모를 넓히거나 \"piece\":다른 번호로" % exc) from None
         return out
-    return say("%s\nphoto.jpg 만 상품마다 크게 열어 box.jpg 에서 본 원본과 견준 뒤(count·shape·size·gift) 상품마다 put." % each(begun_jobs(run, data, "photo"), one), wait=True)
+    return say("%s\nphoto.jpg 들을 한 응답에서 함께 크게 열어 box.jpg 에서 본 원본과 견준 뒤(count·shape·size·gift) 본 대로 한 번에:\n  %s put --part photo --eyes '%s' --next" % (
+        each(begun_jobs(run, data, "photo"), one), ME, json.dumps({n: dict.fromkeys(("count", "shape", "size", "gift"), "ok|no") for n in data})), wait=True)
 
 
 def shorts(run, data) -> str:
@@ -1350,11 +1480,17 @@ def put_many(run, no, parts, a) -> str:
     wait = False
     if len(parts) == 1:
         return put(run, no, parts[0], check, a.failed, a.gift, a.look)
-    if a.failed or set(parts) - set(EASY):
-        raise Halt(EXIT_USAGE, "여럿을 한 번에 올리는 것은 %s 뿐입니다 — 그림과 영상, --failed 는 하나씩." % "·".join(EASY))
+    if a.failed or set(parts) - {*EASY, "shorts"}:
+        raise Halt(EXIT_USAGE, "여럿을 한 번에 올리는 것은 %s·shorts 뿐입니다 — 대표이미지와 배너, --failed 는 하나씩." % "·".join(EASY))
+    left = run.job(no)["todo"]
+    if not set(parts) & set(left):
+        raise Halt(EXIT_USAGE, "지금 할 일이 아닙니다 — 회원이 그새 바꿨거나 이미 올렸습니다. todo 를 다시 보세요.")
     for p in parts:
+        if p not in left:
+            said.append("%s: 이미 올렸거나 할 일이 아니라 넘어갑니다." % PARTS[p])
+            continue
         try:
-            got = put(run, no, p)
+            got = put(run, no, p, seen=a.look)
             said.append("%s: %s" % (PARTS[p], got))
             wait = wait or getattr(got, "wait", False)
         except Halt as exc:
@@ -1508,6 +1644,14 @@ def clip(run, no) -> str:
     if state:
         run.app("POST", "api/precise/clip", {"off": state == "off"})
     return said
+
+
+def counted(run, data) -> str:
+    """앱에 이미 있는 짝의 메인 상품 개수만 채운다."""
+    blank = [{"item_no": d["item_no"]} for d in run.view()["pairs"] if d["stage"] == "count"]
+    pair_find.fill_counts({"items": blank}, data)
+    run.call("POST", "api/precise/auto", {"counts": data})
+    return "메인 상품 개수를 적었습니다 — %d개." % sum(bool(v.get("from")) for v in data.values())
 
 
 def pairs(run, data, done, path="", count=None) -> str:
@@ -1672,10 +1816,12 @@ def _sent_with(run, no) -> list:
     return list(cp.get("put") or {}) if cp.get("state") == "ok" else []
 
 
-def fill(run, no, market="smartstore") -> str:
+def fill(run, no, market="smartstore", resume=False) -> str:
     if _nothing(run, no, market):
         return "%s: 그 마켓에 올라가지 않았거나 넣을 것이 없습니다 — 적지 않아도 됩니다. 다음은 todo." % FILL_SAY[market]
-    got = run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "start": True})
+    if market == "coupang" and run.napped:          # 앞 상품에서 이미 기다렸다 — 한 명령이 피클의 상한(5분)을 넘지 않게 여기서 끊는다
+        return say("앞 상품에서 쿠팡을 기다렸습니다. 이어서: %s fill --item-no %s --market coupang%s --next" % (ME, no, " --resume" if resume else ""), wait=True)
+    got = run.call("POST", "api/precise/fill", {"item_no": no, "market": market, "start": True, **({"resume": True} if resume else {})})
     film = os.path.abspath(fetch(run, {"item_no": no}, "shorts", got["shorts"])) if got["shorts"] else ""
     cp, shop, cat = market == "coupang", _shop_no(run, no, market), _ids(run, no).get("category", "")
     seen, sent_ = _known(run)[1], [cop._flat(n) for n in _sent_with(run, no)] if cp else []
@@ -1692,6 +1838,21 @@ def fill(run, no, market="smartstore") -> str:
     done = "%s filled --item-no %s%s" % (ME, no, " --market coupang" if cp else "")
     if not cp:
         return fill_store(run, no, shop, want, film, got["name"], done, skip)
+    if shop and got.get("gate"):                    # 쿠팡 창구가 열려 있고 회원이 켰으면 브라우저 없이. 아니면(창구를 모르는 앞 판 앱도) 윙으로
+        def nap(sec):
+            run.napped += sec
+            run.nap(sec)
+        what, told = coupang_attrs.put(run.app, no, shop, want, nap)
+        fill_ = {"item_no": no, "market": market}
+        if what == "done":
+            run.call("POST", "api/precise/fill", {**fill_, "product_no": shop, "attrs": went + told["attrs"], "skip": {**dict.fromkeys(lack, NOT_THERE), **told["skip"]}, "shorts": False})
+            return "쿠팡 속성: 윙을 열지 않고 넣었습니다(%s%s)." % ("넣음: " + (" · ".join(told["attrs"]) or "없음"), " / 비움: " + " · ".join("%s(%s)" % kv for kv in told["skip"].items()) if told["skip"] else "")
+        if what == "later":
+            state = run.call("POST", "api/precise/fill", {**fill_, "later": True, "wait": max(60, min(1800, int(told)))})["state"]
+            return "쿠팡 속성: 쿠팡이 아직 심사 중입니다%s." % (" — 앱에 «확인 필요»로 남습니다" if state == "check" else " — 뒤에 다시 합니다")
+        if what == "failed":
+            run.call("POST", "api/precise/fill", {**fill_, "why": told})
+            return "쿠팡 속성: 넣지 못했습니다 — %s. 앱에 «확인 필요»로 남습니다." % told
     rows = "\n".join("     %s = %s (%s)" % (r["name"], r["value"], r["from"]) for r in want)
     try:
         codes = run.wing()
@@ -1727,7 +1888,7 @@ def fill_store(run, no, shop, want, film, name, done, skip) -> str:
     else:
         steps.append("넣을 속성은 없다 — 답의 edit 주소만 연다. 공지 팝업은 [닫기]·[나중에]만.")
     if film:
-        steps.append("동영상 — 1의 답이 film:true 면 건너뛴다. 동영상 칸의 [동영상 등록] → [내 동영상 가져오기] → browser_upload 로 %s → 약 60초 기다렸다가 한 번 확인(«동영상 대표 이미지 선택»이 뜨고 컷은 저절로 골라진다) → [완료] → 동영상 타이틀에 «%s» → [저장하기] 앞까지. 60초 뒤에도 안 되면 30초 한 번 더, 그래도면 창을 취소하고 속성만 저장한다." % (film, name[:20]))
+        steps.append("동영상 — 1의 답이 film:true 면 건너뛴다. 동영상 칸의 [동영상 등록] → [내 동영상 가져오기] → browser_upload 로 %s → 30초마다 창의 진행률(%%)을 읽는다 → «동영상 대표 이미지 선택»이 뜨면(컷은 저절로 골라진다) [완료] → 동영상 타이틀에 «%s» → [저장하기] 앞까지. 진행률이 오르고 있으면 기다리고(5분까지), 두 번 이어 똑같으면 멈춘 것이다: 창을 취소하고 처음부터 한 번만 다시 올린다. 또 멈추면 더 하지 않고 속성만 저장한다." % (film, name[:20]))
     steps += ["고르거나 적거나 붙인 것이 있을 때만 %s fill --item-no %s --save → 종료코드 0 이면 [저장하기] 한 번. «상품속성 미입력 확인»이 뜨면 [다음에 할래요]. 고른 것이 없으면 저장하지 않는다." % (ME, no),
               "edit 주소를 새로고침해 %s그대로 --seen 에 붙인다(pick 이 남아 있으면 덜 뜬 화면일 수 있어 3초 뒤 한 번 더 · more 면 «속성 더 입력하기»를 누르고 다시 읽은 것)%s: %s --product-no %s%s%s --next" % (
                   "2의 JS 를 다시 실행하고 그 답을 " if want else "동영상이 들어갔는지 본다. 속성 답은 없으니 ", " · 동영상은 1의 주소를 다시 열어 film:true 일 때만 --shorts 를 더 붙인다" if film else "", done, shop, " --seen '<답>'" if want else "", skip)]
@@ -1907,7 +2068,7 @@ def supply(run, gid, only, biz) -> str:
 
 
 def kept_out(run, markets=None) -> list:
-    """이번 실행에서 보내지 않을 마켓 — auto·todo 에 --without 으로 적으면 하루 동안 모든 보내기에 붙는다."""
+    """이번 실행에서 보내지 않을 마켓 — brief·auto·todo 에 --without 으로 적으면 하루 동안 모든 보내기에 붙는다."""
     path = os.path.join(run.root, "without.json")
     if markets:
         if set(markets) - set(sc.MARKETS):
@@ -2008,11 +2169,16 @@ def press(run, bid, window_, said=()) -> str:
         reason = who.why(who.look(said, tick), tick, run.mine(), run.clock)
     except tpl.SpeedgoError as exc:
         raise Halt(EXIT_AUTH, "금고 계정의 스피드고를 읽지 못해 맞대 볼 수 없습니다: %s — 전송 단추를 누르지 않습니다." % exc.message) from None
+    if reason and b.get("refused") and not (reason == "who_unread" and tick and b.get("blind", 0) < 1):      # 로그인을 한 번 맞춘 뒤에도(또는 새로 읽지 않고 또 넣어) 거절됐다 — 세 번째는 없다. 새로 읽다 덜 읽힌 것은 한 번 더 읽는다
+        settle(run, b, {"item_nos": b["item_nos"], "reason": who.WHY[reason]})
+        raise Halt(EXIT_WAIT, "%s — 두 번 거절돼 이 묶음은 보내지 않고 닫았습니다. 여기서 멈춥니다: 로그인을 더 바꾸거나 다시 보내지 말고, 전송 창을 닫고 이 글을 회원에게 그대로 알립니다. 회원이 확인한 뒤 앱의 가공내역에서 [보내기]를 누르면 다시 보냅니다." % who.WHY[reason])
     if reason == "who_unread" and b.get("blind", 0) < 1:      # 확인표가 오래됐거나 덜 읽혔다 — 창과 고른 템플릿은 그대로라 읽기만 다시 한다
         b["blind"] = b.get("blind", 0) + 1
         raise Halt(EXIT_BAD, "아직 누르지 마세요 — 계정 확인이 오래됐거나 덜 읽혔습니다. 고른 템플릿은 그대로 두고 아래만 다시 한다(확인은 5분 동안만 쓴다).\n%s" % window(run, b, False))
-    if reason:                                      # 묶음은 그대로 둔다 — 로그인을 맞춘 뒤 이어서 보낸다
-        raise Halt(EXIT_AUTH, "%s. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], relog_text(b["id"]), ME, bid))
+    if reason:                                      # 묶음은 그대로 둔다 — 로그인을 맞춘 뒤 이어서 보낸다(한 번만)
+        b.update(refused=1, blind=0)
+        run.keep(b)
+        raise Halt(EXIT_AUTH, "%s. 🔴 읽은 답을 고치거나 셈해서 다시 넣지 않습니다 — 이 확인표는 버렸습니다. 아래대로 로그인을 한 번 맞춰 화면을 새로 읽고, 그래도 거절되면 멈추고 이 글을 회원에게 그대로 알립니다. %s\n  그만두려면 %s sent --batch %s --not-sent" % (who.WHY[reason], relog_text(b["id"]), ME, bid))
     state = {i["item_no"]: i["state"] for g in run.view()["groups"] for i in g["items"]}
     if any(state.get(n) != "sending" for n in b["item_nos"]):       # 너무 오래 걸렸거나 다른 채팅이 끝냈다
         raise Halt(EXIT_USAGE, "앱이 이 묶음을 더는 «보내는 중»으로 보지 않습니다 — 누르지 말고 %s sent --batch %s --not-sent 뒤 다시 보내세요." % (ME, bid))
@@ -2071,9 +2237,14 @@ def sent(run, bid, nos, data, not_sent, read=False, why=()) -> str:
 def _parser():
     ap = argparse.ArgumentParser(description="정밀모드 진행")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("todo", "auto"):
+    for name in ("brief", "todo", "auto"):
         p = sub.add_parser(name)
         p.add_argument("--without", action="append")
+    sub.choices["todo"].add_argument("--leg", choices=tuple(LEGS), default="")
+    b = sub.choices["brief"]
+    b.add_argument("--begin", action="store_true")
+    b.add_argument("--sets", type=int, default=0)
+    b.add_argument("--leg", choices=tuple(LEGS), default="")
     p.add_argument("--sets", type=int, default=0)          # auto — 이번에는 이만큼만(끝나면 오늘 예약도 끝)
     p = sub.add_parser("signin")
     p.add_argument("--market", required=True, choices=("smartstore", "coupang"))
@@ -2107,14 +2278,15 @@ def _parser():
     p.add_argument("--item-no", required=True)
     p.add_argument("--part", required=True, choices=list(PARTS))
     p = sub.add_parser("put")
-    p.add_argument("--item-no", required=True)
+    p.add_argument("--item-no", default="")
     p.add_argument("--part", required=True)
+    p.add_argument("--eyes", default="")
     p.add_argument("--look", choices=("ok", "no"), default="")
     for name in ("count", "shape", "size", "gift"):
         p.add_argument("--" + name, choices=("ok", "no"))
     p.add_argument("--failed", default="")
     p = sub.add_parser("pairs")
-    p.add_argument("--file", required=True)
+    p.add_argument("--file")
     p.add_argument("--count")
     p.add_argument("--done", action="store_true")
     p = sub.add_parser("save")
@@ -2130,6 +2302,7 @@ def _parser():
         p.add_argument("--item-no", required=True)
         p.add_argument("--market", choices=list(FILL_BOX), default="smartstore")
         p.add_argument("--save", action="store_true")
+        p.add_argument("--resume", action="store_true")      # 쿠팡 — 넣다가 끊긴 것을 이어서
     p.add_argument("--later", action="store_true")
     p.add_argument("--product-no")
     p.add_argument("--attrs")
@@ -2183,9 +2356,13 @@ def finding(run) -> str:
 
 
 def command(run, a) -> str:
-    if a.cmd in ("todo", "auto") and a.without:
+    if a.cmd in ("todo", "auto", "brief") and a.without:
         kept_out(run, [m.strip() for w in a.without for m in w.split(",") if m.strip()])
+    if a.cmd == "brief":
+        return say(brief(run, a.begin, a.leg, a.sets), wait=True)
     if a.cmd == "todo":
+        if a.leg:
+            leg(run, a.leg)
         return todo(run)
     if a.cmd == "auto":
         return auto(run, a.sets)
@@ -2216,6 +2393,14 @@ def command(run, a) -> str:
         return kit(run, numbers(a.item_no))
     if a.cmd == "put":
         nos, parts = numbers(a.item_no), [p.strip() for p in a.part.split(",") if p.strip()]
+        if a.eyes:                                  # 대표이미지 여럿 — 본 결과는 상품마다 따로 적는다
+            seen = _load(a.eyes)
+            if parts != ["photo"] or not isinstance(seen, dict) or not all(isinstance(v, dict) and v and set(v) <= {"count", "shape", "size", "gift"} and set(v.values()) <= {"ok", "no"} for v in seen.values()):
+                raise Halt(EXIT_USAGE, "--eyes 는 --part photo 와 함께 {\"번호\":{\"count\":\"ok\",\"shape\":\"ok\",\"size\":\"ok\",\"gift\":\"ok\"}} — 값은 본 대로 ok 나 no.")
+            view = run.view()
+            return each([(run.job(n, view), v) for n, v in seen.items()], lambda job, v: put_many(run, job["item_no"], parts, argparse.Namespace(failed="", look="", **{k: v.get(k) for k in ("count", "shape", "size")}, gift=v.get("gift") or "")))
+        if not nos:
+            raise Halt(EXIT_USAGE, "--item-no 가 필요합니다.")
         if len(nos) == 1:
             return put_many(run, nos[0], parts, a)
         if a.failed or "photo" in parts:            # 눈으로 견준 결과와 까닭은 상품마다 다르다
@@ -2223,10 +2408,14 @@ def command(run, a) -> str:
         view = run.view()
         return each([(run.job(n, view), None) for n in nos], lambda job, _: put_many(run, job["item_no"], parts, a))
     if a.cmd == "fill":
-        return saving(run, a.item_no) if a.save else fill(run, a.item_no, a.market)
+        return saving(run, a.item_no) if a.save else fill(run, a.item_no, a.market, a.resume)
     if a.cmd == "filled":
         return filled(run, a)
     if a.cmd == "pairs":
+        if not a.file:
+            if not a.count:
+                raise Halt(EXIT_USAGE, "--file(지은 짝)이나 --count(메인 상품 개수)를 적으세요.")
+            return counted(run, _load(a.count))
         return pairs(run, _load(a.file), a.done, a.file if os.path.isfile(a.file) else "", _load(a.count) if a.count else None)
     if a.cmd == "window":
         b = run.batch(a.batch)

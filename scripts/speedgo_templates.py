@@ -361,17 +361,17 @@ BOXES = {"smartstore": "we1", "coupang": "we2", "elevenst": "we3", "lotteon": "w
 def window_js(group: dict) -> str:
     """전송 창에서 실행할 JS — 마켓마다 지금 고른 템플릿과 값을 읽어 JSON 으로 돌려준다. 읽기만 한다."""
     want = {k: {"p": PREFIX[k], "box": BOXES.get(k, ""), "title": (group["markets"].get(k) or {}).get("title", "")} for k in sap.MARKET_KEYS}
-    return """(function(W,F){var q=function(n){return document.querySelector('[name="'+n+'"]')},t=function(o){return o?(o.textContent||'').trim():''},out={};
+    return who.one_line("""(function(W,F){var q=function(n){return document.querySelector('[name="'+n+'"]')},t=function(o){return o?(o.textContent||'').trim():''},out={};
 Object.keys(W).forEach(function(m){var w=W[m],s=q(w.p+'_template'),b=w.box?q(w.box):null,r;if(!s){out[m]=null;return}
 r={options:[].filter.call(s.options,function(o){return w.title&&t(o)===w.title}).length,title:t(s.options[s.selectedIndex]),checked:b?!!b.checked:null};F.forEach(function(f){var e=q(w.p+'_'+f[1]);r[f[0]]=e?String(e.value).trim():''});out[m]=r});
-return JSON.stringify({markets:out})})(%s,%s)""" % (json.dumps(want, ensure_ascii=False), json.dumps(FIELDS))
+return JSON.stringify({markets:out})})(%s,%s)""" % (who.lit(want), who.lit(FIELDS)))
 
 
 def picks(group: dict) -> str:
     """전송 창에서 고를 것 — 브라우저 도구 한 번으로."""
     name = lambda k: "%s(%s)" % (BOXES[k], sap.BY_KEY[k]["label"])
-    return "전송 창에서 템플릿 고르기 — browser_fill_form 한 번으로. 제목이 글자까지 같은 것만, 목록에 없으면 고르지 않고 다음으로 간다. 상점 계정 칸(sstore·cstore …)은 건드리지 않는다.\n%s\n     켠다: %s · 끈다: %s" % (
-        "\n".join("     %s → %s" % (PREFIX[k] + "_template", m["title"]) for k, m in group["markets"].items()),
+    return "전송 창에서 템플릿 고르기 — browser_fill_form 한 번으로. 제목이 글자까지 같은 것만, 목록에 없으면 고르지 않고 다음으로 간다. 한 번에 안 들어간 칸만 browser_click 으로 하나씩 고친다. 상점 계정 칸(sstore·cstore …)은 건드리지 않는다.\n%s\n     켠다: %s · 끈다: %s" % (
+        "\n".join("     %s(%s 템플릿) → %s" % (PREFIX[k] + "_template", sap.BY_KEY[k]["label"], m["title"]) for k, m in group["markets"].items()),
         " ".join(name(k) for k in group["markets"] if k in BOXES), " ".join(name(k) for k in BOXES if k not in group["markets"]) or "없음")
 
 

@@ -1874,6 +1874,14 @@
       </div>
       <p class="sbsay" id="fAutoSendSub">확인하고 직접 보내요</p>
     </div>
+    <!-- 냥허브가 이 회원에게 연 때만 보인다 — 켤 때 보이는 글은 서버가 준 것 그대로 -->
+    <div class="card setbig" id="cpAttrsCard" hidden>
+      <div class="sbtop">
+        <b>쿠팡 속성 바로 넣기</b><b class="fsay" id="fCpAttrsSay" role="status" hidden></b>
+        <button class="switch" id="fCpAttrs" type="button" role="switch" aria-checked="false" aria-label="쿠팡 속성 바로 넣기"></button>
+      </div>
+      <p class="sbsay" id="fCpAttrsSub"></p>
+    </div>
     <!-- 스피드고 대표 템플릿이 없는 회원만 — 피클은 묻지 않고 api/setup/status 의 contact 를 쓴다(비면 [세팅 시작] 막힘) -->
     <div class="card setbig" id="tplCard" hidden>
       <div class="sbtop"><b>상품 페이지에 넣을 내 정보</b></div>
@@ -2304,6 +2312,17 @@
   </div>
 </div>
 
+<!-- 쿠팡 속성 바로 넣기 켜기 확인 -->
+<div class="sheet" id="cpAttrsSheet" role="alertdialog" aria-modal="true" aria-labelledby="cpAttrsTitle">
+  <div class="scrim" id="cpAttrsScrim"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <h3 id="cpAttrsTitle"></h3>
+    <div id="cpAttrsLines"></div>
+    <div class="actions"><button class="btn ghost" id="cpAttrsNo" type="button">취소</button><button class="btn" id="cpAttrsYes" type="button">켜기</button></div>
+  </div>
+</div>
+
 <!-- 정밀 예약을 처음 켤 때 · 정밀의 [지금 시작]을 누를 때 — 무엇을 하는지 한 번 알리고 시작한다 -->
 <div class="sheet" id="planSheet" role="alertdialog" aria-modal="true" aria-labelledby="planTitle">
   <div class="scrim" id="planScrim"></div>
@@ -2311,7 +2330,7 @@
     <div class="grab"></div>
     <h3 id="planTitle"></h3>
     <p class="desc" id="planWhat"></p>
-    <div class="actions"><a class="btn" id="planYes" href="prompt:냥아모 예약: 앱에 켜 둔 예약을 피클 예약에 맞춰 줘 — scripts/nyangamo_next.py booking 출력대로 (냥아모 미니앱)">예약 켜기</a><a class="btn" id="advGo" href="prompt:냥아모 정밀: 앱에서 지금 시작을 눌렀어 — scripts/precise_run.py auto 로 시작하고 출력대로 (냥아모 미니앱)">시작하기</a><button class="btn ghost" id="planNo" type="button">닫기</button></div>
+    <div class="actions"><a class="btn" id="planYes" href="prompt:냥아모 예약: 앱에 켜 둔 예약을 피클 예약에 맞춰 줘 — scripts/nyangamo_next.py booking 출력대로 (냥아모 미니앱)">예약 켜기</a><a class="btn" id="advGo" href="prompt:냥아모 정밀: 앱에서 지금 시작을 눌렀어 — scripts/precise_run.py brief --begin 출력대로 (냥아모 미니앱)">시작하기</a><button class="btn ghost" id="planNo" type="button">닫기</button></div>
   </div>
 </div>
 
@@ -2469,14 +2488,14 @@
 <div id="pcClipAsk" hidden><a class="lnkbtn pc-chat" data-demo="pc-chat" href="prompt:냥아모: 정밀모드에서 만든 쇼츠 영상을 이 채팅에 첨부해 줘 — precise.md «쇼츠 보내기»대로 (냥아모 미니앱)">채팅으로 받기</a></div>
 <div id="pcDriveAsk" hidden><a class="lnkbtn" data-demo="pc-drive" href="prompt:냥아모: 쇼츠를 정리할 구글 드라이브를 연결해 줘 — precise.md «드라이브 정리»대로 (냥아모 미니앱)">연결하기</a></div>
 <div id="pcAsks" hidden>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
-  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py todo 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
+  <a class="btn" href="prompt:냥아모 정밀: 할 일 이어서 해 줘 — scripts/precise_run.py brief 출력대로 (냥아모 미니앱)"></a>
 </div>
 
 <!-- 냥아모 권장가격 — 전부터 쓰던 회원에게 한 번만 묻는다. 답하면 다시 뜨지 않는다 -->
@@ -2825,7 +2844,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "2b1d62f7ec80";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "2c9fe213539c";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -8887,6 +8906,27 @@
     loadFilter();
     loadGiftSettings();
     loadMake();
+    loadCpAttrs();
+  }
+
+  // 쿠팡 속성 바로 넣기 — 켜짐과 안내 글의 정본은 냥허브
+  var cpAttrs = null;
+  function loadCpAttrs() { if (cset.precise_show) api("api/precise/cp-attrs").then(function (data) { if (data && data.ok) paintCpAttrs(data); }); }
+  function paintCpAttrs(data) {
+    cpAttrs = data;
+    $("cpAttrsCard").hidden = !data.can;
+    $("fCpAttrs").setAttribute("aria-checked", data.on ? "true" : "false");
+    $("fCpAttrsSub").textContent = data.on ? "정밀모드가 쿠팡 상품의 빈 속성을 바로 채워요" : "꺼짐 · 피클이 판매자센터 화면에서 넣어요";
+  }
+  function closeCpAttrs() { $("cpAttrsSheet").classList.remove("open"); }
+  function setCpAttrs(on) {
+    closeCpAttrs();
+    giftSay("fCpAttrsSay", "", "");
+    api("api/precise/cp-attrs", { method: "POST", body: on ? { on: true, ver: cpAttrs.ver } : { on: false } }).then(function (data) {
+      if (data && data.ok) return paintCpAttrs(data);
+      giftSay("fCpAttrsSay", clean(data && data.error) || "바꾸지 못했어요. 다시 눌러 주세요.", "bad");
+      loadCpAttrs();
+    });
   }
 
   function closeAutoSend() { $("autoSendSheet").classList.remove("open"); }
@@ -10581,6 +10621,17 @@
     if (tapped(this)) $("autoSendSheet").classList.add("open");
     else setCset("fAutoSend", "auto_send", false, paintAutoSend);
   });
+  $("fCpAttrs").addEventListener("click", function () {
+    if (!cpAttrs) return;
+    if (cpAttrs.on) return setCpAttrs(false);
+    $("cpAttrsTitle").textContent = cpAttrs.title;
+    $("cpAttrsLines").textContent = "";
+    cpAttrs.lines.forEach(function (line) { $("cpAttrsLines").appendChild(el("p", "desc", line)); });
+    $("cpAttrsSheet").classList.add("open");
+  });
+  $("cpAttrsYes").addEventListener("click", function () { setCpAttrs(true); });
+  $("cpAttrsNo").addEventListener("click", closeCpAttrs);
+  $("cpAttrsScrim").addEventListener("click", closeCpAttrs);
   $("autoSendYes").addEventListener("click", function () { closeAutoSend(); setCset("fAutoSend", "auto_send", true, paintAutoSend); });
   $("autoSendNo").addEventListener("click", closeAutoSend);
   $("autoSendScrim").addEventListener("click", closeAutoSend);
