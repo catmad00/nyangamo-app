@@ -376,12 +376,12 @@ def hand(run, to, why, at=0) -> Halt:
 
 
 def standing(run) -> list:
-    """새 실행이 다시 조회하지 않게 — 지금 사업자·세트권·뺄 마켓·공간 확보. 못 읽은 것은 적지 않는다."""
-    sets, clean, now = run.app("GET", "api/sets"), run.app("GET", "api/load").get("cleanup"), login_sets.load()["now"] or login_sets.BASE
+    """새 실행이 다시 조회하지 않게 — 지금 사업자·세트권·뺄 마켓·공간 확보(api/load 는 피클에게 회원 값이 아니라 기본값을 준다). 못 읽은 것은 적지 않는다."""
+    sets, clean, now = run.app("GET", "api/sets"), run.app("GET", "api/cleanup"), login_sets.load()["now"] or login_sets.BASE
     out = kept_out(run)
     return ["도매매 로그인 세트 %s(명령 앞의 이름표가 맞춰 준다 — 떼지 않는다)" % now, "보낼 때 빼는 마켓 %s" % (" · ".join(out) or "없음"),
             *(["세트권 %d장" % sets["free_sets"]] if isinstance(sets.get("free_sets"), int) else []),
-            *(["공간 확보 %s" % ("켜짐" if clean.get("on") else "꺼짐 — 올라간 상품을 지우지 않는다")] if isinstance(clean, dict) else [])]
+            *(["공간 확보 %s" % ("켜짐" if clean.get("on") else "꺼짐 — 올라간 상품을 지우지 않는다")] if isinstance(clean.get("on"), bool) else [])]
 
 
 def brief(run, begin=False, to="", sets=0) -> str:

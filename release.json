@@ -1,5 +1,5 @@
 {
- "build": "2c9fe213539c",
+ "build": "927310c4f6e9",
  "files": {
   "app/app.py": "911a195fdef711f123a19180cd1f10c1d4b231c4d604050b8a1a3d3b670985f8",
   "app/assets/nyangamo/badge-100.png": "a7e046c90c82eb657ea40cb76a0e79426c82538cc04969965138f802a516226a",
@@ -11,10 +11,10 @@
   "app/assets/nyangamo/logo.png": "8679cbbecf6f8243db38af9277b3475df70597697d90add4a7617f8a80974832",
   "app/fonts-OFL.txt": "459b16edcaf754c9e7efd91cc816ffa2e7f7e4e7e7a615a70c5a91fc897cb75e",
   "app/fonts-preview.css": "f63e9b59d94db6a48aae0636f15d02df5dfe7d1ef64a4f306bf0eba783b63cea",
-  "app/index.html": "865c83f10e43cf88e42547338ba24f7cda8cdcdfc18758ba6659b79e3a66d032",
+  "app/index.html": "e5749a787c424191b5ba2e30afbe6a866c1cfbbcccf45d2fae5ae3b24e30b2a4",
   "app/nyangamo-logo.png": "39e4a65195b4c6d5ab130b62db9a5c4f9f7e2eafe8494f7e5991504a77a03910",
   "app/nyangamo_biz.py": "0be7e5c5155be21b19687cfb9a95f7e4d314bed1473ef4bce10e9d15e16f75dd",
-  "app/nyangamo_core.py": "c725e631075ed2fbc7573309b6c10eae85a2be156cee601548e9dfa93b22bf87",
+  "app/nyangamo_core.py": "3bae5e340ac1620523a1e7c2ac6dc6484e2f40b32a87747fadd326ff7f58022f",
   "app/nyangamo_cpattrs.py": "f2bae7b1709f861a57d5b096df5c41aa7620cbc9fbe684c3acd655cba17630b5",
   "app/nyangamo_curation.py": "46c1b9f56fb5a546d955c5eac5cc994f51c36ccd8dea2befb172c7a2f493526b",
   "app/nyangamo_gift.py": "b5f1e6c584a04f0dbf0702c2456bc1a86be96b417c3d895761432214ff2458c4",
@@ -60,7 +60,7 @@
   "scripts/pair_check.py": "2327880885c9df422e895b280c7548fe2a5f99094ad0d59b9d4cc101002a4a48",
   "scripts/pair_find.py": "bec6cd4c336f2238fbb1610f9cbb98606b5388a7a1d65bd9c7832ac21fb44994",
   "scripts/precise_how.py": "0eafcc7fa56b108489fee0972bf1c016aa10b0733dbabb32efe60408e8bd0fb5",
-  "scripts/precise_run.py": "cc7b16f735533cab5815cd0cc42df5b5f50257fcc1b0ec8ded3eba2cd9aacafb",
+  "scripts/precise_run.py": "0f0d0062ffb90bae06b149fdc5c95fd9af93e976b6c4c6298c8f5c821edb749c",
   "scripts/presend.py": "e3cc475b555e196a48ef3ca89810c0ff2a896fcfc82ae385243d3fcbd2679cc3",
   "scripts/smartstore_fill.py": "bf30939b413a8e3e3af841e2a2f673d3bdc46eec7e950edc1ce3320f44c65807",
   "scripts/speedgo_batch_apply.py": "f4093efb80ce0cccd58431689f188efdb42c20e4520425be7badc4d51dfdfafa",
