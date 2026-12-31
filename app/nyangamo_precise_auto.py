@@ -83,6 +83,10 @@ def precise_bar(conn, x_user, docs=None, prefs=None):
         return run
     a = precise_auto(conn, x_user) if run.get("auto") else {}
     docs = [d for d in (_auto_docs(conn, x_user, a) if a else _precise_docs(conn, x_user)) if d["go"] and (a or _precise_stage(d, prefs) != "ok")]
+    if not a:                                             # 앞서 만들어 두고 아직 확인하지 않은 상품은 이번 묶음이 아니다 — 시계와 개수에 섞이지 않게
+        since = min((d.get("go_at") or 0 for d in docs if _precise_todo(d, prefs)), default=0)
+        docs = [d for d in docs if (d.get("go_at") or 0) >= since]
+        run.update(done=sum(1 for d in docs if not _precise_todo(d, prefs)), total=len(docs))
     pick = a and run["now"].endswith("고르는 중")
     last = set(a["made"][-1]) if a and a["made"] else set()
     batch = [] if pick else [d for d in docs if d["item_no"] in last] if a else docs
@@ -132,19 +136,22 @@ def _auto_sets(conn, x_user):
 
 def auto_today(conn, x_user):
     """«오늘» 카드의 숫자 — 모두 세트의 상품에서 한 번에 센다. today_items = 다 만든 상품 · today_failed = 그림이 안 됐거나 한 마켓이라도 못 올라간 상품 · today_ok = 다 만든 것에서 실패를 뺀 것
-    today_starts = 세트마다 실제로 시작한 때 · today_sets = 세트마다 {at, items, open(만들거나 보내는 중), sent, wait(보내기 전), hold(보류), bad, why(실패한 곳)}."""
+    today_starts = 세트마다 실제로 시작한 때 · today_sets = 세트마다 {at, items, open(만들거나 보내는 중), sent, wait(보내기 전), hold(보류), bad, why(실패한 곳), out(일부러 뺀 마켓)}."""
     prefs, runs, biz, sets = _precise_prefs(conn, x_user), _pay_runs(conn, x_user), send_biz(conn, x_user)[0], []
     made = ok = 0
     for docs in _auto_sets(conn, x_user):
         began = [runs[r]["at"] for r in {d.get("run") or d.get("ran") for d in docs} if r in runs and runs[r]["at"]]
-        row = {"at": min(began) if began else 0, "items": len(docs), "open": 0, "sent": 0, "wait": 0, "hold": 0, "bad": 0, "why": []}
+        row = {"at": min(began) if began else 0, "items": len(docs), "open": 0, "sent": 0, "wait": 0, "hold": 0, "bad": 0, "why": [], "out": []}
         for d in docs:
             send = _send_of(d, biz) or next(reversed(list((d.get("sends") or {}).values())), None)      # 그새 다른 사업자로 바꿨어도 보낸 것은 보낸 것이다
             went, done = _send_state(send), d["go"] and bool(d.get("hold") or _precise_stage(d, prefs) in ("look", "ok"))
             if not d["go"] or d["photo"]["state"] == "failed":
                 kind, why = "bad", ["그림"]
             elif went in ("failed", "partial"):
-                kind, why = "bad", [SEND_LABELS[m] for m, v in send["markets"].items() if m in SEND_LABELS and not v[0]] or ["전송"]
+                miss = [m for m, v in send["markets"].items() if m in SEND_LABELS and not v[0]]
+                out = [m for m in miss if _send_left_out(d, m, send["markets"][m][1])]
+                row["out"] += [SEND_LABELS[m] for m in out if SEND_LABELS[m] not in row["out"]]
+                kind, why = ("sent", []) if went == "partial" and out == miss else ("bad", [SEND_LABELS[m] for m in miss if m not in out] or ["전송"])
             else:
                 kind, why = "hold" if d.get("hold") else "sent" if went == "sent" else "open" if not done or went in ("sending", "unknown") else "wait", []
             row[kind] += 1
@@ -256,6 +263,19 @@ def _auto_choose(conn, x_user, look):
     return out
 
 
+def _auto_blank(conn, x_user, look):
+    """만들 짝이 모자랄 때 피클에게 메인 상품 개수를 물을 짝 — 이번에 이미 물은 것은 뺀다."""
+    since = precise_auto(conn, x_user).get("at", 0)
+    return [d for d in _auto_pool(conn, x_user, look)[2] if d.get("counted", 0) < since][:PRECISE_PLAN["items"] * 2]
+
+
+def _auto_next(conn, x_user, look):
+    """도는 예약이 곧 만들거나 개수를 물을 상품 — 화면에 보내는 짝을 줄일 때도 빼지 않는다(판매 중인지 보기·개수 적기가 그 목록을 쓴다)."""
+    if precise_auto(conn, x_user).get("state") != "run":
+        return set()
+    return {d["item_no"] for d in _auto_choose(conn, x_user, look) + _auto_blank(conn, x_user, look)}
+
+
 def _auto_near(conn, x_user):
     """이번 차례 공급사에서 이미 찾아 둔 짝 수 — 두 번째로 찾을 때부터는 어느 공급사 것이든 센다."""
     pick, turn = _auto_choose(conn, x_user, _precise_look(conn, x_user)), _auto_turn(conn, x_user)
@@ -332,6 +352,9 @@ def precise_auto_step():
         for d in _precise_docs(conn, x_user) if isinstance(data.get("live"), list) else []:      # 스피드고에 이미 올라가 있는 메인 상품 — 세트권을 쓰기 전에 뺀다
             if d["item_no"] in {_item_no(n) for n in data["live"][:200]} and not d["go"]:
                 _precise_put(conn, x_user, dict(d, booked=False, cant=now(), cant_code="LIVE", cant_say="이미 판매 중인 상품이에요"))
+        for d in _precise_docs(conn, x_user) if isinstance(data.get("unsold"), list) else []:      # 옵션 때문에 스마트스토어가 받지 않는 메인 상품
+            if d["item_no"] in {_item_no(n) for n in data["unsold"][:200]} and not d["go"]:
+                _precise_put(conn, x_user, dict(d, booked=False, cant=now(), cant_code="OPTION", cant_say="스마트스토어가 받지 않는 옵션이 있어요"))
         counts = data["counts"] if isinstance(data.get("counts"), dict) else {}
         for d in _precise_docs(conn, x_user):
             said = counts.get(d["item_no"])
@@ -367,9 +390,9 @@ def precise_auto_step():
             if wait:
                 return jsonify(ok=True, act="rest", next_at=wait, now=now(), auto=auto_view(conn, x_user))
             pick = _auto_choose(conn, x_user, look)
-            blank = [d for d in _auto_pool(conn, x_user, look)[2] if d.get("counted", 0) < a["at"]] if len(pick) < PRECISE_PLAN["items"] and "count" in (data.get("can") or []) else []
+            blank = _auto_blank(conn, x_user, look) if len(pick) < PRECISE_PLAN["items"] and "count" in (data.get("can") or []) else []
             if blank:                                       # 찾아 둔 짝이 있는데 개수만 비었다 — 새로 찾거나 접기 전에 한 번 읽게 한다
-                return jsonify(ok=True, act="count", items=[{"item_no": d["item_no"], "title": d["title"]} for d in blank[:PRECISE_PLAN["items"] * 2]], auto=auto_view(conn, x_user))
+                return jsonify(ok=True, act="count", items=[{"item_no": d["item_no"], "title": d["title"]} for d in blank], auto=auto_view(conn, x_user))
             far = not a["scanned"] and _auto_near(conn, x_user) < len(pick)      # 이번 차례에서 먼저 찾아 본다
             if (len(pick) < PRECISE_PLAN["items"] or far) and a["scanned"] < AUTO_SCANS and not _precise_scan(conn, x_user):
                 precise_auto(conn, x_user, dict(a, scanned=a["scanned"] + 1))

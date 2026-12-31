@@ -14,6 +14,7 @@ window.Precise = function (ui) {
   var st = { data: null, view: "home", step: 0, no: "", part: "photo", busy: false, error: "", timer: 0, seq: 0, seen: {}, order: [], pending: null,
              pick: null, shop: null, pool: null, word: "", mine: null, clip: null, known: null, spare: false, drawn: null, used: 0, layer: null, skip: 0 };
   var MALL = "https://domeme.domeggook.com/s/";
+  var DRIVE = "https://drive.google.com/drive/folders/";
   var home = $("pcHome"), sheet = $("pcSheet"), body = home;
 
   // ---------- 작은 부품 ----------
@@ -1024,7 +1025,14 @@ window.Precise = function (ui) {
       if (!st.clip || st.clip.file !== d.file) { if (st.clip) st.clip.drop(); st.clip = clip(d, j.item_no); }
       if (d.font_missed) box.appendChild(el("p", "pc-msg warn", "고른 글꼴 «" + clean(d.font_missed, 20) + "»을 받지 못해 기본체로 만들었어요. [쇼츠 다시]를 누르면 다시 받아 봐요"));
       box.appendChild(st.clip.box);
-      box.appendChild(el("p", "pc-say", KEPT));
+      box.appendChild(el("p", "pc-say", d.folder ? "내 구글 드라이브 «냥아모-클립»에 저장했어요. 올리고 싶은 곳에 직접 올려 보세요" : "앱에 저장했어요. 마켓에는 올리지 않아요"));
+      if (d.folder) {
+        var go = el("a", "lnkbtn", "드라이브에서 열기");
+        go.href = DRIVE + encodeURIComponent(d.folder);
+        go.target = "_blank";
+        go.rel = "noopener";
+        box.appendChild(go);
+      }
       driveAsk(box);
     },
     attrs: function (d, box, j) {

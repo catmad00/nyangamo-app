@@ -32,7 +32,7 @@ var c=j.singleChannelProduct,a=j.simpleAccountInfo||{},p=(c||{}).product||{};if(
 var own=(a.ownerChannelInfoList||[]).map(function(x){return String(x.fullUrl||x.url||'').replace(/[/]+$/,'').split('/').pop().toLowerCase()});
 if(C.slug?own.map(H).indexOf(C.slug)<0:C.ids.indexOf(H(String(a.accountId)))<0)return end('other');
 var code=String(((p.detailAttribute||{}).sellerCodeInfo||{}).sellerManagementCode||'');if(code!==C.no&&code.indexOf(C.no+'||')!==0)return end('stop',{why:'다른 상품임(판매자상품코드 '+code.slice(0,20)+')'});
-return end('ok',{edit:'%s/#/products/edit/'+c.productNo,film:!!((c.videos||[]).length||c.videoRegisterYn||(p.videos||[]).length||p.videoRegisterYn)})})(%%s)""" % (who.HASH_JS, CENTER)
+return end('ok',{edit:'%s/#/products/edit/'+c.productNo})})(%%s)""" % (who.HASH_JS, CENTER)
 
 FORM_JS = """(function(W){var t=function(v){return String(v==null?'':v).replace(/[^!-~¡-￮]+/g,' ').trim()},see=function(e){return e.getClientRects().length},J=function(s,o){return JSON.stringify(Object.assign({state:s},o))},K='ncp-product-attribute-table',
 f=[].find.call(document.querySelectorAll('iframe'),function(x){return /[/]products[/]edit[/]/.test(x.src)}),D=f&&f.contentDocument;if(!D||!D.body)return J('wait');
@@ -40,8 +40,9 @@ var A=function(q,p){return [].slice.call((p||D).querySelectorAll(q))},X=function
 o=A(Q,document).concat(A(Q)).filter(see),b=o.filter(function(m){return m.querySelector(K)}),p=o.filter(function(m){return b.indexOf(m)<0})[0];if(p)return J('popup',{why:t(p.innerText).slice(0,80)});
 if(W[0]&&A('*').some(function(e){return !e.children.length&&/입력할 상품속성이 없습니다/.test(e.textContent)&&see(e)})){var z={};W.forEach(function(w){z[w[0]]='이 카테고리에는 속성 칸이 없음'});return J('ready',{s:z,box:!!b[0],fold:false})}
 var R=A(K+' tr'),M=!b[0]&&A('button').some(function(e){return see(e)&&/속성 더 입력하기/.test(e.innerText)}),s={},n=0,
-g=function(r,v){var x=A('select',r)[0],z=x&&x.selectize,c,w,L=A('label',r);var T=x?[]:A('input,textarea',r).filter(function(e){return !/checkbox|radio|hidden/.test(e.type)});if(T[0])return T.some(function(e){return t(e.value)===v})?'ok':T.some(function(e){return t(e.value)})?'이미 다른 값':'직접 적는 칸';
-if(x){c=z?Object.keys(z.options).map(function(k){var q=z.options[k];return t(q.text||q.attributeValueText||q.name)}):X(A('option',x));w=X(A('.selectize-input .item',r));if(!w[0]&&x.value)w=X([x.options[x.selectedIndex]])}
+C=function(x){var z=x.selectize;return z?Object.keys(z.options).map(function(k){var q=z.options[k];return t(q.text||q.attributeValueText||q.name)}):X(A('option',x))},
+g=function(r,v){var S=A('select',r),x=S.filter(function(e){return C(e).indexOf(v)>=0})[0]||S[0],z=x&&x.selectize,c,w,L=A('label',r);var T=x?[]:A('input,textarea',r).filter(function(e){return !/checkbox|radio|hidden/.test(e.type)});if(T[0])return T.some(function(e){return t(e.value)===v})?'ok':T.some(function(e){return /[^0.,]/.test(t(e.value))})?'이미 다른 값':'직접 적는 칸';
+if(x){c=C(x);w=S[1]?[]:X(A('.selectize-input .item',r));if(S[1]&&z)w=[].concat(z.items||[]).map(function(k){var q=z.options[k]||{};return t(q.text||q.attributeValueText||q.name)}).filter(Boolean);if(!w[0]&&x.value)w=X([x.options[x.selectedIndex]])}
 else{c=X(L);w=X(L.filter(function(l){var i=l.querySelector('input');return i&&i.checked}))}
 return w.indexOf(v)>=0?'ok':!c[0]?'late':c.indexOf(v)<0?'목록에 없음':w[0]?'이미 다른 값':'pick'};
 W.forEach(function(w){var h=R.filter(function(r){var e=r.querySelector('th');return e&&t(e.textContent)===w[0]}).map(function(r){return g(r,w[1])});
@@ -103,5 +104,6 @@ def signin(market: str, names: tuple, other: bool) -> str:
         "지금 한 번만 로그인합니다.",
         *(["  먼저 %s 로 끝낸다(열린 채 다른 아이디로 들어가면 옛 계정으로 튕긴다)." % out] if other else []),
         "  %s 에서%s %s 한 번. 값은 읽거나 적지 않는다." % (at, " «이메일/판매자 아이디로 로그인» 칸에" if market == "smartstore" else "", "금고 «%s»·«%s» 로" % names if names else "사이트에 저장된 로그인으로"),
+        "  열었는데 이미 판매자 화면이면 로그인하지 않고 확인 JS 부터 다시 실행한다. 아이디·비밀번호 두 칸이 찬 것을 본 뒤에 [로그인]을 한 번만 누른다 — 비어 있으면 누르지 않는다. 안 들어가지면 화면의 까닭 글을 읽고 그대로 적는다.",
         "  들어간 뒤 어느 화면에 떨어지든 앞에서 받은 확인 JS 를 그 주소에서 다시 실행한다. ok 가 아니면 다시 로그인하지 않고 이 마켓은 못 넣은 것으로 적는다.",
         "  2단계 인증·인증번호·보안문자 → 넘어가지 않고 회원에게 알린다."))

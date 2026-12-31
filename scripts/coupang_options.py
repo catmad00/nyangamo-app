@@ -48,9 +48,15 @@ QTY_UNIT = {"개입": "개", "입": "개", "P": "개"}
 NUM_RE = re.compile(r"\d+\s*(?:개(?!월)|입|매|장(?![가-힣])|켤레|족|쌍|팩|롤|봉|병|캔|포(?![가-힣])|자루|묶음|박스|세트|pcs|P(?![A-Za-z0-9]))", re.I)      # 개수로 보이는 글 — QTY_RE 가 못 읽는 꼴(5개입·10매)이면 하나로 치지 않고 묻는다
 MEASURE_RE = re.compile(r"(?<![\w.,])(\d+(?:\.\d+)?)(ml|cc|l|kg|mg|g)(?![A-Za-z0-9])", re.I)      # 숫자에 붙은 단위만 — «13L»은 사이즈가 아니라 용량이다(12-28 13L(블랙)). 대문자 G 는 무게로 읽지 않는다(5G)
 PIECES_RE = re.compile(r"(?:[x*×]\s*)?(\d+)\s*(?:개입|개|입|매|장|팩|세트|P)(?![가-힣A-Za-z0-9])", re.I)
-FILLER_RE = re.compile(r"리뉴얼|신형|구형|신상(?:품)?|new|색상|컬러|colou?r", re.I)      # 값을 바꾸지 않는 말
+FILLER_RE = re.compile(r"리뉴얼|업그레이드|신형|구형|신상(?:품)?|new|색상|컬러|colou?r", re.I)      # 값을 바꾸지 않는 말
 SHADE_RE = re.compile(r"(?:연|진|다크|라이트|딥|소프트)?\s*(?:%s)(?:색|칼라|컬러)?" % COLOR_RE.pattern, re.I)
 CUT_RE = re.compile(r"[/,|·()\[\]]")
+NOTE_RE = re.compile(r"\([^()]*(?:소요|배송|입고|예약|품절)[^()]*\)")      # 값이 아니라 안내
+WHO = "성인|아동|유아|주니어|키즈|여성|남성|남아|여아"
+WORD_RE = re.compile(r"(?!.*(?:%s|세트|추가|리필|본품|단품|선택|랜덤|[용형]$))[가-힣]{2,8}" % WHO)      # 숫자·사이즈·대상이 없는 한 낱말 — 색이나 무늬 이름
+SIZED_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:cm|mm|인치|호|L|ml|세|개월|[-~]\s*\d)|(?<![A-Za-z])(?:\d?X{0,4}[SML])(?![A-Za-z])|(?<![가-힣])(?:특?대|중|소)형|(?<![가-힣])[대중소](?![가-힣])|%s" % WHO, re.I)      # 사이즈가 옵션마다 다르다는 표시
+FREE_RE = re.compile(r"(?:프리|원|free|one)[\s-]?(?:사이즈|size)|(?<![가-힣A-Za-z])(?:프리|free)(?![가-힣A-Za-z])", re.I)      # «프리사이즈»라고 적혀 있다(프리미엄·프리볼트 ✗)
+RANGE_RE = re.compile(r"(?<!\d)(\d{3})\s*[-~]\s*(\d{3})(?!\d)")
 ASIDE_RE = re.compile(r"([^()\[\]/]+?)\s*[(\[]([^()\[\]/]+)[)\]]")
 
 
@@ -81,7 +87,7 @@ def read_popup(html: str) -> tuple:
             if m and m[2] == "inputValues" and name in now:
                 unit = "%s___usableUnits%s" % (m[1], m[3])
                 rows.setdefault(m[1], {"code": m[1], "name": names.get(m[1], ""), "cells": []})["cells"].append({
-                    "label": " ".join(_html.unescape(label[1]).split()) if label else "", "name": name, "value": now[name].strip(), "group": groups.get(name, ""),
+                    "label": " ".join(_html.unescape(label[1]).split()) if label else "", "name": name, "value": now[name].strip() if name not in parser.options or name in parser.chosen else "", "group": groups.get(name, ""),
                     "unit": unit if unit in now else "", "units": parser.options.get(unit, []), "picks": parser.options.get(name)})
     if not rows or set(names) - set(rows):
         raise No("쿠팡API 가 답하지 않았습니다" if "쿠팡API" in html else "옵션 칸을 읽지 못했습니다")
@@ -108,9 +114,47 @@ def measured(name: str) -> dict:
     return {"kind": "용량" if unit.lower() in ("ml", "cc", "l") else "중량", "value": number + ("L" if unit in "lL" else unit.lower()), "pieces": int(pieces[0]) if pieces else 1, **({"color": words[0]} if words else {})}
 
 
+def _bared(names: list) -> list:
+    """모든 옵션에 똑같이 든 칸과 끝말을 뺀 이름 — «담요(소형)/그레이체크담요 · 담요(소형)/그린체크담요» → 그레이 · 그린."""
+    parts = [[p.strip() for p in n.split("/")] for n in names]
+    if len(names) < 2 or len({len(p) for p in parts}) != 1:
+        return names
+    keep = [k for k in range(len(parts[0])) if len({p[k] for p in parts}) > 1]
+    names = ["/".join(p[k] for k in keep) for p in parts]
+    tail = os.path.commonprefix([n[::-1] for n in names])
+    return [n[:len(n) - len(tail)].strip() for n in names]
+
+
 def only_colors(names: list) -> bool:
     """옵션이 색만 다른가 — 그럴 때만 자료의 한 값을 모든 옵션에 쓸 수 있다."""
-    return all(SHADE_RE.fullmatch(n.strip()) for n in names)
+    if len(names) > 1 and len(set(bare := _bared(names))) == len(names) and all(SHADE_RE.fullmatch(n) for n in bare):
+        return True
+    cut = [n.strip().rpartition("-") for n in names]
+    if len(names) > 1 and cut[0][0].strip() and len({c[0].strip() for c in cut}) == 1:      # «곰-화이트 · 곰-그린» — 앞말이 모두 같으면 다른 것은 색뿐이다(12-28 물막이)
+        names = [c[2] for c in cut]
+    names = [NOTE_RE.sub("", n).strip() for n in names]
+    known = [bool(SHADE_RE.fullmatch(n)) for n in names]
+    return all(known) or sum(known) * 2 >= len(names) > 1 and all(k or WORD_RE.fullmatch(n) for k, n in zip(known, names))      # 절반 넘게 색이면 나머지 한 낱말(네츄럴·토파즈)도 색 이름이다
+
+
+def only_sizes(names: list) -> bool:
+    """옵션이 사이즈·용량만 다른가 — 그럴 때만 자료의 한 색을 모든 옵션에 쓸 수 있다."""
+    return all(SIZE_RE.match(n.strip()) or measured(n) and "color" not in measured(n) for n in names)
+
+
+def _pick(label: str, name: str, picks: list) -> str:
+    """고르는 칸 — 옵션 이름이 말하는 목록의 값 하나. 분명하지 않으면 ''."""
+    if "신발" in label:
+        both = RANGE_RE.search(name)
+        if both:                                    # «36-37(230-235)» — 두 치수 값이 목록에 있으면 그것, 없으면 큰 쪽. 큰 쪽은 두 치수가 옵션 이름에 보일 때만(_feet_seen)
+            return next((p for p in picks if _flat(p).replace("~", "-") == "-".join(both.groups())), "") or (both[2] if both[2] in picks and 0 < int(both[2]) - int(both[1]) <= 10 else "")
+        feet = {n for n in re.findall(r"(?<!\d)(\d{3})(?!\d)", name) if n in picks}
+        return feet.pop() if len(feet) == 1 else ""
+    shades = {m for m in COLOR_RE.findall(name)} if "색상" in label else set()
+    if len(shades) != 1:
+        return ""
+    shade = shades.pop()
+    return next((hit[0] for hit in ([p for p in picks if p.startswith(shade)], [p for p in picks if shade in p]) if len(hit) == 1), "")
 
 
 def split_name(name: str) -> dict:
@@ -129,7 +173,8 @@ def split_name(name: str) -> dict:
         out["color"] = _color(rest[0])
     elif len(rest) == 2 and not sizes and sum(bool(COLOR_RE.search(p)) for p in rest) == 1:
         rest.sort(key=lambda p: not COLOR_RE.search(p))
-        out = {"color": _color(rest[0]), "size": rest[1]}
+        inner = re.search(r"\(([^()]+)\)$", rest[1])      # «담요(소형)» — 사이즈 칸에 상품 이름까지 적지 않는다
+        out = {"color": _color(rest[0]), "size": inner[1] if inner and SIZE_RE.match(inner[1].strip()) else rest[1]}
     return out
 
 
@@ -150,8 +195,11 @@ def _flat(text: str) -> str:
 
 
 def _said(label: str, values: dict) -> str:
-    """자료에 적어 둔 값 — 이름이 같거나, 창의 이름이 그 말로 끝나는 것(패션의류/잡화 사이즈 ← 사이즈)."""
+    """자료에 적어 둔 값 — 이름이 같거나, 창의 이름이 그 말로 끝나거나(패션의류/잡화 사이즈 ← 사이즈), 둘 중 하나를 적는 칸(색상/향 ← 색상). 같은 칸도 창을 열 때마다 이름이 다르게 온다(12-28 실핀)."""
     want = _flat(label)
+    either = {str(v).strip() for k, v in values.items() if "/" in want and _flat(k) in want.split("/")}
+    if len(either) == 1 and not any(_flat(k) == want for k in values):
+        return either.pop()
     return next((str(v).strip() for k, v in values.items() if _flat(k) == want), "") or next((str(v).strip() for k, v in values.items() if _flat(k) and want.endswith("/잡화" + _flat(k))), "")
 
 
@@ -170,6 +218,25 @@ def _fit(cell: dict, value: str) -> tuple:
     return value, ""
 
 
+def _feet_shown(row: dict) -> str:
+    """두 치수를 겸하는 신발인데 목록에는 한 치수뿐일 때, 구매자가 고르는 이름에 두 치수가 보이게 색상 칸에 적을 옵션 이름 그대로. 그런 신발이 아니면 ''. 보일 칸이 없으면 No(물어도 풀리지 않는다)."""
+    both = RANGE_RE.search(row["name"])
+    size = next((c for c in row["cells"] if "신발" in c["label"] and c["picks"]), None)
+    if not both or not size or "-" in _pick(size["label"], row["name"], size["picks"]):
+        return ""
+    if not any("색상" in c["label"] and c["picks"] is None and (not c["value"] or both[0] in c["value"]) for c in row["cells"]):
+        raise No("«%s»는 두 치수를 겸하는데 쿠팡에는 한 치수만 적혀 구매자가 알 수 없습니다" % row["name"])
+    return row["name"].strip()
+
+
+def _said_for(label: str, name: str, values: dict) -> str:
+    """옵션마다 따로 적은 값 — «사이즈[성인용]»은 이름에 성인용이 든 옵션의 것. 둘 넘게 맞으면 이름이 똑같은 것만. «사이즈[모두]»는 모든 옵션이 같은 값인 것을 자료에서 보고 적은 것."""
+    if (every := next((str(v).strip() for k, v in values.items() if (m := re.fullmatch(r"([^\[]+)\[모두\]", k.strip())) and _said(label, {m[1]: v})), "")):
+        return every
+    hits = {m[2].strip(): str(v).strip() for k, v in values.items() if (m := re.fullmatch(r"([^\[]+)\[(.+)\]", k.strip())) and _said(label, {m[1]: v}) and _flat(m[2]) in _flat(name)}
+    return next((v for k, v in hits.items() if _flat(k) == _flat(name)), "") or (next(iter(hits.values())) if len(set(hits.values())) == 1 else "")
+
+
 def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple:
     """빈 칸 하나 → (값, 단위, 적힌 값인가). 옵션 이름에 있으면 그것(옵션마다 다르다), 없으면 자료에 적어 둔 값. 어디에도 없으면 No."""
     got, said = split_name(row["name"]), _said(cell["label"], values)
@@ -177,6 +244,14 @@ def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple
     kind = "용량" if "용량" in cell["label"] else "중량" if re.search("중량|무게", cell["label"]) else ""
     if "사이즈" in cell["label"] and re.fullmatch(r"\d+(?:\.\d+)?L", own, re.I) and any("용량" in c["label"] for c in row["cells"]):
         own = ""
+    if (each := _said_for(cell["label"], row["name"], values)):
+        return (*_fit(cell, each), True)
+    if "색상" in cell["label"] and not cell["picks"] and row.get("feet"):
+        own = row["feet"]
+    elif cell["picks"]:
+        own = _pick(cell["label"], row["name"], cell["picks"]) or own
+    elif "색상" in cell["label"] and not own and row.get("many") and WORD_RE.fullmatch(NOTE_RE.sub("", row["name"]).strip().rpartition("-")[2].strip()):
+        own = row["name"].strip()                   # 판매자가 그 이름으로 고르게 한 것 — 옵션 이름 그대로
     if kind:
         size = measured(row["name"])
         if size.get("kind") == kind and (size["pieces"] == 1 or "개당" in cell["label"]):
@@ -190,7 +265,7 @@ def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple
             raise No("상품 이름에 개수가 있습니다 — 보내는 낱개가 모두 몇 개인지 «수량» 값이 필요합니다")
         else:
             own = _quantity(row["name"], count)
-    if not own and row.get("many") and not row.get("plain"):      # 무엇이 옵션마다 다를지 칸 이름으로는 모른다(길이·재질도) — 한 값으로 모두 채우지 않는다(12-28 «용량=13L»을 다른 용량에도 넣을 뻔했다)
+    if not own and row.get("many") and not row.get("plain") and not ("색상" in cell["label"] and row.get("sized")):      # 무엇이 옵션마다 다를지 칸 이름으로는 모른다(길이·재질도) — 한 값으로 모두 채우지 않는다(12-28 «용량=13L»을 다른 용량에도 넣을 뻔했다)
         raise No("«%s»에서 «%s» 값을 확실히 읽지 못했습니다 — 옵션마다 다를 수 있어 한 값으로 채울 수 없습니다" % (row["name"], cell["label"]))
     value = own or said
     if not value:
@@ -198,11 +273,18 @@ def _value(row: dict, cell: dict, count: int, values: dict, title: str) -> tuple
     return (*_fit(cell, value), bool(said))
 
 
-def plan(rows: list, count: int = 0, values: dict | None = None, title: str = "") -> dict:
-    """빈 칸에 넣을 값 {칸 이름: 값}. 하나라도 확실하지 않으면 No(lack = 값이 없는 칸들)."""
+def _one_size(cell: dict, names: list, title: str) -> bool:
+    """옵션이나 상품명에 프리사이즈라고 적힌 상품의 사이즈 칸인가 — 적혀 있지 않으면 FREE 로 짐작하지 않는다."""
+    return "사이즈" in cell["label"] and not cell["units"] and (not cell["picks"] or "FREE" in cell["picks"]) and any(FREE_RE.search(t) for t in [title, *names]) and not any(SIZED_RE.search(NOTE_RE.sub("", n)) for n in names)
+
+
+def plan(rows: list, count: int = 0, values: dict | None = None, title: str = "", free: bool = False) -> dict:
+    """빈 칸에 넣을 값 {칸 이름: 값}. 하나라도 확실하지 않으면 No(lack = 값이 없는 칸들). free = 상품명·옵션의 «프리사이즈»를 FREE 로 적어도 되는 때(상세를 본 뒤 — 상세에 치수가 있으면 그것이 먼저다)."""
     out, seen, lack, why = {}, set(), [], ""
+    names = [r["name"] for r in rows]
+    plain, sized = only_colors(names), len(rows) > 1 and only_sizes(names)
     for r in rows:
-        full, boxes = [], {}
+        full, boxes, feet = [], {}, _feet_shown(r)
         for c in r["cells"]:
             boxes.setdefault(c["group"] or c["name"], []).append(c)
         for cells in boxes.values():
@@ -212,8 +294,11 @@ def plan(rows: list, count: int = 0, values: dict | None = None, title: str = ""
             good = []
             for c in cells:
                 try:
-                    good.append((c, _value(dict(r, many=len(rows) > 1, plain=only_colors([x["name"] for x in rows])), c, count, values or {}, title)))
+                    good.append((c, _value(dict(r, many=len(rows) > 1, plain=plain, sized=sized, feet=feet), c, count, values or {}, title)))
                 except No as exc:
+                    if free and _one_size(c, names, title):
+                        good.append((c, ("FREE", "", False)))
+                        continue
                     why = why or str(exc)
             if not good:
                 lack += [c for c in cells if c["label"] not in [x["label"] for x in lack]]
@@ -272,7 +357,7 @@ def ahead(sg: Cleaner, no: str, count: int, values: dict, apply: bool = False, t
     except No as exc:
         return dict(out, why=str(exc))
     try:
-        put = plan(rows, count, values, title)
+        put = plan(rows, count, values, title, True)
     except No as exc:
         return dict(out, state="lack", lack=exc.lack, why=str(exc))
     try:
@@ -378,7 +463,7 @@ def fix(sg: Cleaner, no: str, count: int, apply: bool, own=None, values=None) ->
     params = {"itemNo": no, "errorDetail": state["options"][no]}
     try:
         fields, rows = read_popup(_popup(sg, params))
-        put = plan(rows, count, values)
+        put = plan(rows, count, values, free=True)
     except No as exc:
         return EXIT_PARTIAL, "채우지 않았습니다: %s.%s 거절된 그대로 적으세요." % (exc, " 값이 필요한 칸: %s — 상세나 사진에서 본 값이 있으면 --set \"이름=값\" 을 붙여 한 번 더, 없으면 지어내지 말고" % ask(exc.lack) if exc.lack else "")
     lines = ["  %s → %s" % (r["name"] or "이 상품", " · ".join("%s %s%s" % (c["label"], put.get(c["name"], c["value"]), put.get(c["unit"], "") if c["unit"] else "") for c in r["cells"])) for r in rows]

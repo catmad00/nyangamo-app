@@ -45,8 +45,8 @@ BRIEF = 26                               # 후보로 보여 주는 제목 길이
 PAGES = 12                               # 추가 상품 목록 쪽(100개씩)
 VARIANT = re.compile(r"\([^)]*\)|\[[^\]]*\]|\d+(?:\.\d+)?\s*(?:mm|cm|ml|kg|g|l|m|p|호|종|색|개입|개|매|장|인용|단|구|인치)?|"
                      r"블랙|화이트|그레이|네이비|베이지|핑크|브라운|레드|블루|그린|옐로우|퍼플|민트|아이보리|투명|검정|흰색|회색|대형|중형|소형|특대|미니|랜덤|색상|\b(?:xs|s|m|l|xl|xxl)\b", re.I)
-# 손님이 골라야 맞는 치수(신발 250·250-255mm, 옷 S~5XL·44~99) — 하나로 정해 보내면 못 쓰는 사은품이 된다. FREE·ml·cm 는 아니다
-SIZED = re.compile(r"(?<!\d)2[0-9][05]\s*(?:mm\b|[-~]\s*2[0-9][05]|$)|(?<![A-Za-z0-9])(?:XS|S|M|L|X{1,4}L|[2-6]XL)(?![A-Za-z0-9])|(?<!\d)(?:44|55|66|77|88|99)(?:반|\s*사이즈|$)", re.I)
+# 손님이 골라야 맞는 치수(신발 250·250-255mm, 옷 S~5XL·44~99)와 충전 단자·기종 — 하나로 정해 보내면 못 쓰는 사은품이 된다. FREE·ml·cm 는 아니다
+SIZED = re.compile(r"(?<!\d)2[0-9][05]\s*(?:mm\b|[-~]\s*2[0-9][05]|$)|(?<![A-Za-z0-9])(?:XS|S|M|L|X{1,4}L|[2-6]XL)(?![A-Za-z0-9])|(?<!\d)(?:44|55|66|77|88|99)(?:반|\s*사이즈|$)|[58]\s*핀(?!셋)|(?<![A-Za-z])C\s*타입|라이트닝|(?:아이폰|갤럭시|에어팟|버즈)\s*[A-Za-z]*\d", re.I)
 HOW_WORDS = """메인 상품마다 «같은 자리에서 같은 일에 같이 쓰는» 물건을 떠올려, 그 물건의 이름 낱말을 어울리는 순서로 10개쯤 적는다. 프로그램이 그 공급사 상품명에서 그 낱말을 찾는다.
 - «파는 것»에 있는 이름을 먼저 쓰고, 거기 없어도 꼭 어울리는 것은 더 적는다.
 - 상품명에 실제로 쓰일 짧은 이름으로(○ 보조배터리·넥워머·병솔 ✗ 겨울 용품·청소). 이것 없이는 아쉬운 것 → 같은 자리에서 함께 쓰는 것 → 닦고 보관하는 것 → 메인 상품으로 하는 그 일을 하는 동안이나 바로 앞뒤에 누구나 손이 가는 소모품·소품(운동할 때 → 수건, 책상 정리할 때 → 케이블 타이) 차례. 자리만 같은 물건은 적지 않는다. 메인 상품과 같은 물건은 적지 않는다."""
@@ -61,6 +61,7 @@ HOW_COUNT = """할 일: 메인 상품 개수와 크기 적기 — 아래 글로 
 - 추가 상품이 메인 상품 하나에 쓰기에 모자라거나 안 맞으면 "drop":true."""
 HOW_LOOK = """칸마다 왼쪽 메인 상품 · 오른쪽 추가 상품. 같이 쓰거나, 메인 상품으로 하는 그 일을 하는 동안이나 바로 앞뒤에 쓰는 것이 한 장면으로 그려지면 ["이유 한 줄", "추가 상품 이름"], 자리만 같고 하는 일이 다르거나 · 이미 들어 있거나 · 상품명과 옵션에 적힌 개수·크기로는 메인 상품 하나에 쓰기에 모자라거나 안 맞거나 · 사진 속 물건이 이름과 다르거나 · 어느 쪽이든 유명 상표의 로고·글자나 캐릭터가 보이거나 · 맞아야 하는 크기인데 모르면 "no".
 이유는 손님이 읽을 말. 이름은 원 상품명에 있는 단어로 «수식어+지칭어» 1~3단어·16자."""
+HOW_CLEAN = """어울리는 짝인데 오른쪽 사진에 글자·다른 물건·손이 겹쳤거나 여러 개가 겹쳐 있으면 셋째 자리에 "no" 를 더 적는다: ["이유", "이름", "no"]. 짝을 버리는 것이 아니라, 똑같이 어울리는 다음 후보의 사진이 더 깨끗한지만 본다."""
 
 
 def key_of(title: str) -> str:
@@ -97,9 +98,10 @@ def brief(title: str, size: int = BRIEF) -> str:
 
 
 class Finder:
-    def __init__(self, app=app_call, root=None, clock=time.time, photo=None, goods=None, live=None):
+    def __init__(self, app=app_call, root=None, clock=time.time, photo=None, goods=None, live=None, page=None):
         self.app, self.root, self.clock = app, root or os.path.join(ns.ROOT, "pairs"), clock
         self.photo, self.goods = photo, goods or gp.gather
+        self.page = page or (gp.read if goods is None else lambda no: {})      # 상품 화면의 글만 — 메인 상품의 옵션을 미리 본다
         self.live = live or on_sale                      # 이미 판매 중인 번호 — 정밀 메인 상품에서 뺀다
         self.dry = []                                    # 볼 메인 상품이 없던 공급사 — 앱이 하루 동안 다음 공급사부터 본다
         os.makedirs(self.root, exist_ok=True)
@@ -192,6 +194,7 @@ class Finder:
                     if left and len(picked) + len(fresh) < want:
                         fresh.append(left.pop(0))
             sold = self.sold([m["item_no"] for m in fresh])
+            sold |= self.unsold([m["item_no"] for m in fresh if m["item_no"] not in sold])
             picked += [m for m in fresh if m["item_no"] not in sold]
             if not sold:
                 break
@@ -214,6 +217,19 @@ class Finder:
             return set()
         if got:
             print("이미 판매 중이라 뺀 메인 상품: %s" % " ".join(got))
+        return set(got)
+
+    def unsold(self, nos):
+        """옵션 때문에 스마트스토어가 받지 않을 번호 — 세트권과 그림을 쓰기 전에 거른다. 못 읽은 것은 그대로 둔다."""
+        def one(no):
+            try:
+                return self.page(no).get("off") or ""
+            except (gp.NoPage, OSError, ValueError):
+                return ""
+        with ThreadPoolExecutor(3) as pool:
+            got = {no: why for no, why in zip(nos, pool.map(one, nos)) if why}
+        if got:
+            print("스마트스토어가 받지 않을 옵션이라 뺀 메인 상품: " + " · ".join("%s(%s)" % kv for kv in got.items()))
         return set(got)
 
     def one_main(self, no):
@@ -411,7 +427,11 @@ class Finder:
 
     def step(self, state):
         self.check(state)
+        for m in state["mains"]:                         # 똑같이 어울리는 후보가 더 없다 — 사진이 덜 깨끗해도 가장 어울리던 짝을 쓴다(대표이미지는 그 사진을 보고 그린다)
+            if m.get("spare") and not m["ok"] and (m["done"] or m["picks"][m["at"]]["fit"] < m["spare"]["fit"] or state["round"] >= ROUNDS):
+                m.update(ok=[m.pop("spare")], done=True)
         self.save(state)
+        self.tell(state)
         self.now(state)
         ask = [m for m in state["mains"] if not m["done"]]
         if ask and state["round"] < ROUNDS:
@@ -472,22 +492,27 @@ class Finder:
         files, nos = state["rest"].pop(0)
         shown = state["shown"] = {k: state["all"][k] for k in nos}
         by = {m["id"]: m for m in state["mains"]}
-        return self.ask(state, "\n".join(["할 일: 사진으로 확인 — %s" % " · ".join(files), HOW_LOOK] + ["%s. %s + %s" % (k, by[i]["title"], self.whole(by[i]["picks"][by[i]["at"]])) for k, i in shown.items()]
+        return self.ask(state, "\n".join(["할 일: 사진으로 확인 — %s" % " · ".join(files), HOW_LOOK] + ([HOW_CLEAN] if state["kind"] == "adv" and not state.get("one") else []) + ["%s. %s + %s" % (k, by[i]["title"], self.whole(by[i]["picks"][by[i]["at"]])) for k, i in shown.items()]
                          + ["적어서 %s look --file '{\"1\":[\"실 끝을 바로 잘라요\",\"미니 가위\"],\"2\":\"no\"}'" % ME]))
 
     # ---- 3. 사진 판정 → 저장 ----
     def look(self, data):
         state = self.load()
         shown = state.get("shown") or {}
-        if not shown or not isinstance(data, dict) or set(shown) - set(data) or any(data[k] != "no" and not (isinstance(data[k], list) and len(data[k]) == 2 and str(data[k][0]).strip()) for k in shown):
+        fine = lambda v: v == "no" or isinstance(v, list) and (len(v) == 2 or len(v) == 3 and v[2] == "no" and state["kind"] == "adv") and str(v[0]).strip()
+        if not shown or not isinstance(data, dict) or set(shown) - set(data) or not all(fine(data[k]) for k in shown):
             raise Halt(EXIT_USAGE, "시트의 모든 칸(%s)을 [\"이유\",\"이름\"] 이나 \"no\" 로 적으세요." % (" ".join(shown) or "없음"))
         by = {m["id"]: m for m in state["mains"]}
         for k, i in shown.items():
             m = by[i]
-            if data[k] != "no":
-                m.update(ok=[dict(m["picks"][m["at"]], why="같이 씀|" + str(data[k][0]).strip(), name=str(data[k][1]).strip())], done=True)
+            pick = dict(m["picks"][m["at"]], why="같이 씀|" + str(data[k][0]).strip(), name=str(data[k][1]).strip()) if data[k] != "no" else None
+            if pick and (len(data[k]) == 2 or state.get("one")):
+                m.update(ok=[pick], done=True)
+                m.pop("spare", None)
             else:
                 m["at"] += 1
+                if pick and not m.get("spare"):
+                    m["spare"] = pick
         state["shown"] = {}
         self.save(state)
         self.tell(state)

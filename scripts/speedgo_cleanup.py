@@ -364,6 +364,19 @@ def market_ids(html: str) -> tuple:
     return ids, shops
 
 
+def sent_prices(html: str) -> dict:
+    """전송 목록 → {상품번호: {price 마켓판매가(할인 뒤, 무료배송이면 배송비 포함), cost 도매매공급가, rate, op_rate, add, discount}}. 상품번호가 붙은 칸만 읽는다 — 옆의 예시 글이나 다른 줄의 값을 집지 않게. 못 읽은 상품은 뺀다."""
+    out, num = {}, lambda t: float(t.replace(",", "")) if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", t.strip()) else None
+    for m in re.finditer(r"""<div class="ac">\s*([\d,]+)\s*</div>\s*</td>\s*<td>\s*<div class="ac"\s+id="realPrice_(\d+)">\s*([\d,]+)\s*</div>""", html):
+        box = {}
+        for tag in re.findall(r"<input\b[^>]*\b(?:id|name)=[\"']change[A-Za-z]+_%s[\"'][^>]*>" % m[2], html):
+            name, value = re.search(r"change([A-Za-z]+)_", tag), re.search(r"\bvalue=[\"']([^\"']*)", tag)
+            box[name[1]] = num(value[1]) if value else None
+        if all(box.get(k) is not None for k in ("Rate", "Dis", "Add")):
+            out[m[2]] = {"price": int(num(m[3])), "cost": int(num(m[1])), "rate": box["Rate"], "op_rate": box.get("OpRate"), "add": int(box["Add"] - (box.get("Del") or 0)), "discount": box["Dis"]}
+    return out
+
+
 def why_failed(sg: Cleaner, market: str, no: str) -> str:
     """전송로그에서 마지막 실패의 까닭(읽기만) — 목록에 «전송실패»라고만 있을 때. 못 읽으면 ''."""
     try:
@@ -376,10 +389,10 @@ def why_failed(sg: Cleaner, market: str, no: str) -> str:
 
 
 def results(sg: Cleaner, market: str, nos: list) -> dict:
-    """이 상품들이 그 마켓에 올라갔나(읽기만) → {live 올라간 번호, failed 실패 줄만 있는 번호, notes {번호: 거절 글}, options {번호: 쿠팡 옵션 링크 값}, ids {번호: 마켓상품번호}, shops {번호: 스마트스토어 주소 이름}}."""
+    """이 상품들이 그 마켓에 올라갔나(읽기만) → {live 올라간 번호, failed 실패 줄만 있는 번호, notes {번호: 거절 글}, options {번호: 쿠팡 옵션 링크 값}, ids {번호: 마켓상품번호}, shops {번호: 스마트스토어 주소 이름}, prices {번호: sent_prices 한 줄}}."""
     html, live = _only(sg, "SUCCESS", market, nos)
     ids, shops = market_ids(html)
-    out = {"live": [n for n in nos if n in live], "failed": [], "notes": {}, "options": {}, "ids": ids, "shops": shops}
+    out = {"live": [n for n in nos if n in live], "failed": [], "notes": {}, "options": {}, "ids": ids, "shops": shops, "prices": {n: v for n, v in sent_prices(html).items() if n in live}}
     if len(out["live"]) == len(nos):
         return out
     html, bad = _only(sg, "ERROR", market, nos)

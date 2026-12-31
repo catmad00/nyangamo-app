@@ -19,7 +19,7 @@ PRECISE_CANDS = (6, 8)                         # 피클이 어울리는 순서�
 PRECISE_COLORS = (("black", "블랙", "#05070D"), ("white", "화이트", "#FFFFFF"), ("navy", "네이비", "#14243C"),
                   ("charcoal", "차콜", "#3B3F45"), ("warmgray", "웜그레이", "#6E665F"), ("cream", "크림", "#F5EFE4"))
 PRECISE_FONTS = (("Pretendard", "기본체"), ("Black Han Sans", "검은고딕"), ("Do Hyeon", "도현"), ("Jua", "주아"), ("Hahmlet", "함렛"))
-PRECISE_PREFS = {"intro": True, "extra": True, "shorts": True, "attrs": True,       # 이 화면에서만 바꾼다 — [설정]에 같은 칸을 두지 않는다
+PRECISE_PREFS = {"intro": True, "extra": True, "shorts": False, "attrs": True,       # 이 화면에서만 바꾼다 — [설정]에 같은 칸을 두지 않는다
                  "color": "random", "own_color": "#7B3F8C", "font": "Pretendard"}
 PRECISE_MAKES = ("naming", "photo", "attrs", "extra", "shorts", "intro")     # 만드는 순서 — 그림을 맡겨 놓고, 그림이 필요 없는 것을 나란히 한다
 PRECISE_PARTS = ("cands",) + PRECISE_MAKES
@@ -39,6 +39,8 @@ PRECISE_PC_FRESH = 3 * 60                      # 초 — PC 냥AI 현황은 이�
 def _precise_prefs(conn, x_user):
     row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("precise:" + x_user,)).fetchone()
     saved = (_json(row["v"]) if row else None) or {}
+    if not saved.get("film"):                               # 쇼츠를 늘 만들던 판에서 저장된 값 — 끈 뒤로 회원이 스스로 켠 것만 따른다
+        saved.pop("shorts", None)
     return {k: saved[k] if k in saved and _precise_pref_ok(k, saved[k]) else v for k, v in PRECISE_PREFS.items()}       # 없어진 색을 골라 뒀으면 처음 값
 
 
@@ -466,9 +468,12 @@ def _precise_view(conn, x_user):
     sent = [d for d in jobs if d["stage"] == "ok"]
     for d in sent:                                          # 끝난 상품은 이름과 사진만
         d["cands"]["items"], d["attrs"] = [], {"state": d["attrs"]["state"], "rows": [r for r in d["attrs"].get("rows") or [] if r["market"] == "coupang"]}      # 쿠팡 것은 저장할 때 쓴다
-    jobs = [d for d in jobs if d not in sent[:-PRECISE_SENT]]
+    groups = _send_groups(conn, x_user)
+    busy = {i["item_no"] for g in groups for i in g["items"] if i["ask"] and i["state"] != "sent" or i["state"] in ("sending", "unknown") or {i["fill"], i["fill_cp"]} & {"want", "doing"}}      # 보내거나 속성을 넣는 중인 것은 오래전에 찾아 둔 짝이어도 뺄 수 없다
+    jobs = [d for d in jobs if d not in sent[:-PRECISE_SENT] or d["item_no"] in busy]
     pairs = sorted((d for d in docs if not d["go"] and not d.get("off")), key=lambda d: _precise_rank(look, d))
-    more, pairs = len(pairs), [d for i, d in enumerate(pairs) if i < PRECISE_PAIRS or d.get("on")]
+    soon = _auto_next(conn, x_user, look)
+    more, pairs = len(pairs), [d for i, d in enumerate(pairs) if i < PRECISE_PAIRS or d.get("on") or d["item_no"] in soon]
     for d in jobs + pairs:
         d["skip"] = bool(d.get("skip"))
         d["way"], d["way_ai"] = _precise_way(d), _precise_way_ai(d)
@@ -481,16 +486,17 @@ def _precise_view(conn, x_user):
         for part in PRECISE_MAKES:
             d.pop(part)
     room = PRECISE_BYTES
-    for d in jobs + sorted(pairs, key=lambda d: not d["on"]):      # 만드는 것과 고른 짝은 늘 싣는다 — 넘치면 추가 상품 후보를 빼고, 그래도 넘치면 예비부터 뺀다
+    for d in jobs + sorted(pairs, key=lambda d: (not d["on"], d["item_no"] not in soon)):      # 만드는 것과 고른 짝은 늘 싣는다 — 넘치면 추가 상품 후보를 빼고, 그래도 넘치면 예비부터 뺀다
         size = len(json.dumps(d, ensure_ascii=False).encode())
-        if size > room and (d["go"] or d["on"]):
+        keep = d["go"] or d["on"] or d["item_no"] in soon
+        if size > room and keep:
             d["cands"] = dict(d["cands"], items=[])
             size = len(json.dumps(d, ensure_ascii=False).encode())
-        if size > room and not d["go"] and not d["on"]:
+        if size > room and not keep:
             pairs.remove(d)
         else:
             room -= size
-    return {"ok": True, "groups": _send_groups(conn, x_user), "shops": send_shops(conn, x_user), "files": "api/precise/file/%s/" % _precise_box(x_user), "plan": PRECISE_PLAN, "cost": cost, "draws": PRECISE_DRAWS, "left": _precise_left(jobs, prefs, _precise_times(conn, x_user)), "lock": PRECISE_LOCK, "prefs": prefs, "jobs": jobs, "pairs": pairs, "pairs_total": more, "clip_ask": bool(_precise_note(conn, x_user, "clip_off") and not _precise_note(conn, x_user, "clip_hide")), "backs": [{k: d[k] for k in ("item_no", "title", "thumb", "back")} for d in docs if d.get("back")], "scan": _precise_scan(conn, x_user), "want": _precise_want_view(conn, x_user), "pairing": pairing_view(conn, x_user), "run": precise_bar(conn, x_user, docs, prefs), "auto": auto_view(conn, x_user),
+    return {"ok": True, "groups": groups, "shops": send_shops(conn, x_user), "files": "api/precise/file/%s/" % _precise_box(x_user), "plan": PRECISE_PLAN, "cost": cost, "draws": PRECISE_DRAWS, "left": _precise_left(jobs, prefs, _precise_times(conn, x_user)), "lock": PRECISE_LOCK, "prefs": prefs, "jobs": jobs, "pairs": pairs, "pairs_total": more, "clip_ask": bool(_precise_note(conn, x_user, "clip_off") and not _precise_note(conn, x_user, "clip_hide")), "backs": [{k: d[k] for k in ("item_no", "title", "thumb", "back")} for d in docs if d.get("back")], "scan": _precise_scan(conn, x_user), "want": _precise_want_view(conn, x_user), "pairing": pairing_view(conn, x_user), "run": precise_bar(conn, x_user, docs, prefs), "auto": auto_view(conn, x_user),
             "colors": [{"id": a, "name": b, "hex": c} for a, b, c in PRECISE_COLORS], "fonts": [{"id": a, "name": b} for a, b in PRECISE_FONTS]}
 
 
@@ -543,7 +549,7 @@ def precise_prefs():
         if not data or not all(k in PRECISE_PREFS and _precise_pref_ok(k, v) for k, v in data.items()):
             return _precise_bad("설정 값을 다시 골라 주세요.")
         conn.execute("INSERT OR REPLACE INTO app_meta(k, v, updated_at) VALUES(?,?,?)",
-                     ("precise:" + x_user, json.dumps({**_precise_prefs(conn, x_user), **data}), now()))
+                     ("precise:" + x_user, json.dumps({**_precise_prefs(conn, x_user), **data, "film": 1}), now()))
         return jsonify(_precise_view(conn, x_user))
     return _precise_open(write)
 
@@ -1041,12 +1047,16 @@ def _precise_result(conn, x_user, doc, data):
 
 @app.post("/api/precise/clip")
 def precise_clip():
-    """{off: bool} 피클 — 쇼츠를 회원의 드라이브에 정리하려 했는데 연결이 안 돼 있었나 · {hide:true} 회원이 안내를 닫았다(다시 안 뜬다)."""
+    """{off: bool, item_no?, folder?} 피클 — 쇼츠를 회원의 드라이브에 정리하려 했는데 연결이 안 돼 있었나, 정리했으면 그 폴더 번호 · {hide:true} 회원이 안내를 닫았다(다시 안 뜬다)."""
     def write(conn, x_user, via_token, data):
         if data.get("hide") is True:
             _precise_note(conn, x_user, "clip_hide", "1")
         elif via_token and isinstance(data.get("off"), bool):
             _precise_note(conn, x_user, "clip_off", "1" if data["off"] else "")
+            doc = next((d for d in _precise_docs(conn, x_user) if d["item_no"] == _item_no(data.get("item_no"))), None)
+            if doc and doc["shorts"].get("state") == "ready" and re.fullmatch(r"[A-Za-z0-9_-]{10,80}", str(data.get("folder") or "")):
+                doc["shorts"]["folder"] = data["folder"]
+                _precise_put(conn, x_user, doc)
         else:
             return _precise_bad("off 나 hide 를 보내 주세요.")
         return jsonify(ok=True)

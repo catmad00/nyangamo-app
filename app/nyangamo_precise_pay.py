@@ -8,7 +8,7 @@ PAY_HOLD = 60 * 60             # 초 — 이만큼 지나면 같은 번호로 �
 PAY_KEEP = 60                  # 끝난 실행을 이만큼 기억한다(전송 결과를 며칠 뒤에 알린다)
 PAY_UNIT = 20                  # 세트권 1장 = 상품 20개분
 PAY_DEAD = ("PRECISE_TAKEN", "ALREADY_DONE", "NOT_FOUND", "RUN_DONE", "RUN_ID_USED", "ITEMS_MISMATCH", "PRECISE_REFUNDED")      # 시작(set_start)이 이렇게 거절하면 같은 실행으로는 다시 해도 안 된다
-CANT_DAY = ("ALREADY_DONE", "NOT_IN_QUEUE", "LIVE")      # 상품 탓인 거절 — 하루 동안 고르지 않는다. 그 밖(IN_SET = 멈춘 세트 안 등)은 이번 예약에서만 비켜 가고 다음에 다시 묻는다
+CANT_DAY = ("ALREADY_DONE", "NOT_IN_QUEUE", "LIVE", "OPTION")      # 상품 탓인 거절 — 하루 동안 고르지 않는다. 그 밖(IN_SET = 멈춘 세트 안 등)은 이번 예약에서만 비켜 가고 다음에 다시 묻는다
 PAY_SAY = {"NO_SETS": "세트권이 모자라요. 세트권을 산 뒤 채팅에 «정밀모드 이어서 해 줘»라고 해 주세요.", "NOT_CONNECTED": "냥허브 연결이 끊겼어요. 다시 연결해 주세요."}
 
 

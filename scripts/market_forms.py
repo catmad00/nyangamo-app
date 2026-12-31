@@ -52,12 +52,41 @@ def tell(rows: list) -> str:
         n, {"many": "(여럿)", "range": "(범위)"}.get(kind, ""), "/".join(v[:SHOWN]), " 외 %d" % (len(v) - SHOWN + left) if len(v) > SHOWN or left else "") for n, kind, v, left in rows)
 
 
+NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _within(choices: list, value) -> str:
+    """범위 칸 — 적은 값 «12자리»가 드는 구간 «10자리 ~ 15자리». 숫자가 하나가 아니거나 단위가 다르거나 경계에 걸리면 고르지 않는다."""
+    unit = lambda v: re.sub(r"\s", "", NUM.sub("", v)).lower()
+    got, hit = NUM.findall(str(value)), []
+    if len(got) != 1:
+        return ""
+    n = float(got[0].replace(",", ""))
+    for c in choices:
+        ends = c.split("~")
+        if len(ends) != 2 or any(e.strip() and unit(e) != unit(str(value)) for e in ends):
+            return ""
+        low, high = [float(NUM.search(e)[0].replace(",", "")) if NUM.search(e) else None for e in ends]
+        if n in (low, high):
+            return ""
+        if (low is None or n > low) and (high is None or n < high):
+            hit.append(c)
+    return hit[0] if len(hit) == 1 else ""
+
+
 def fits(rows: list, attrs: list) -> tuple:
     """스마트스토어 속성을 양식과 견준다 → (남길 것, 뺀 까닭들). rows 가 None 이면 양식을 모른다 — 그대로 둔다."""
     keep, off = [], []
     for a in attrs:
         box = next((r for r in rows or [] if isinstance(a, dict) and _same(r[0], a.get("name"))), None)
-        if rows is None or not isinstance(a, dict) or a.get("market") != "smartstore" or box and (box[1] == "range" or not box[2] or box[3] or any(_same(v, a.get("value")) for v in box[2])):      # 직접 적는 칸은 목록으로 가릴 수 없다
+        if box and box[1] == "range" and isinstance(a, dict) and a.get("market") == "smartstore" and box[2] and not box[3] and not any(_same(v, a.get("value")) for v in box[2]):
+            hit = _within(box[2], a.get("value"))
+            if hit:
+                keep.append({**a, "value": hit})
+            else:
+                off.append("%s=%s(구간을 하나로 정할 수 없음 — 고를 것: %s)" % (a.get("name"), a.get("value"), "/".join(box[2][:SHOWN])))
+            continue
+        if rows is None or not isinstance(a, dict) or a.get("market") != "smartstore" or box and (not box[2] or box[3] or any(_same(v, a.get("value")) for v in box[2])):      # 직접 적는 칸은 목록으로 가릴 수 없다
             keep.append(a)
         else:
             off.append("%s=%s(%s)" % (a.get("name"), a.get("value"), NO_BOX if not rows else "그 이름의 칸이 없음" if not box else "목록에 없음 — 고를 것: " + "/".join(box[2][:SHOWN])))

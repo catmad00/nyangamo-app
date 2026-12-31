@@ -529,7 +529,8 @@
   .buychip span{font-size:var(--fs-sub); color:var(--muted); font-weight:600}
   .buychip[aria-checked="true"]{border-color:var(--accent); background:var(--accent-soft)}
   .paynote{margin-top:8px; line-height:1.6; word-break:keep-all}
-  .chargeagain{min-height:44px}
+  .chargeagain, .codeline .lnkbtn{min-height:44px}
+  .codeline{display:flex; align-items:center; gap:10px}
   .paycode{padding:3px 6px; border-radius:7px; background:var(--card-2); color:var(--ink); -webkit-user-select:all; user-select:all}
   .wshort{margin:8px 0 0; font-size:var(--fs-sub); font-weight:700; color:var(--bad-ink); line-height:1.5}
   .wshort a{color:var(--accent-text)}
@@ -1874,14 +1875,6 @@
       </div>
       <p class="sbsay" id="fAutoSendSub">확인하고 직접 보내요</p>
     </div>
-    <!-- 냥허브가 이 회원에게 연 때만 보인다 — 켤 때 보이는 글은 서버가 준 것 그대로 -->
-    <div class="card setbig" id="cpAttrsCard" hidden>
-      <div class="sbtop">
-        <b>쿠팡 속성 바로 넣기</b><b class="fsay" id="fCpAttrsSay" role="status" hidden></b>
-        <button class="switch" id="fCpAttrs" type="button" role="switch" aria-checked="false" aria-label="쿠팡 속성 바로 넣기"></button>
-      </div>
-      <p class="sbsay" id="fCpAttrsSub"></p>
-    </div>
     <!-- 스피드고 대표 템플릿이 없는 회원만 — 피클은 묻지 않고 api/setup/status 의 contact 를 쓴다(비면 [세팅 시작] 막힘) -->
     <div class="card setbig" id="tplCard" hidden>
       <div class="sbtop"><b>상품 페이지에 넣을 내 정보</b></div>
@@ -2083,7 +2076,9 @@
       <p class="wlbl">보유 포인트 · 세트권·프롬프트 구매에 써요</p>
       <p class="wnote">냥AI·냥아모 공용 포인트</p>
       <a class="btn ghost wact golink" id="payCharge" href="https://smartstore.naver.com/catmad/products/13832448327" target="_blank" rel="noopener">포인트 충전 ›</a>
-      <p class="wnote paynote"><span id="payCodeSay"></span><b class="paycode mono" id="payCode" hidden></b><span id="payCodeTo"></span></p>
+      <p class="wnote paynote" id="payCodeSay" role="status"></p>
+      <p class="wnote">수량을 조절해서 결제할 수 있어요</p>
+      <p class="wnote codeline"><button class="lnkbtn" id="payCodeShow" type="button" aria-expanded="false" hidden>내 코드 보기</button><b class="paycode mono" id="payCode" hidden></b></p>
       <p class="wnote paynote" id="chargeSay" role="status" hidden></p>
       <button class="lnkbtn chargeagain" id="chargeAgain" type="button" hidden>다시 확인</button>
     </div>
@@ -2312,17 +2307,6 @@
   </div>
 </div>
 
-<!-- 쿠팡 속성 바로 넣기 켜기 확인 -->
-<div class="sheet" id="cpAttrsSheet" role="alertdialog" aria-modal="true" aria-labelledby="cpAttrsTitle">
-  <div class="scrim" id="cpAttrsScrim"></div>
-  <div class="panel">
-    <div class="grab"></div>
-    <h3 id="cpAttrsTitle"></h3>
-    <div id="cpAttrsLines"></div>
-    <div class="actions"><button class="btn ghost" id="cpAttrsNo" type="button">취소</button><button class="btn" id="cpAttrsYes" type="button">켜기</button></div>
-  </div>
-</div>
-
 <!-- 정밀 예약을 처음 켤 때 · 정밀의 [지금 시작]을 누를 때 — 무엇을 하는지 한 번 알리고 시작한다 -->
 <div class="sheet" id="planSheet" role="alertdialog" aria-modal="true" aria-labelledby="planTitle">
   <div class="scrim" id="planScrim"></div>
@@ -2484,7 +2468,7 @@
   </div>
 </div>
 <!-- 정밀모드가 피클을 부르는 링크 — 피클은 여기 적힌 고정 링크만 받는다. precise.js 가 이 단추를 화면으로 옮겨 쓴다(한 화면에 8개까지) -->
-<div id="pcFillAsk" hidden><a class="curbtn curresend" data-demo="pc-fill" href="prompt:냥아모: 속성·쇼츠를 다시 넣어 줘 — precise.md «전송 뒤»대로 (냥아모 미니앱)">다시 넣기</a></div>
+<div id="pcFillAsk" hidden><a class="curbtn curresend" data-demo="pc-fill" href="prompt:냥아모: 속성을 다시 넣어 줘 — precise.md «전송 뒤»대로 (냥아모 미니앱)">다시 넣기</a></div>
 <div id="pcClipAsk" hidden><a class="lnkbtn pc-chat" data-demo="pc-chat" href="prompt:냥아모: 정밀모드에서 만든 쇼츠 영상을 이 채팅에 첨부해 줘 — precise.md «쇼츠 보내기»대로 (냥아모 미니앱)">채팅으로 받기</a></div>
 <div id="pcDriveAsk" hidden><a class="lnkbtn" data-demo="pc-drive" href="prompt:냥아모: 쇼츠를 정리할 구글 드라이브를 연결해 줘 — precise.md «드라이브 정리»대로 (냥아모 미니앱)">연결하기</a></div>
 <div id="pcAsks" hidden>
@@ -2844,7 +2828,7 @@
     { id: "Gaegu", label: "개구" }
   ];
 
-  var PAGE_BUILD = "927310c4f6e9";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
+  var PAGE_BUILD = "279e11d170c5";               // 배포 묶음을 만들 때 판 번호로 바뀐다(scripts/build_release.py)
   var boot = window.initialData || {};
   var me = readMeSnapshot();          // 직전에 확인한 상태로 먼저 그린다(없으면 null → "확인 중…")
   var settings = readSettings();
@@ -3244,6 +3228,8 @@
     if (data && data.code === "NO_USER") sawServer();
     else if (!(data && data.ok)) noServer();
     if (data && data.ok) {
+      var was = me && me.user && me.user.id, is = data.user && data.user.id;
+      if (was && is && was !== is) dropAccount();   // 끊긴 것을 못 본 채 다른 계정으로 바뀌었다(다른 기기에서 이었다)
       me = data;                                  // 서버 응답이 늘 최종이다(스냅샷 표식도 같이 사라진다)
       saveMeSnapshot(data);                       // 다음에 열 때 바로 그릴 값
       NyangPlatform.adopt(data.platform);         // 서버가 본 플랫폼으로 한 번 더 맞춘다
@@ -3399,8 +3385,9 @@
   }
   // 연결이 끊기면 앞 계정의 지갑·사업자·대기열·설정을 남기지 않는다(다른 계정으로 이을 수 있다). 확인 중이던 결제도 다음 계정에서 다시 부르지 않는다
   function dropAccount() {
-    sets.data = null;
-    sets.loaded = false;
+    gotSets(null);
+    sets.loaded = sets.busy = false;
+    sets.ask = (sets.ask || 0) + 1;            // 가는 중이던 앞 계정의 답을 버린다
     if (charge.at) { charge = {}; synced.set(CHARGE_KEY, null); }
     sets.buyId = "";
     if (synced.get(BUY_PENDING_KEY)) synced.set(BUY_PENDING_KEY, null);
@@ -3759,11 +3746,13 @@
     return (pts === null || pts === undefined || !isFinite(Number(pts))) ? null : Number(pts);
   }
   function loadSets() {
+    var ask = sets.ask = (sets.ask || 0) + 1;
     sets.busy = true;
     return api("api/sets").then(function (data) {
+      if (ask !== sets.ask) return;            // 그새 다시 물었거나 계정이 바뀌었다 — 늦게 온 옛 답은 버린다
       sets.busy = false;
       sets.loaded = true;
-      sets.data = (data && data.ok) ? data : null;
+      gotSets((data && data.ok) ? data : null);
       renderToday(deployedKnown() !== false);
       renderPay();
       renderInvite();
@@ -3775,35 +3764,53 @@
       }
     });
   }
-  // [포인트 충전] — 링크는 그대로 열리고(막지 않는다), 누르는 순간 본인 결제코드를 복사한다
-  function payCode() { return (sets.data && sets.data.pay_code) || ""; }
+  // 결제코드는 창을 열거나 앱으로 돌아올 때마다 다시 확인한 것만 쓴다 — 다른 기기에서 계정을 바꾸면 앞 계정 코드로 충전된다
+  function gotSets(data) { sets.data = data; sets.codeWait = false; }
+  function recheckCode() {
+    sets.codeWait = true;
+    sets.codeShow = false;
+    sets.copy = "";
+  }
+  // [포인트 충전] — 누르는 순간 본인 결제코드를 복사하고 상품 페이지를 연다. 코드는 [내 코드 보기]를 누른 동안만 보인다(캡처한 안내 그림을 따라 적은 충전이 남의 계정으로 갔다, 12-30)
+  function payCode() { return (!sets.codeWait && sets.data && sets.data.pay_code) || ""; }
   function paintCharge() {
     var code = payCode(), no = /\/(\d+)$/.exec((sets.data && sets.data.charge_url) || "");
     if (no) ["payCharge", "buyCharge"].forEach(function (id) { $(id).setAttribute("href", "https://smartstore.naver.com/catmad/products/" + no[1]); });
-    $("payCode").hidden = !code;
-    $("payCode").textContent = code;
-    $("payCodeSay").textContent = !code ? "냥허브 › 내 정보에서 결제코드를 확인해 주세요"
-      : sets.copyFail ? "복사가 막혔어요. 길게 눌러 복사해 주세요: " : "누르면 결제코드 ";
-    $("payCodeTo").textContent = !code ? ""
-      : (sets.copyFail ? "" : "가 복사돼요") + " · 상품 페이지 «냥마드허브 결제 코드» 칸에 붙여넣기";
+    var show = !!(code && sets.codeShow);
+    $("payCode").hidden = !show;
+    $("payCode").textContent = show ? code : "";
+    $("payCodeShow").hidden = !code;
+    $("payCodeShow").textContent = show ? "숨기기" : "내 코드 보기";
+    $("payCodeShow").setAttribute("aria-expanded", show ? "true" : "false");
+    $("payCodeSay").textContent = sets.codeWait ? "내 결제코드를 확인하고 있어요"
+      : !code ? "냥허브 › 내 정보에서 결제코드를 확인해 주세요"
+      : sets.copy === "ok" ? COPIED : sets.copy === "fail" ? COPY_FAIL
+      : "누르면 내 결제코드가 복사돼요 · 상품 페이지 «냥마드허브 결제 코드» 칸에 붙여넣기";
     var late = !!charge.seen && !charge.wait;
     $("chargeSay").hidden = !charge.seen;
     $("chargeSay").textContent = late ? "아직 결제가 확인되지 않았어요 · 결제했다면 잠시 뒤 [다시 확인]" : "결제 확인 중…";
     $("chargeAgain").hidden = !late;
   }
-  function onCharge() {
+  var COPIED = "내 결제코드를 복사했어요. 상품 페이지 칸에 붙여넣으세요";
+  var COPY_FAIL = "복사가 막혔어요. [내 코드 보기]를 눌러 상품 페이지 칸에 적어 주세요";
+  function onCharge(ev) {
+    if (sets.codeWait) {                       // 확인하기 전에 나가면 붙여 넣을 코드가 없다
+      ev.preventDefault();
+      toast("내 결제코드를 확인하고 있어요 · 잠시 뒤 다시 눌러 주세요");
+      return;
+    }
     var code = payCode();
     charge = { at: Date.now(), pts: walletPoints(), n: 0, wait: true };
     synced.set(CHARGE_KEY, JSON.stringify({ at: charge.at, pts: charge.pts }));
     if (!code) return;
     NyangPlatform.copy(code, true).then(function () {
-      sets.copyFail = false;
+      sets.copy = "ok";
       paintCharge();
-      toast("결제코드 " + code + " 복사됨 · 상품 페이지에 붙여넣어 주세요");
+      toast(COPIED);
     }, function () {
-      sets.copyFail = true;
+      sets.copy = "fail";
       paintCharge();
-      toast("결제코드를 복사하지 못했어요 · 아래 코드를 길게 눌러 복사해 주세요");
+      toast(COPY_FAIL);
     });
   }
   // 충전하러 나갔다 돌아오면 바로 한 번, 그 뒤 30초마다 5번까지 새 결제를 확인한다 — 숨어 있으면 쉰다
@@ -3829,8 +3836,9 @@
     api("api/sets?refresh=1&charge=1").then(function (data) {
       if (run !== charge) return;              // 그새 다시 나갔거나 계정이 바뀌었다
       run.busy = false;
-      if (data && data.ok) {
-        sets.data = data;
+      if (!(data && data.ok)) loadSets();      // 충전은 못 물었어도 코드는 확인해 둔다
+      else {
+        gotSets(data);
         var got = walletPoints();
         if (run.pts === null) run.pts = got;   // 나갈 때 잔액을 몰랐다 — 지금부터 는 것만 안다
         if (got !== null && got > run.pts) {
@@ -3984,12 +3992,17 @@
   }
   function openPay() {
     if (!sets.pick) sets.pick = 5;
+    var on = !!(me && me.connected);
+    if (on) recheckCode();
     renderPay();
     renderInvite();
     $("paySheet").classList.add("open");
-    if (me && me.connected) loadSets();
+    if (on) loadSets();
   }
-  function closePay() { $("paySheet").classList.remove("open"); }
+  function closePay() { $("paySheet").classList.remove("open"); sets.codeShow = false; paintCharge(); }
+  // 창을 연 채 나갔다 오면 코드를 가리고 다시 확인한다
+  function payAway() { if ($("paySheet").classList.contains("open")) { recheckCode(); paintCharge(); } }
+  function payBack() { if (sets.codeWait && !charge.busy && $("paySheet").classList.contains("open")) loadSets(); }
 
   // ---------- 화면 넷(탭 셋 + 톱니바퀴) — 마지막에 본 탭을 기억한다 ----------
   var TAB_KEY = "nyangamo.tab";
@@ -7479,7 +7492,7 @@
   /** 세트의 꼬리표 [글자, 모양] — 한 가지뿐이면 수를 붙이지 않는다 */
   function dayTags(s) {
     var got = day.kind === "precise"
-      ? [["만드는 중", "saved", s.open], ["마켓에 보냄", "done", s.sent], ["아직 안 보냄", "saved", s.wait], ["보류", "fail", s.hold], ["실패" + (s.why.length ? "(" + s.why.map(function (w) { return clean(w, 12); }).join("·") + ")" : ""), "fail", s.bad]]
+      ? [["만드는 중", "saved", s.open], ["마켓에 보냄", "done", s.sent], ["아직 안 보냄", "saved", s.wait], ["보류", "fail", s.hold], ["실패" + (s.why.length ? "(" + s.why.map(function (w) { return clean(w, 12); }).join("·") + ")" : ""), "fail", s.bad], ["뺀 마켓(" + (s.out || []).map(function (w) { return clean(w, 12); }).join("·") + ")", "saved", (s.out || []).length]]
       : Object.keys(DAY_STATES).map(function (k) { return DAY_STATES[k].concat(s.states[k]); });
     got = got.filter(function (t) { return t[2]; });
     return got.map(function (t) { return el("span", "curpill " + t[1], t[0] + (got.length > 1 ? " " + fmt(t[2]) : "")); });
@@ -7859,8 +7872,8 @@
 
       var kws = item.keywords || [];
       if (curFine(item)) {
-        var filled = { want: "속성·쇼츠 넣을 차례", doing: "속성·쇼츠 넣는 중", done: "속성·쇼츠 넣음", check: "확인 필요" }[item.fill];
-        if (item.fill === "check") body.appendChild(el("span", "curline sendnote fillwhy", clean(item.fill_why, 160) || "속성·쇼츠가 들어갔는지 확인해 주세요"));
+        var filled = { want: "속성 넣을 차례", doing: "속성 넣는 중", done: "속성 넣음", check: "확인 필요" }[item.fill];
+        if (item.fill === "check") body.appendChild(el("span", "curline sendnote fillwhy", clean(item.fill_why, 160) || "속성이 들어갔는지 확인해 주세요"));
         if (filled || item.shorts) foot.appendChild(el("span", "kwtxt", filled || "쇼츠는 앱에 저장했어요"));
       }
       else foot.appendChild(el("span", "kwtxt", kws.length ? "키워드 " + kws.length + "개" : "키워드 없음"));
@@ -8906,27 +8919,6 @@
     loadFilter();
     loadGiftSettings();
     loadMake();
-    loadCpAttrs();
-  }
-
-  // 쿠팡 속성 바로 넣기 — 켜짐과 안내 글의 정본은 냥허브
-  var cpAttrs = null;
-  function loadCpAttrs() { if (cset.precise_show) api("api/precise/cp-attrs").then(function (data) { if (data && data.ok) paintCpAttrs(data); }); }
-  function paintCpAttrs(data) {
-    cpAttrs = data;
-    $("cpAttrsCard").hidden = !data.can;
-    $("fCpAttrs").setAttribute("aria-checked", data.on ? "true" : "false");
-    $("fCpAttrsSub").textContent = data.on ? "정밀모드가 쿠팡 상품의 빈 속성을 바로 채워요" : "꺼짐 · 피클이 판매자센터 화면에서 넣어요";
-  }
-  function closeCpAttrs() { $("cpAttrsSheet").classList.remove("open"); }
-  function setCpAttrs(on) {
-    closeCpAttrs();
-    giftSay("fCpAttrsSay", "", "");
-    api("api/precise/cp-attrs", { method: "POST", body: on ? { on: true, ver: cpAttrs.ver } : { on: false } }).then(function (data) {
-      if (data && data.ok) return paintCpAttrs(data);
-      giftSay("fCpAttrsSay", clean(data && data.error) || "바꾸지 못했어요. 다시 눌러 주세요.", "bad");
-      loadCpAttrs();
-    });
   }
 
   function closeAutoSend() { $("autoSendSheet").classList.remove("open"); }
@@ -10506,6 +10498,7 @@
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { if (hall.open) return hallBack(); closeDone(); closeSale(); closeNick(); } }, true);
   $("payScrim").addEventListener("click", closePay);
   ["payCharge", "buyCharge"].forEach(function (id) { $(id).addEventListener("click", onCharge); });
+  $("payCodeShow").addEventListener("click", function () { sets.codeShow = !sets.codeShow; paintCharge(); });
   $("chargeAgain").addEventListener("click", function () { charge.n = CHARGE_TRIES - 1; charge.wait = true; chargeCheck(); });
   $("payClose").addEventListener("click", closePay);
   BUY_COUNTS.forEach(function (n) { $("buy" + n).addEventListener("click", function () { pickBuy(n); }); });
@@ -10621,17 +10614,6 @@
     if (tapped(this)) $("autoSendSheet").classList.add("open");
     else setCset("fAutoSend", "auto_send", false, paintAutoSend);
   });
-  $("fCpAttrs").addEventListener("click", function () {
-    if (!cpAttrs) return;
-    if (cpAttrs.on) return setCpAttrs(false);
-    $("cpAttrsTitle").textContent = cpAttrs.title;
-    $("cpAttrsLines").textContent = "";
-    cpAttrs.lines.forEach(function (line) { $("cpAttrsLines").appendChild(el("p", "desc", line)); });
-    $("cpAttrsSheet").classList.add("open");
-  });
-  $("cpAttrsYes").addEventListener("click", function () { setCpAttrs(true); });
-  $("cpAttrsNo").addEventListener("click", closeCpAttrs);
-  $("cpAttrsScrim").addEventListener("click", closeCpAttrs);
   $("autoSendYes").addEventListener("click", function () { closeAutoSend(); setCset("fAutoSend", "auto_send", true, paintAutoSend); });
   $("autoSendNo").addEventListener("click", closeAutoSend);
   $("autoSendScrim").addEventListener("click", closeAutoSend);
@@ -10848,7 +10830,7 @@
     if ($("paneSet").hidden) loadCset();
     else loadSettings();
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); keyBack(); if ($("ordSheet").classList.contains("open")) ordLoad(); wake(); askBack(); } else { loopLeave(); askAway(); if (loop.ask) loop.ask.sent = true; } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { chargeBack(); payBack(); keyBack(); if ($("ordSheet").classList.contains("open")) ordLoad(); wake(); askBack(); } else { payAway(); loopLeave(); askAway(); if (loop.ask) loop.ask.sent = true; } });
   window.addEventListener("pagehide", loopLeave);
   // 예약을 켠 뒤 화면이 피클 대화로 넘어가지 않았는데 앱을 다시 만진다 — [보내기]를 누르지 않고 창을 닫은 것이라 스위치가 꺼짐으로 돌아간다. 뒤늦게 걸렸다는 소식이 오면 그때 켜진다
   document.addEventListener("pointerdown", function () {

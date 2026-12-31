@@ -269,7 +269,7 @@ def checked(folder):
         cuts_, pics = {(str(s["pic"]), str(s.get("crop"))) for s in used}, {str(s["pic"]) for s in used}
         have = sum(f.endswith(".jpg") for f in os.listdir(os.path.join(folder, "pics")))
         if len(cuts_) < SHOTS or len(pics) < min(PICS, have):
-            bad.append("컷이 적습니다 — 서로 다른 컷 %d개(지금 %d), 그림 %d가지(지금 %d) 넘게. 줄마다 shots 를 둘까지 넣을 수 있습니다" % (SHOTS, len(cuts_), min(PICS, have), len(pics)))
+            bad.append("컷이 적습니다 — 서로 다른 컷 %d개(지금 %d), 그림 %d가지(지금 %d) 넘게. 줄마다 shots 를 둘까지 넣을 수 있습니다. 상품이 보이는 사진이 더 없으면(안내문·추가 상품은 세지 않는다) 다시 고치지 말고 쇼츠를 뺍니다: put --item-no 번호 --part shorts --failed \"사진이 적어 쇼츠를 만들지 않았어요\"" % (SHOTS, len(cuts_), min(PICS, have), len(pics)))
         if not str(shots_of(rows[0])[0]["pic"]).startswith("hook") and not str(plan.get("hook_missed") or "").strip():
             bad.append("1번 줄은 불편한 순간을 보여 주는 연출 컷(pics/hook1.jpg)으로 시작합니다 — 그릴 도구가 없으면 \"hook_missed\" 에 까닭")
     if bad:

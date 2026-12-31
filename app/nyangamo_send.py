@@ -15,6 +15,7 @@ SEND_WHY = {      # 템플릿을 못 만든 까닭 · 전송 창이 안 맞는 �
     "basic_blank": "대표 템플릿에 출고지·반품지가 비어 있어요", "no_shipping_place": "마켓에 출고지가 없어요", "no_return_place": "마켓에 반품지가 없어요",
     "no_policy": "마켓에 배송 정책이 없어요", "coupang_identity_unknown": "템플릿을 먼저 만들어 주세요", "choose_place": "출고지·반품지가 여럿이에요. 스피드고에서 대표 템플릿을 하나 만들어 주세요",
     "template_list_unreadable": "스피드고 템플릿 목록을 읽지 못했어요", "save_unverified": "만든 템플릿 값이 달라 쓰지 않았어요", "default_changed": "대표 템플릿이 바뀌었어요 — 확인해 주세요",
+    "sale_promise": "대표 템플릿의 문구(상품명·상세·A/S 안내)에 «1+1» 같은 수량이나 행사 글이 있어요. 스피드고에서 그 글을 지워 주세요",
     "missing": "전송 창에 그 템플릿이 없어요", "leftover": "앞 묶음의 템플릿이 남아 있었어요", "not_selected": "다른 템플릿이 골라져 있었어요", "same_title": "같은 제목의 템플릿이 둘이에요",
     "rate": "배수가 달랐어요", "price": "추가금이나 할인이 달랐어요", "blank": "전송 창의 배수를 읽지 못했어요", "unread": "전송 창을 읽지 못했어요",
     "unchecked": "마켓이 골라지지 않았어요", "check_unread": "마켓이 골라졌는지 읽지 못했어요", "extra_market": "보내지 않을 마켓이 켜져 있었어요",
@@ -286,7 +287,7 @@ def _send_markets(report, group_id):
 def _send_window(report, group_id, markets):
     """전송 창과 맞춰 볼 값 — scripts/speedgo_templates.py window·check 의 입력."""
     got = report["groups"].get(group_id) or {}
-    return {"kind": group_id.split("-")[0], "id": group_id, "markets": {k: {n: got[k].get(n) for n in ("title", "rate", "add_price", "discount")} for k in markets}}
+    return {"kind": group_id.split("-")[0], "id": group_id, "markets": {k: {n: got[k].get(n) for n in ("title", "rate", "add_price", "discount", "free")} for k in markets}}
 
 
 def _send_age(report, gid):
@@ -311,17 +312,25 @@ def _send_of(doc, biz):
     return (doc.get("sends") or {}).get(biz)
 
 
+SEND_OUT, SEND_THIN = "이번에는 빼고 보냈어요", "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"
+
+
+def _send_left_out(doc, market, why):
+    """보내 보고 안 된 것이 아니라 처음부터 뺀 마켓인가 — 화면이 «실패»로 세지 않는다."""
+    return why in (SEND_OUT, SEND_THIN) or market in (doc.get("bar") or {})
+
+
 def _send_state(send):
     """상품 하나의 전송 상태: wait · sending · unknown(결과를 못 받음) · sent · partial · failed."""
     if not send:
         return "wait"
     if send.get("at"):
         return "sending" if now() - send["at"] < SEND_LOST else "unknown"
-    good = [ok for ok, _ in send["markets"].values()]
+    good = [v[0] for v in send["markets"].values()]
     return "failed" if not any(good) else "sent" if all(good) else "partial"
 
 
-# ---------- 전송 뒤 — 스피드고로 못 보내는 것: 스마트스토어 속성·상품 영상, 쿠팡 윙 속성 ----------
+# ---------- 전송 뒤 — 스피드고로 못 보내는 것: 스마트스토어 속성, 쿠팡 윙 속성. 쇼츠는 판매 페이지에 올리지 않는다(12-28) ----------
 FILL_BOX = {"smartstore": "fill", "coupang": "fill_cp"}      # 상품의 전송 기록에서 마켓마다 적는 칸
 FILL_TRIES = 3                 # 끊기거나 쿠팡 심사를 기다리느라 저절로 다시 하는 횟수 — 넘으면 «확인 필요»
 FILL_LONG = 3600               # 초 — 쿠팡 창구가 심사 중이라고 하는 상품을 이만큼 지켜본다(횟수로 세지 않는다)
@@ -329,10 +338,9 @@ FILL_WAIT = 30 * 60            # 초 — 쿠팡이 아직 심사 중이라 못 �
 
 
 def _fill_what(doc, market="smartstore"):
-    """판매자센터에서 넣을 것 {attrs, shorts} | None — 만든 것이 하나도 없으면 할 일이 없다. 쇼츠는 스마트스토어에만."""
+    """판매자센터에서 넣을 것 {attrs, shorts} | None — 적어 둔 속성이 없으면 할 일이 없다. shorts 는 바로 앞 판 스크립트가 읽는 빈칸."""
     attrs = [r for r in doc["attrs"].get("rows") or [] if r["market"] == market] if doc["attrs"].get("state") == "ready" else []
-    shorts = doc["shorts"].get("file") if market == "smartstore" and doc["shorts"].get("state") == "ready" else ""
-    return {"attrs": attrs, "shorts": shorts or ""} if attrs or shorts else None
+    return {"attrs": attrs, "shorts": ""} if attrs else None
 
 
 def _fill_state(send, market="smartstore"):
@@ -341,6 +349,8 @@ def _fill_state(send, market="smartstore"):
     fill = (send or {}).get(FILL_BOX[market]) or {}
     if fill.get("state") == "doing" and now() - fill["at"] > SEND_LOST:
         return "want" if fill.get("tries", 0) < FILL_TRIES else "check"
+    if market == "smartstore" and fill.get("state") == "check" and not fill.get("v") and re.search("쇼츠|영상", fill.get("why") or ""):      # 0.1.25 까지(v 가 없다) — 쇼츠를 못 올려 멈춘 것. 이제 올리지 않으니 속성이 들어갔으면 끝, 아니면 속성만 넣는다
+        return "done" if "attrs" in fill else "want"
     return fill.get("state", "")
 
 
@@ -348,14 +358,14 @@ def _fill_all(send):
     """가공내역에 보일 한 줄 (상태, 까닭) — 가장 급한 마켓 것."""
     seen = {m: _fill_state(send, m) for m in FILL_BOX}
     state = next((s for s in ("check", "doing", "want", "done") if s in seen.values()), "")
-    said = {m: send[FILL_BOX[m]].get("why") or "속성·쇼츠가 들어갔는지 확인해 주세요" for m, s in seen.items() if s == "check"}
+    said = {m: send[FILL_BOX[m]].get("why") or "속성이 들어갔는지 확인해 주세요" for m, s in seen.items() if s == "check"}
     return state, " · ".join(w if w.startswith(SEND_LABELS[m]) else "%s %s" % (SEND_LABELS[m], w) for m, w in said.items())
 
 
 @app.route("/api/precise/fill", methods=["GET", "POST"])
 def precise_fill():
     """그 마켓에 실제로 간 우리 상품에만. market = smartstore(처음 값)·coupang. GET → {items:[{item_no, name, market, state}]} · POST {item_no, market, start:true, resume?} → 넣을 값(gate = 쿠팡 창구를 아는 앱 · resume = 넣다 끊긴 쿠팡을 이어서) · {item_no, market, product_no, attrs:[넣은 이름], skip:{이름: 까닭}, shorts:bool} 다시 읽어 확인한 결과
-    · {item_no, market, later:true, wait:초} 마켓이 아직 심사 중이라 나중에(wait 가 없으면 30분) · {item_no, market, why} 못 넣음(피클만) · {item_no, again:true} 회원이 [다시 넣기] — 확인이 필요한 마켓 모두."""
+    · {item_no, market, later:true, wait:초} 마켓이 아직 심사 중이라 나중에(wait 가 없으면 30분) · {item_no, market, why} 못 넣음(피클만) · {item_no, again:true} 회원이 [다시 넣기] — 확인이 필요한 마켓 모두(market 을 주면 그것만, 피클이 부르면 비운 칸이 남은 «끝남»도)."""
     def write(conn, x_user, via_token, data):
         biz = send_biz(conn, x_user)[0]
         docs = {d["item_no"]: d for d in _precise_docs(conn, x_user) if _fill_all(_send_of(d, biz))[0]}
@@ -364,7 +374,9 @@ def precise_fill():
             return jsonify(ok=True, items=[{"item_no": n, "name": name(d), "market": m, "state": _fill_state(_send_of(d, biz), m)} for n, d in docs.items() for m in FILL_BOX if _fill_state(_send_of(d, biz), m)])
         doc, market = docs.get(_item_no(data.get("item_no"))), data.get("market") or "smartstore"
         if data.get("again") is True:
-            stuck = [m for m in FILL_BOX if doc and _fill_state(_send_of(doc, biz), m) == "check"]
+            sent = _send_of(doc, biz) if doc else {}
+            left = lambda m: {r["name"] for r in (_fill_what(doc, m) or {"attrs": []})["attrs"]} - set((sent.get(FILL_BOX[m]) or {}).get("attrs") or [])      # 적어 둔 값 가운데 안 들어간 것
+            stuck = [m for m in FILL_BOX if doc and data.get("market") in (None, m) and (_fill_state(sent, m) == "check" or via_token and data.get("market") == m and _fill_state(sent, m) == "done" and left(m))]      # «끝남»은 피클이 마켓을 짚어 부를 때만 — 까닭을 적고 비운 칸을 뒤에 넣는다
             if not stuck:
                 return _precise_bad("다시 넣을 것이 없어요.", "NOT_NOW", 409)
             for m in stuck:
@@ -373,7 +385,7 @@ def precise_fill():
             return jsonify(ok=True, item_no=doc["item_no"], state="want", name=name(doc))
         if not via_token:
             return _precise_bad("피클만 할 수 있습니다.", "FORBIDDEN", 403)
-        what = _fill_what(doc, market) if doc and market in FILL_BOX and _fill_state(_send_of(doc, biz), market) else None
+        what = (_fill_what(doc, market) or {"attrs": [], "shorts": ""}) if doc and market in FILL_BOX and _fill_state(_send_of(doc, biz), market) else None      # 앞 판에서 쇼츠만 남은 것 — 빈 목록을 받아 바로 닫는다
         if not what:
             return _precise_bad("그 마켓에 보낸 상품이 아니거나 넣을 것이 없습니다.", "NOT_NOW", 409)
         fill, state = _send_of(doc, biz)[FILL_BOX[market]], _fill_state(_send_of(doc, biz), market)
@@ -394,15 +406,14 @@ def precise_fill():
                 wait, over = min(FILL_WAIT, max(data["wait"], now() - since)), now() - since >= FILL_LONG
             fill.update(state="check" if over else "want", next=now() + wait, why="심사가 길어져 속성이 들어갔는지 확인하지 못했어요" if over else "")
         elif data.get("why"):
-            fill.update(state="check", why=_label(_no_private(data["why"]), 80) or "넣지 못했어요")
+            fill.update(state="check", v=2, why=_label(_no_private(data["why"]), 80) or "넣지 못했어요")
         else:
             put, skip = data.get("attrs") if isinstance(data.get("attrs"), list) else [], data.get("skip") if isinstance(data.get("skip"), dict) else {}
             left = [r["name"] for r in what["attrs"] if r["name"] not in put and r["name"] not in skip]
             if not re.fullmatch(r"\d{6,14}", str(data.get("product_no") or "")) or left:
                 return _precise_bad("product_no(마켓 상품번호)와 속성마다 넣었는지(attrs)·못 넣은 까닭(skip)이 필요합니다: " + ", ".join(left))
-            ok = not what["shorts"] or data.get("shorts") is True
-            fill.update(state="done" if ok else "check", why="" if ok else "쇼츠를 넣지 못했어요", product_no=str(data["product_no"]), attrs=[n for n in put if isinstance(n, str)][:60],
-                        skip={_label(k, 40): _label(v, 60) for k, v in list(skip.items())[:60]}, shorts=bool(what["shorts"]) and ok)
+            fill.update(state="done", why="", product_no=str(data["product_no"]), attrs=[n for n in put if isinstance(n, str)][:60],
+                        skip={_label(k, 40): _label(v, 60) for k, v in list(skip.items())[:60]})
         _precise_put(conn, x_user, doc)
         return jsonify(ok=True, item_no=doc["item_no"], state=fill["state"], name=name(doc), **(dict(what, gate=market == "coupang") if data.get("start") is True else {}))
     return _precise_open(write)
@@ -475,8 +486,8 @@ def _send_groups(conn, x_user, docs=None):
         gid = got["step"] or "none"
         tpl = step_want(gid, "smartstore") if gid.startswith("nyang") else dict(look["basic"], title="")
         g = out.setdefault(gid, {"id": gid, "kind": gid.split("-")[0], **{k: tpl[k] for k in ("title", "rate", "add_price", "discount")}, "items": []})
-        g["items"].append({"skip": got["skip"], "only": d.get("only") or [], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d),
-                           "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1]} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
+        g["items"].append({"skip": got["skip"], "only": d.get("only") or [], "item_no": d["item_no"], "title": _text(d["title"], 60), "state": _send_state(send), "ask": bool(d.get("ask") or auto and _send_state(send) == "wait"), "saved": (d.get("saved") or {}).get(biz) == _precise_key(d), "ship": look["ships"].get(d["item_no"]),
+                           "markets": [{"market": k, "label": SEND_LABELS[k], "ok": v[0], "why": v[1], **({"price": send["prices"][k]} if k in send.get("prices", {}) else {})} for k, v in ((k, (send or {}).get("markets", {}).get(k)) for k in SEND_LABELS) if v],
                            "auto": d.get("auto") or 0, "fill": _fill_state(send), "fill_cp": _fill_state(send, "coupang"), "fill_next": (((send or {}).get("fill_cp") or {}).get("next") or 0) if _fill_state(send, "coupang") == "want" else 0, "why": got["why"] or (send or {}).get("why", "")})
     for g in out.values():
         g["markets"], g["held"], g["why"] = _send_split(report, _send_markets(report, g["id"]), shops, g["id"])
@@ -640,7 +651,7 @@ def precise_send():
         without = data.get("without") or []
         if not isinstance(without, list) or not all(isinstance(m, str) and m in SEND_LABELS for m in without):      # 못 알아들은 마켓을 그냥 보내지 않는다
             return _precise_bad("빼고 보낼 마켓을 읽지 못했습니다: %s 중에서." % "·".join(SEND_LABELS))
-        g["held"] += [{**m, "why": "이번에는 빼고 보냈어요"} for m in g["markets"] if m["market"] in without]
+        g["held"] += [{**m, "why": SEND_OUT} for m in g["markets"] if m["market"] in without]
         report, on, batches, recheck, unsaved = _send_report(conn, x_user), [m["market"] for m in g["markets"] if m["market"] not in without], {}, [], []
         cut = []
         room = send_room(conn, x_user)
@@ -652,7 +663,7 @@ def precise_send():
                 recheck.append(d["item_no"])
                 continue
             old = dict(_send_of(d, biz) or {"markets": {}}, step=g["id"])
-            old["markets"] = {**old["markets"], **{m: [False, "정한 마진이 안 남아 이 마켓은 빼고 보냈어요"] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]},
+            old["markets"] = {**old["markets"], **{m: [False, SEND_THIN] for m in item["skip"] if m in on and not (old["markets"].get(m) or [False])[0]},
                               **{m: [False, why] for m, why in (d.get("bar") or {}).items() if m in on and not (old["markets"].get(m) or [False])[0]},
                               **{m["market"]: [False, m["why"]] for m in g["held"] if not (old["markets"].get(m["market"]) or [False])[0]}}
             left = [m for m in on if m not in item["skip"] and m not in (d.get("bar") or {}) and not (old["markets"].get(m) or [False])[0] and (not d.get("only") or m in d["only"])]
@@ -756,7 +767,7 @@ def precise_rows(conn, x_user):
 
 @app.post("/api/precise/sent")
 def precise_sent():
-    """{item_nos, markets:{마켓:{ok, note}}} 마켓별 결과 · {item_nos, reason} 보내지 않음(전송 창이 안 맞음). 한 번 간 마켓은 실패로 되돌리지 않는다.
+    """{item_nos, markets:{마켓:{ok, note, price?}}} 마켓별 결과(price = 스크립트가 전송 목록에서 읽은 판매가) · {item_nos, reason} 보내지 않음(전송 창이 안 맞음). 한 번 간 마켓은 실패로 되돌리지 않는다.
     이미 끝난 상품은 빠졌던 마켓이 뒤늦게 올라간 것(모두 ok)만 받는다 — 앱 밖에서 올라간 것을 모르면 같은 마켓에 또 보낸다.
     fix:true = 끝난 상품의 잘못 적힌 결과를 고친다(precise_run.py fix 가 전송 목록에서 확인한 것만). 실패로도 되돌리고, 부탁해 둔 다시 보내기는 거둔다."""
     def write(conn, x_user, via_token, data):
@@ -766,6 +777,7 @@ def precise_sent():
         docs = {d["item_no"]: d for d in _precise_docs(conn, x_user)}
         raw = data.get("markets") if isinstance(data.get("markets"), dict) else {}
         got = {k: [v.get("ok") is True, "" if v.get("ok") is True else _label(_no_private(v.get("note")), 80) or "사유를 받지 못했어요"] for k, v in raw.items() if k in SEND_LABELS and isinstance(v, dict)}
+        price = {k: raw[k]["price"] for k, v in got.items() if v[0] and type(raw[k].get("price")) is int and 0 < raw[k]["price"] < 10 ** 9}      # 스크립트가 전송 목록에서 읽은 실제 판매가
         late, fix = bool(got) and all(v[0] for v in got.values()), data.get("fix") is True
 
         def fits(n):
@@ -786,6 +798,10 @@ def precise_sent():
                     send["markets"][m] = v
                 if fix and not v[0]:
                     send.pop(FILL_BOX.get(m), None)
+            if price:                                   # markets 의 [ok, 까닭] 은 그대로 둔다 — 앞 판으로 되돌려도 읽힌다
+                send["prices"] = {**send.get("prices", {}), **price}
+            if send.get("prices"):                      # 안 올라간 마켓에 판매가를 보이지 않는다
+                send["prices"] = {m: v for m, v in send["prices"].items() if (send["markets"].get(m) or [False])[0]}
             send.update(at=0, why="" if got else SEND_WHY.get(data["reason"], "") or _label(data["reason"], 80))
             if busy or fix or _send_state(send) == "sent":
                 docs[n].update(ask=False, only=[])          # 다시 보내는 것은 회원이 또 누를 때만

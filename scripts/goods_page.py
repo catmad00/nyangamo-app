@@ -58,24 +58,36 @@ def _notice(page: str) -> dict:
     return out
 
 
+def unsold(rows) -> str:
+    """이 옵션으로는 스마트스토어가 받지 않는 까닭 | ''. 값을 모르는 옵션이 있으면 가리지 않는다."""
+    rows = [r for r in rows if isinstance(r, dict)]
+    if any("반품" in str(r.get("name") or "") for r in rows):      # 숨긴 옵션도 함께 나간다
+        return "옵션 이름에 «반품»"
+    if rows and all("supPrice" in r and "qty" in r for r in rows) and not any(
+            str(r.get("hid") or "0") == "0" and str(r["supPrice"]) in ("0", "") and str(r["qty"]) not in ("0", "") for r in rows):
+        return "더하는 값이 없는 옵션이 모두 품절"
+    return ""
+
+
 def parse(text: str) -> dict:
-    """상품 화면 → {title, options:[이름], left 숨긴 옵션 수, notice:{칸: 값}, text 상세의 글, pics:[상세 그림 주소]}."""
+    """상품 화면 → {title, options:[이름], left 숨긴 옵션 수, off 스마트스토어가 안 받을 까닭, notice:{칸: 값}, text 상세의 글, pics:[상세 그림 주소]}."""
     box = re.search(r'<textarea[^>]*id="contentsBuffer"[^>]*>(.*?)</textarea>', text, re.S)
     if not box:
         raise NoPage("상세를 찾지 못했습니다")
     detail = html.unescape(box[1])
     title = re.search(r'<meta property="og:title" content="(?:\[[^\]]*\]\s*)?([^"]*)"', text)
-    names, at = [], text.find('{"type":"combination"')
+    names, off, at = [], "", text.find('{"type":"combination"')
     if at >= 0:
         try:
             rows = json.JSONDecoder().raw_decode(text[at:])[0].get("data") or {}
+            off = unsold(rows.values())
             names = [str(r.get("name") or "").strip() for _, r in sorted(rows.items()) if isinstance(r, dict) and str(r.get("hid") or "0") == "0"]
         except (ValueError, AttributeError):
-            names = []
+            names, off = [], ""
     find = lambda text: re.findall(r"""<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>][^"'>]*)""", text, re.I)
     pics = [("https:" + u if u.startswith("//") else re.sub(r"^http:", "https:", u)).strip() for u in find(LINKED.sub(" ", detail)) or find(detail)]
     names = [n for n in names if n]
-    return {"title": html.unescape(title[1]).strip() if title else "", "options": names[:OPTIONS], "left": max(0, len(names) - OPTIONS), "notice": _notice("|" + _plain(text) + "|"),
+    return {"title": html.unescape(title[1]).strip() if title else "", "options": names[:OPTIONS], "left": max(0, len(names) - OPTIONS), "off": off, "notice": _notice("|" + _plain(text) + "|"),
             "text": PRIVATE.sub("…", OTHERS.split(_plain(detail).replace("|", " "), 1)[0].strip())[:TEXT], "pics": [u for u in dict.fromkeys(pics) if u.startswith("https://")]}
 
 

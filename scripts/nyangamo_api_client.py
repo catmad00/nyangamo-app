@@ -544,10 +544,10 @@ class NyangamoClient:
         """sellers {마켓: 판매자 번호} 를 주면 마켓마다 seller_match(same·other·unknown)가 온다 — 옛 서버는 안 준다."""
         return self._call("biz_market_status", dict({"biz_id": _require_text("biz_id", biz_id, 40)}, **({"sellers": sellers} if sellers else {})))
 
-    def biz_market_import(self, biz_id: str, market: str, cred: dict, domeme_id: str) -> dict:
-        """이 사람 스피드고에 있는 그 마켓의 API 정보를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다."""
+    def biz_market_import(self, biz_id: str, market: str, cred: dict, domeme_id: str, replace: bool = False) -> dict:
+        """이 사람 스피드고에 있는 그 마켓의 API 정보를 냥허브에 넣는다 — 동의를 받은 뒤에만 부른다. replace = 죽은 쿠팡 키를 새 키로 바꾼다(서버가 쿠팡에 확인한 뒤에만 바꾼다)."""
         return self._call("biz_market_import", {"biz_id": _require_text("biz_id", biz_id, 40), "market": market,
-                                                "cred": cred, "consent": True, "domeme_id": domeme_id})
+                                                "cred": cred, "consent": True, "domeme_id": domeme_id, **({"replace": True} if replace and market == "coupang" else {})})
 
     def biz_order_key(self, biz_id: str, domeme_id: str, order_key: str, start: bool = False, password: str | None = None) -> dict:
         """승인된 발주 키를 그 사업자에 저장 → {result, message?, reason?, pending?}. ⛔ start·password 는 회원이 그 칸을 켰을 때만 준다."""

@@ -159,6 +159,11 @@ def _sets_writer(conn):
     return x_user, (data if isinstance(data, dict) else {})
 
 
+def _token(conn, x_user):
+    row = get_user(conn, x_user)
+    return row["app_token"] if row else None
+
+
 @app.get("/api/sets")
 def sets_status():
     conn = db()
@@ -169,11 +174,14 @@ def sets_status():
         hit, fresh = _sets_cache.get(x_user), request.args.get("refresh") in ("1", "true")
         if hit and hit[0] > now() and not fresh:
             return jsonify(ok=True, cached=True, **hit[1])
+        token = _token(conn, x_user)
         charge = fresh and request.args.get("charge") == "1"      # 충전하고 돌아온 사람 — 서버가 새 결제를 확인하고 답한다(옛 서버는 무시)
         message = second_call(conn, x_user, SETS_FEATURE, "sets_status", {"charge_check": True} if charge else {},
                               read_timeout=GIFT_CAND_READ if charge else None)
         if not message.get("ok"):
             return second_fail(message)
+        if _token(conn, x_user) != token:                # 묻는 사이 계정이 바뀌었다 — 앞 계정의 결제코드·잔액을 보이지도 담지도 않는다
+            return jsonify(ok=False, code="ACCOUNT_CHANGED", retryable=True, error="연결한 계정이 바뀌었어요. 다시 열어 주세요."), 409
         view = sets_view(message["res"])
         _sets_cache[x_user] = (now() + SETS_TTL, view)
         return jsonify(ok=True, cached=False, **view)
@@ -409,6 +417,7 @@ def sets_buy():
         buy_id = _text(data.get("buy_id"), 64).strip()
         if not SET_ID_RE.match(buy_id):
             return jsonify(ok=False, code="BAD_INPUT", error="구매 번호(buy_id)는 영문·숫자·_.:- 6~64자입니다."), 400
+        token = _token(conn, x_user)
         message = second_call(conn, x_user, BUY_FEATURE, "sets_buy", {"count": count, "buy_id": buy_id})
         had = _sets_cache.pop(x_user, (0, {}))[1]
         if not message.get("ok"):
@@ -417,7 +426,10 @@ def sets_buy():
         view = sets_view(res)
         for key in ("pay_code", "charge_url"):           # 구매 응답에 안 실려 와도 알던 값을 잃지 않는다
             view[key] = view[key] or had.get(key) or ""
-        _sets_cache[x_user] = (now() + SETS_TTL, view)
+        if _token(conn, x_user) == token:
+            _sets_cache[x_user] = (now() + SETS_TTL, view)
+        else:                                            # 사는 사이 계정이 바뀌었다 — 앞 계정 코드를 새 계정 화면에 주지 않는다
+            view["pay_code"] = ""
         return jsonify(ok=True, buy_id=_text(res.get("buy_id"), 64) or buy_id, count=_set_count(res.get("count")) or count,
                        points_used=res.get("points_used") if isinstance(res.get("points_used"), (int, float)) else None,
                        points_after=res.get("points_after") if isinstance(res.get("points_after"), (int, float)) else None,

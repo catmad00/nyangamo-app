@@ -25,9 +25,9 @@ group.json = POST api/precise/send 답의 group — {"kind","markets":{"smartsto
   own·exists·created 만 보낼 수 있다. 그 밖의 마켓이 하나라도 있으면 그 묶음은 보내지 않는다
 
 지키는 것
-- 회원 것(제목이 [냥아모]·[피클AI] 로 시작하지 않는 템플릿)은 읽기만 한다. 우리 것도 고치거나 지우지 않는다 — 값이 다르면 새 제목으로 하나 더 만든다.
+- 회원 것(제목이 [냥아모]·[피클AI] 로 시작하지 않는 템플릿)은 읽기만 한다. 우리 것도 지우거나 값을 고치지 않는다 — 값이 다르면 새 제목으로 하나 더 만든다. 하나만 예외: 앞 판이 [냥아모] 템플릿에 베껴 둔 회원의 옛 판매 글은 그 칸만 비운다(clear_ours).
 - 기본: 회원의 대표 템플릿이 있으면 그대로 쓴다. 템플릿은 있는데 대표가 없으면 만들지 않고 choose_default. 하나도 없을 때만 앱의 기본 배수로 만든다.
-- 권장가격 단계(nyang, 기본·정밀 공용 — 값은 앱의 app/nyangamo_price.py 가 정한다): 그 마켓의 대표 템플릿을 베껴 배수·추가금·할인·배송비 포함·제목만 바꾼다(배송지·반품지·정책·연락처를 지어내지 않는다). 대표로 지정하지 않는다.
+- 권장가격 단계(nyang, 기본·정밀 공용 — 값은 앱의 app/nyangamo_price.py 가 정한다): 그 마켓의 대표 템플릿을 베껴 배수·추가금·할인·배송비 포함·제목을 바꾼다(배송지·반품지·정책·연락처를 지어내지 않는다). 상품에 붙는 글 칸은 가져오지 않는다(OPS_TEXT 에 있는 글 칸만 가져온다). 대표로 지정하지 않는다.
 - 저장하면 목록과 값을 다시 읽는다. 다르면 needs_ai — 그 템플릿으로 보내지 않는다.
 🔴 쿠팡에 문제가 보이면 app/nyangamo_price.py COUPANG_OPEN 을 닫는다 — 저절로 만들지 않고(coupang_identity_unknown) 회원의 대표 템플릿으로 보낸다.
 """
@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -50,6 +51,7 @@ from speedgo_mybox_delete import (  # noqa: E402
 import speedgo_who as who  # noqa: E402
 from nyangamo_api_client import API_BASE_DEFAULT, NyangamoClient, NyangamoError  # noqa: E402
 from nyangamo_biz import match_biz  # noqa: E402
+from offer_words import offers, promises  # noqa: E402
 from nyangamo_price import PRICE_CAP, PRICE_MARGIN, price_tiers, price_title  # noqa: E402
 
 TAG = sap.TAG
@@ -64,6 +66,14 @@ NEED = {"smartstore": ("shippingAddress", "returnAddress", "DeliveryCompany"),  
         "gmkt": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId"),
         "iac": ("outboundShippingPlaceCode", "returnCenterCode", "whoutShppcstId")}
 KEPT = {"coupang": NEED["coupang"] + ("asPhone", "asContent", "shopName", "attributeUse", "outboundShippingTimeDay", "overseUseYn", "brands", "saleEndedAt")}      # 저장 뒤 그대로 남았는지 다시 읽는 칸
+
+# 대표 템플릿에서 가져오는 글 칸은 이것뿐이다 — 여기 없는 글 칸(상품명 앞뒤·상세 위아래·옵션명·홍보 문구, 스피드고가 새로 만드는 칸도)은 비운다. 회원이 예전에 다른 상품을 팔며 쓴 글이라 우리 상품에는 거짓이 된다.
+OPS_TEXT = ("mode", "no", "solution", "subject", "asPhone", "asContent", "shopName", "buyerMsg", "saleStartedAt", "saleEndedAt", "file_path", "brands", "models", "manufactur", "coupangIdentityMpn", "coupangIdentityGtin",
+            "rate", "op_rate", "fee", "sellerDiscount", "addPrice", "delPrice", "outboundShippingTimeDayNumber", "minPurQty")
+SALE_CHECKS = ("productNameRemoveChk1", "productNameRemoveChk2")      # 상품명에서 말을 지우는 칸 — 우리가 지은 이름이 달라진다
+SALE_SAY = {"productStartName": "상품명 앞 문구", "productEndName": "상품명 뒤 문구", "productContentsStart": "상세 위 글", "productContentsEnd": "상세 아래 글", "channelProductName": "옵션명 문구",
+            "producNameRemove": "상품명에서 지울 말", "advrtStmt": "홍보 문구", "beapath": "상세에 넣는 회원 그림"}
+NOTICE = re.compile(r"반품|교환|환불|청약\s*철회|배송|제3자|개인정보|수입|병행|인증")      # 비운 글에 이런 안내가 있었으면 회원에게 한 번 알린다
 
 
 # ---- 템플릿 목록 ------------------------------------------------------------
@@ -115,12 +125,33 @@ def read_values(pairs: list) -> dict:
     num = lambda name, blank=None: sap._dec(sap.pair_value(pairs, name) or (blank if blank is not None else ""))
     add, cut = num("addPrice", "0"), num("delPrice", "0")
     return {"title": sap.pair_value(pairs, "subject").strip(), "rate": num("rate"), "op_rate": num("op_rate"),
-            "add_price": None if add is None or cut is None else add - cut, "discount": num("sellerDiscount"), "free": sap.pair_value(pairs, "freeDelivery") != "", "fee": num("fee", "0")}
+            "add_price": None if add is None or cut is None else add - cut, "discount": num("sellerDiscount"), "free": sap.pair_value(pairs, "freeDelivery") != "", "fee": num("fee", "0"), "round": num("money100", "0")}
 
 
 def same_price(got: dict, want: dict) -> bool:
     return got["free"] is want["free"] and all(got[k] is not None and got[k] == Decimal(str(v)) for k, v in
-               (("rate", want["rate"]), ("op_rate", want["rate"]), ("add_price", want["add_price"]), ("discount", want["discount"]), ("fee", 0)))
+               (("rate", want["rate"]), ("op_rate", want["rate"]), ("add_price", want["add_price"]), ("discount", want["discount"]), ("fee", 0), ("round", 0)))      # round 1 = 100원 올림 — 셈한 값과 달라진다
+
+
+def sale_text(form, pairs: list) -> dict:
+    """이 템플릿에서 상품에 붙거나 상품명을 바꾸는 글 {칸: 값} — 비어 있으면 {}."""
+    kind = {f["name"]: f["tag"] if f["tag"] != "input" else f["type"] for f in form.fields}
+    return {n: v for n, v in pairs if str(v).strip() and (kind.get(n) in ("text", "textarea") and n not in OPS_TEXT or n in SALE_CHECKS or n == "beapath")}
+
+
+def drop_sale_text(form, pairs: list) -> dict:
+    """그 글을 비운다 → 비운 것. 제3자 정보제공 동의 그림(third…)과 A/S 안내·반품지·배송 칸은 그대로 둔다."""
+    out = sale_text(form, pairs)
+    for n in out:
+        sap.set_field(form, pairs, n, False if n in SALE_CHECKS else "")
+    if "beapath" in out:                                    # 회원이 올린 그림 — 무엇이 적혀 있는지 모른다
+        sap.set_field(form, pairs, "beayn", "2")
+    return out
+
+
+def said_drop(out: dict) -> dict:
+    """보고에 싣는 것 — 글 원문이 아니라 칸 이름만."""
+    return {"left_out": [SALE_SAY.get(n, n) for n in out], **({"notice": True} if any(NOTICE.search(str(v)) for v in out.values()) else {})} if out else {}
 
 
 def outline(values: dict) -> dict:
@@ -150,9 +181,30 @@ def prepare_basic(client, key: str, want: dict | None, contact: dict) -> dict:
         if r["status"] != "created":
             return {"status": r["status"], "title": r.get("subject", ""), "rate": float(want["rate"]), "add_price": want["add_price"], "discount": sap.DISCOUNT[key], "free": key in sap.FREE_DELIVERY}
         made, no = True, sst.parse_default_no(client.template_page(key, default_only=True))
-    _, pairs = sap.edit_form(client.template_edit(key, no), key, no)
+    form, pairs = sap.edit_form(client.template_edit(key, no), key, no)
     got = read_values(pairs)
+    if any(offers(v) for v in sale_text(form, pairs).values()) or promises(sap.pair_value(pairs, "asContent")):
+        raise sap.NeedsAI("sale_promise")                   # 회원의 대표는 고치지 않는다 — 우리 상품에 거짓이 붙으니 이 마켓만 멈추고 알린다
     return {"status": "created" if made else "exists" if got["title"].startswith(sap.OURS) else "own", **outline(got)}
+
+
+def clear_ours(client, key: str, no: str, form, pairs: list) -> dict:
+    """앞 판이 회원의 판매 글까지 베낀 우리 템플릿 — 그 칸만 비워 다시 저장하고 읽어 확인한다 → 비운 것. 값이 같은 것을 하나 더 만들지 않는다."""
+    title = sap.pair_value(pairs, "subject").strip()
+    if not title.startswith(TAG):
+        raise sap.NeedsAI("save_unverified")
+    was = {n: v for n, v in pairs}
+    out = drop_sale_text(form, pairs)
+    if not out or not client.apply:
+        return out
+    sap.log(f"· {sap.BY_KEY[key]['label']} 템플릿의 옛 판매 글 비우기")
+    client.write(sap.TEMPLATE_ACTION.format(key), pairs, f"{client.speedgo}{sst.TEMPLATE_LIST_PATH}?types={key}&no={no}",
+                 "multipart" in (form.attrs.get("enctype") or "").lower(), sap.file_names(form))
+    now_form, after = sap.edit_form(client.template_edit(key, no), key, no, need_default=False)
+    now, mine = {n: v for n, v in after}, set(out) | ({"beayn"} if "beapath" in out else set())
+    if sale_text(now_form, after) or any(now.get(n, "") != v for n, v in was.items() if n not in mine):
+        raise sap.NeedsAI("save_unverified")
+    return out
 
 
 def prepare_ours(client, key: str, want: dict) -> dict:
@@ -161,32 +213,43 @@ def prepare_ours(client, key: str, want: dict) -> dict:
     for no, text in rows:
         if not any(tag in text for tag in sap.OURS):
             continue                                        # 회원 것 — 열어 보지도 않는다
-        _, pairs = sap.edit_form(client.template_edit(key, no), key, no, need_default=False)
+        form, pairs = sap.edit_form(client.template_edit(key, no), key, no, need_default=False)
         got = read_values(pairs)
         titles.add(got["title"])
         if got["title"].startswith(stem) and same_price(got, want) and all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
-            return {"status": "exists", **outline(got)}
+            if promises(sap.pair_value(pairs, "asContent")):
+                continue                                    # 회원이 대표의 글을 고쳤을 수 있다 — 옛것은 두고 지금 대표에서 새로 만든다(대표에도 있으면 아래에서 멈춘다)
+            if sale_text(form, pairs):
+                sap.coupang_gate(client, key)
+            out = clear_ours(client, key, no, form, pairs)
+            return {"status": "would_create" if out and not client.apply else "exists", **outline(got), **said_drop(out)}
     no = sst.parse_default_no(client.template_page(key, default_only=True))
     if not rows:
         raise sap.NeedsAI("no_basic_template")
     # 대표가 없으면 회원이 가장 나중에 만든 것부터 — 출고지·반품지가 채워진 것을 베낀다(대표로 바꾸지는 않는다)
+    said = False
     for base in [no] if no else sorted((n for n, _ in rows), key=int, reverse=True):
         form, pairs = sap.edit_form(client.template_edit(key, base), key, base, need_default=bool(no))
-        if all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
+        old = sap.pair_value(pairs, "subject").strip().startswith(sap.OURS) and bool(promises(sap.pair_value(pairs, "asContent")))      # 앞 판이 거짓 글까지 베낀 우리 것 — 회원이 제 글을 지워도 여기서 되살아난다
+        said = said or old
+        if not old and all(sap.pair_value(pairs, n).strip() for n in NEED[key]):
             break
     else:
-        raise sap.NeedsAI("basic_blank")
+        raise sap.NeedsAI("sale_promise" if said else "basic_blank")
     title = next(t for t in [want["title"]] + ["%s (%d)" % (want["title"], i) for i in range(2, 99)] if t not in titles)
     for name, value in (("no", "0"), ("subject", title), ("defaultSet", False), ("freeDelivery", want["free"]), ("rate", _num(want["rate"])), ("op_rate", _num(want["rate"])),
-                        ("fee", "0"), ("sellerDiscount", str(want["discount"])), ("addPrice", str(want["add_price"])), ("delPrice", "0")):
+                        ("fee", "0"), ("sellerDiscount", str(want["discount"])), ("addPrice", str(want["add_price"])), ("delPrice", "0"), ("money100", "0")):
         sap.set_field(form, pairs, name, value)
+    out = drop_sale_text(form, pairs)
+    if promises(sap.pair_value(pairs, "asContent")):      # 그대로 가져오는 단 하나의 글 — 여기에 «1+1»이 있으면 회원이 고친다
+        raise sap.NeedsAI("sale_promise")
     if key == "coupang":
         sap.set_field(form, pairs, "attributeUse", sap.MARKET_FIELDS[key]["attributeUse"])
         sap.set_field(form, pairs, "asPhone", re.sub(r"\D", "", sap.pair_value(pairs, "asPhone")))
     plan = {"title": title, "rate": float(want["rate"]), "add_price": want["add_price"], "discount": want["discount"], "free": want["free"]}
     sap.coupang_gate(client, key)
     if not client.apply:
-        return {"status": "would_create", **plan}
+        return {"status": "would_create", **plan, **said_drop(out)}
     sap.log(f"· {sap.BY_KEY[key]['label']} 템플릿 등록")
     client.write(sap.TEMPLATE_ACTION.format(key), pairs, f"{client.speedgo}{sst.TEMPLATE_LIST_PATH}?types={key}",
                  "multipart" in (form.attrs.get("enctype") or "").lower(), sap.file_names(form))
@@ -194,13 +257,21 @@ def prepare_ours(client, key: str, want: dict) -> dict:
     new = [n for n, _ in all_templates(client, key) if n not in old]
     if len(new) != 1:
         raise sap.NeedsAI("save_unverified")
-    _, after = sap.edit_form(client.template_edit(key, new[0]), key, new[0], need_default=False)
+    form, after = sap.edit_form(client.template_edit(key, new[0]), key, new[0], need_default=False)
     got = read_values(after)
-    if got["title"] != title or not same_price(got, want) or any(sap.pair_value(after, n) != sap.pair_value(pairs, n) for n in KEPT.get(key, NEED[key])):
+    if got["title"] != title or not same_price(got, want) or sale_text(form, after) or any(sap.pair_value(after, n) != sap.pair_value(pairs, n) for n in KEPT.get(key, NEED[key])):
         raise sap.NeedsAI("save_unverified")
     if sst.parse_default_no(client.template_page(key, default_only=True)) != no:
         raise sap.NeedsAI("default_changed")                # 회원의 대표가 바뀌었다 — 바로 알린다
-    return {"status": "created", **outline(got)}
+    return {"status": "created", **outline(got), **said_drop(out)}
+
+
+def sale_price(m: dict, cost: int, ship: int | None) -> int | None:
+    """이 템플릿으로 보내면 전송 목록에 찍힐 판매가(원) — 스피드고와 같은 순서·같은 소수 셈으로(전송 목록 320줄과 원 단위까지 맞춰 봄. 정수로 세면 10원 어긋나는 줄이 있다). 배송비를 모르면 None."""
+    if m.get("free") is None or m["free"] and ship is None:
+        return None
+    base = math.ceil((cost * float(m["rate"]) + m["add_price"]) / 10) * 10
+    return math.ceil(base * (100 - m["discount"]) / 100 / 10) * 10 + (ship if m["free"] else 0)
 
 
 def _num(value) -> str:
@@ -403,9 +474,9 @@ def check_window(group: dict, window) -> list[dict]:
             why = "same_title"                                          # 같은 제목이 둘 — 어느 것인지 모른다
         elif got.get("checked") is not True:
             why = "unchecked" if got.get("checked") is False else "check_unread"
-        elif any(dec(got.get(k)) is None for k in ("rate", "add", "discount")):
+        elif any(dec(got.get(k)) is None for k in ("rate", "op_rate", "add", "discount")):
             why = "blank"
-        elif dec(got["rate"]) != Decimal(str(want["rate"])):
+        elif dec(got["rate"]) != Decimal(str(want["rate"])) or want["title"].startswith(sap.OURS) and dec(got["op_rate"]) != Decimal(str(want["rate"])):      # 옵션 요율도 — 회원 템플릿은 둘을 다르게 둘 수 있다
             why = "rate"
         elif dec(got["add"]) - (dec(got.get("cut")) or 0) != want["add_price"] or dec(got["discount"]) != want["discount"]:
             why = "price"
@@ -473,6 +544,10 @@ def told(groups: dict) -> str:
     """준비한 것 한 줄 + 못 만든 마켓마다 한 줄."""
     have = states(groups)
     lines = [" · ".join("%s %d" % (say, have.count(k)) for k, say in AHEAD_SAY.items() if k in have)]
+    dropped = [r for g in groups.values() for r in g.values() if r.get("left_out")]
+    if dropped:
+        lines.append("- 사용자에게 이렇게 말하기(그대로): «대표 템플릿에 있던 판매 글(%s)은 상품마다 맞지 않아 냥아모 템플릿에는 넣지 않았어요. 쓰시던 대표 템플릿은 그대로예요.%s»" % (
+            " · ".join(dict.fromkeys(n for r in dropped for n in r["left_out"])), " 그 글에 배송·반품 같은 안내가 있었다면 설정의 A/S 안내에 넣어 주세요." if any(r.get("notice") for r in dropped) else ""))
     lost = dict.fromkeys((sap.BY_KEY[key]["label"], r["reason"]) for g in groups.values() for key, r in g.items() if r["status"] == "needs_ai")
     return "\n".join(lines + ["- %s: 못 만듦(%s) — guides/playbooks/speedgo-send.md 1 의 그 이유대로 한 줄만 알린다. 같은 명령을 되풀이하지 않는다." % x for x in lost])
 

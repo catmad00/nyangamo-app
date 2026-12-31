@@ -16,6 +16,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from offer_words import promises  # noqa: E402
+
 W, PAD = 860, 40
 FAKE = re.compile(r"후기|리뷰|평점|별점|만족도|재구매|누적|판매량|1위|베스트|최저가|100%\s*(환불|만족|효과)")      # 상세에 없는 자랑 — 지어낸 말이 되기 쉬운 것
 
@@ -41,6 +44,9 @@ def checked(data) -> None:
     fake = FAKE.search(json.dumps([title, data.get("gift")], ensure_ascii=False))
     if fake:
         bad.append("«%s» — 상세에 없는 자랑은 쓰지 않습니다" % fake[0])
+    false = promises(json.dumps([title, *((data.get(k) or {}).get(n) for k in ("main", "gift") if isinstance(data.get(k), dict) for n in ("name", "line"))], ensure_ascii=False), data.get("source"))
+    if false:
+        bad.append("«%s» — 개수는 명령이 적습니다. 글에서 뺍니다" % false[0])
     if bad:
         raise Stop("intro.json 을 고치세요: " + " · ".join(bad))
 

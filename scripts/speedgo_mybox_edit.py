@@ -220,6 +220,7 @@ class _FormParser(HTMLParser):
         self.depth = 0
         self.fields: list[tuple[str, str]] = []
         self.options: dict[str, list[str]] = {}
+        self.chosen: set[str] = set()        # 누가 고른 것(selected)이 있는 select — 없으면 fields 의 값은 브라우저가 보내는 첫 줄일 뿐이다
         self._select: dict | None = None
         self._textarea: str | None = None
         self._buf: list[str] = []
@@ -272,6 +273,8 @@ class _FormParser(HTMLParser):
                 self._select["values"].append(val)
                 if self._select["first"] is None:
                     self._select["first"] = val
+                if cur["selected"] and self._select["name"]:
+                    self.chosen.add(self._select["name"])
                 if cur["selected"] and self._select["chosen"] is None:
                     self._select["chosen"] = val
         elif tag == "select" and self._select is not None:

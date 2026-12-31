@@ -10,6 +10,7 @@
     python3 scripts/speedgo_market_import.py --biz <사업자 ID> --consent       사용자가 동의한 뒤에만 — 빠진 마켓만 냥허브로 보낸다
         --biz <사업자 ID>          냥허브 사업자 — 안 적으면 금고의 도매매 아이디와 같은 아이디의 사업자(다른 아이디의 사업자는 거절)
         --only coupang,lotteon     사용자가 동의한 것만(--plan 에서는 이번에 한 것 · 도매꾹 키는 domeggook)
+        --replace                  냥허브의 쿠팡 키가 만료·거절됐을 때만(--only coupang) — 새 키로 바꾼다. 서버가 쿠팡에 확인한 뒤에만 바꾼다
         --account coupang=2        그 마켓의 계정이 스피드고에 여럿일 때(몇 번째인지 · 여러 번 적을 수 있다)
 
 - 쿠팡·11번가·롯데ON 만 옮긴다. 스마트스토어·옥션·G마켓은 스피드고에 API 값이 없어 «사람이 할 일»로 알린다.
@@ -49,6 +50,7 @@ VISIT_ORDER = ("smartstore", "gmkt", "iac", "elevenst", "lotteon", "coupang")  #
 FAIL_TEXT = {"ip": f"마켓 API 관리 화면에 냥허브 서버 IP {HUB_IP} 를 등록해야 해요", "expired": "API 키가 만료됐어요 — 마켓에서 새로 발급해 주세요",
              "invalid": "마켓이 이 값을 받지 않았어요 — 마켓에서 API 정보를 확인해 주세요",
              "temporary": "마켓이 지금 응답하지 않아요 — 잠시 뒤 다시 실행해 주세요"}
+CP_KEY_USE = " 이 키로 내가 올린 쿠팡 상품의 비어 있는 속성도 채워요. 쿠팡이 승인한 뒤에는 바꾸거나 지울 수 없는 값이 있어요."      # 동의 문장(따로 켜는 단추가 없다)
 RESULT_TEXT = {"saved": "냥허브에 넣었음(셀러센터 로그인은 냥허브에서 직접 넣어 주세요)", "exists": "냥허브에 이미 있음(그대로 둠)",
                "exists_login_only": "넣지 못함: 로그인만 저장된 연동이 이미 있어요 — 냥허브 주문허브에서 그 연동을 열어 API 키를 넣어 주세요",
                "need_login": "넣지 못함: 이 마켓은 API 키만으로 연결할 수 없어요 — 냥허브에서 셀러센터 로그인으로 연결해 주세요"}
@@ -259,7 +261,7 @@ def run_plan(args, client: NyangamoClient, only: list[str], accounts: dict[str, 
             + ([f"{label(template)}: 스피드고 대표 템플릿 만들기"] if template else []) \
             + (["도매꾹 키: 스피드고에 있는 키를 냥허브에 넣기"] if put_dome else []) \
             + ([f"{label(put)}: API 정보를 냥허브 주문허브의 {name}에 넣기(막히면 그 마켓에 냥허브 IP {HUB_IP} 추가)"] if put else [])
-        print(f"물어볼 말: «{base} 기준으로 " + " / ".join(steps) + " — 이대로 할까요?»")
+        print(f"물어볼 말: «{base} 기준으로 " + " / ".join(steps) + " — 이대로 할까요?" + (CP_KEY_USE if "coupang" in put else "") + "»")
     agreed = [k for k in rows if k in issue + template + put or (k == DOME and put_dome)]
     print("동의 범위: " + ("--order-hub " if args.order_hub else "") + import_command(biz, agreed, args.account).removesuffix(" --consent"))
     if issue:
@@ -362,7 +364,9 @@ def run(args, client: NyangamoClient, reader) -> int:
     state = hub_state(client, biz)
     labels = {m["key"]: m["label"] for m in MARKETS}
     # has_key 가 분명히 false 인 마켓만 — 모르면 건드리지 않는다
-    todo = [m for m in MARKETS if m["key"] in CRED and (not only or m["key"] in only) and (state.get(m["key"]) or {}).get("has_key") is False]
+    if args.replace and only != ["coupang"]:
+        raise Stop(EXIT_USAGE, "--replace 는 --only coupang 과 함께만 씁니다.")
+    todo = [m for m in MARKETS if m["key"] in CRED and (not only or m["key"] in only) and (args.replace or (state.get(m["key"]) or {}).get("has_key") is False)]
     for key in CRED:
         if key not in [m["key"] for m in todo] and (not only or key in only):
             print(f"{labels[key]} — " + ("냥허브에 이미 있음(그대로 둠)" if (state.get(key) or {}).get("has_key") else "냥허브 상태를 몰라 건너뜀"))
@@ -379,12 +383,14 @@ def run(args, client: NyangamoClient, reader) -> int:
         else:
             res, text = {}, ""
             try:
-                res = client.biz_market_import(biz, key, cred, login_id())
+                res = client.biz_market_import(biz, key, cred, login_id(), **({"replace": True} if args.replace else {}))
             except NyangamoError as exc:
                 if exc.exit_code == EXIT_AUTH:
                     raise Stop(EXIT_AUTH, "냥허브 연결이 필요합니다 — 다시 연결한 뒤 실행해 주세요.") from None
                 text = "넣지 못함: " + hub_error(exc)
             result = res.get("result")
+            if result == "other_seller":
+                text = "바꾸지 않음: 스피드고의 쿠팡 계정이 냥허브에 있던 것과 달라요 — 어느 것이 맞는지 냥허브 주문허브에서 확인해 주세요"
             if result == "verify_failed":
                 text = "넣지 못함: " + FAIL_TEXT.get(res.get("reason"), "마켓 확인에 실패했어요")
                 if res.get("reason") == "ip":
@@ -392,14 +398,14 @@ def run(args, client: NyangamoClient, reader) -> int:
             if result == "elsewhere":               # 같은 마켓 계정이 다른 사업자에 있다 — 회원이 골라야 해서 옮기지 않는다
                 text = "넣지 않음: 이 계정은 냥허브의 다른 사업자 «%s»에 이미 있어요 — 그대로 쓰면 할 일이 없고, 여기에도 넣으려면 냥허브 주문허브에서 직접 넣어 주세요" % ((res.get("biz") or {}).get("name") or "이름 없음")
             failed += result not in ("saved", "exists", "elsewhere")
-            print(f"{labels[key]} — " + (text or RESULT_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
+            print(f"{labels[key]} — " + (text or ("새 키로 바꿨음" if res.get("replaced") else "") or RESULT_TEXT.get(result, "넣지 못함: 냥허브 응답이 예상과 달라요 — 잠시 뒤 다시 실행해 주세요"))
                   + (" · 거래처번호는 확인하지 못했어요 — 롯데ON 판매자센터의 번호와 같은지 봐 주세요" if res.get("unverified") else ""))
     if blocked:
         print(f"[ip_only] {','.join(blocked)} — 그 마켓 실행서의 IP 단계만 하고(키 발급·저장은 건너뜀) 한 번만 다시 넣기: {import_command(biz, blocked, args.account)}")
     if not only and by_hand(state):
         print(by_hand(state))
     if any(creds.values()) and not args.consent:
-        print(f"아직 보내지 않았습니다 — 사용자에게 «위 스피드고 계정의 마켓 API 정보를 냥허브 사업자 {name}에 넣어도 될까요?» 를 묻고, 동의하면 `--biz {biz} --consent` 를 붙여 다시 실행하세요.")
+        print(f"아직 보내지 않았습니다 — 사용자에게 «위 스피드고 계정의 마켓 API 정보를 냥허브 사업자 {name}{'의 쿠팡 키를 이것으로 바꿔도 될까요?' if args.replace else '에 넣어도 될까요?'}{CP_KEY_USE if creds.get('coupang') else ''}» 를 묻고, 동의하면 `--biz {biz}{' --only coupang --replace' if args.replace else ''} --consent` 를 붙여 다시 실행하세요.")
     return EXIT_PARTIAL if failed else EXIT_OK
 
 
@@ -409,6 +415,7 @@ def main(argv=None, client=None, reader=StatusReader) -> int:
     ap.add_argument("--plan", metavar="상태.json", help="speedgo_setup_status.py 결과로 마켓별 할 일만 정한다(쓰기 없음)")
     ap.add_argument("--order-hub", action="store_true", help="--plan 에서 주문허브 마켓 연결까지 본다(사용자가 원할 때만)")
     ap.add_argument("--only", default="", metavar="마켓,마켓", help="이것만(도매꾹 키 = domeggook)")
+    ap.add_argument("--replace", action="store_true", help="만료·거절된 쿠팡 키를 새 키로 바꾼다")
     ap.add_argument("--account", action="append", default=[], metavar="마켓=번호")
     ap.add_argument("--consent", action="store_true", help="사용자가 동의했다 — 실제로 냥허브에 보낸다")
     args = ap.parse_args(argv)
